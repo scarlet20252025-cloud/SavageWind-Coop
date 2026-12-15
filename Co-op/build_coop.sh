@@ -61,6 +61,7 @@ echo "$id_compat" > "$out/gamelib-compat.id"
 cp LICENSE "$out/LICENSE-SavageWind.txt"
 [[ -f /c/msys64/ucrt64/share/licenses/opus/COPYING ]] && cp /c/msys64/ucrt64/share/licenses/opus/COPYING "$out/LICENSE-Opus.txt"
 cp "build/coop-launcher/Savage Wind Co-op.exe" Co-op/build_overlay.py Co-op/astree_tables.py Co-op/bfres_rename.py \
+    Co-op/armor_dye.py Co-op/launcher_common.ps1 Co-op/look_clips.py Co-op/setup_coop.ps1 \
     Co-op/COOP-HOWTO.md Co-op/CHANGELOG.md "$out/"
 cp -r build/coop-py "$out/py"
 "$venv/Scripts/python.exe" - "$(cygpath -w "$out")" "$VERSION" "$PROTOCOL" <<'EOF'

@@ -16,6 +16,7 @@
 - **部署**：整包 `build/coop-dist/Co-op/.` 覆盖到游戏目录（保留 `play`/`local`/`mods`）；备份 `savagewind.exe.official-0.6.4.bak`（官方 0.6.4）与 `savagewind.exe.fix-0.6.4-build10.bak`（0.6.4+修复 build 10）。最终 `savagewind.exe` SHA-256 `d35f1c5168aa5240…`。
 - **队友**：所有人必须用 0.6.5+修复整包（协议 126 仍兼容 0.6.4，但 0.6.5 的 overlay 变了，首次启动会各自重建一次 overlay，约几分钟，属正常）。
 - **未做**：真实 2–3 人联机实测；0.6.5 的足部 IK/武器绑定/中文菜单与我们的修复在真实游戏中的联机观感（需实测）。
+- **整合后复查又补一处（build 11b）**：对比官方 0.6.5 zip 发现，官方 Co-op 还包含 `launcher_common.ps1`、`setup_coop.ps1`、`armor_dye.py`、`look_clips.py`，而我们的源码构建脚本 `Co-op/build_coop.sh` 没有复制这 4 个文件；0.6.5 的 SWMM+ 世界 mod 修复（`PACKFALLBACK`）正好在 `launcher_common.ps1` 里。已在 `build_coop.sh` 补上这 4 个文件的复制，并把它们加入 `build/coop-dist/Co-op`、manifest 与 zip，重打 zip 后同步到游戏目录 `Co-op\`（`launcher_common.ps1`、`setup_coop.ps1`、`armor_dye.py`、`look_clips.py`、`manifest.json`）与桌面交付包；`savagewind.exe` 字节未变（SHA 仍 `d35f1c51…`）。
 
 
 > 2026-12-16 · 对象：`E:\肥鱼不乐园\SavageWind-Coop` 工作树中此前的 28 项修复（构建 1–9，18 个文件、+531/−116 行）。
