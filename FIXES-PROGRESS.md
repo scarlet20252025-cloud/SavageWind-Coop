@@ -34,6 +34,7 @@
 | 8 | 01:12 | build-20261216h.log | +DROPRESHARE（新玩家/回归 mask 出现时重发已 sent/resting 的本方 drop）、beast catch-up together 多玩家、sharedinv 圣祠 twin 多玩家、story 发送 peer 多玩家、drops_throw_hit 遍历 rav 并对额外 guest 用 send_event_to | **b832fe6e5bb363d2**（已部署，单测 5 模式全 PASS，冒烟无 FATAL） |
 | 9 | 01:21 | build-20261216i.log | +SESSION_FLAGS_MAX 512→2048、RELAY_POS_NS 1s→2.5s | **174cb5a40b3cb551**（已部署，单测 5 模式全 PASS，冒烟无 FATAL） |
 | 10 | 01:40 | build-20261216k.log | 校验后修正（见 VERIFICATION.md）：V1 HAIRNECK 落 HEADFIX、V2 reloadsync 超时未守卫、V3 WORLDPEND 日志/已置位/cur 索引/重复添加、V4 SWJOIN 区域切换边沿+重复声明、V5 avatar_inputs_reset 清零句柄缓冲、V6 SEND25 按 peer 退避、V7 GUESTLOST 回流日志守卫；rot_step 注释 35°→70° | **7113c8b92934ac30**（已部署，单测 5 模式全 PASS，冒烟无 FATAL；冒烟时先点掉了上游 0.6.5 更新弹窗 Not now） |
+| 11 | 04:16 | build-20261216l-065.log | **整合上游 0.6.5**（v0.6.5 = ab8b7c6；分支 fix/coop-sync-0.6.5，cherry-pick 3964dd5；唯一冲突 multi.inc MULTI_SWAP 合并 wbinds/fik + hn/chemfx 等；自动合并的 coop.c/avatar.inc/enemies.inc 逐 hunk 复核）；含 0.6.5 新特性（footik、wbinds、浅水水花、胸带、中文菜单、SWMM+ 世界 mod） | **d35f1c5168aa5240**（0.6.5；已部署整包 Co-op 并备份旧版；overlay 首次重建；单测 5 模式全 PASS，冒烟无 FATAL，multi ctx 20528B） |
 
 ## 已实施修复清单（仓库 git diff）
 1. `runtime/coop/multi.inc` — `MULTI_SWAP` 加 `X(hn)`（hairneck 5 个骨节点；3 人每帧泄漏 HLE → 15–20 分钟 0xC0000409，用户发来的分析属实）与 `X(chemfx)`；`multi_frame` 清理休眠 context 时保留 `hn` 节点（actor/id 清零）与 `chemfx` 句柄。

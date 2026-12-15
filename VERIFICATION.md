@@ -1,5 +1,23 @@
 # SavageWind-Coop 修复校验记录（VERIFICATION）
 
+## 〇、0.6.5 整合（2026-12-16 04:16，第二轮校验）
+
+- **分支/提交**：前 28 项修复 + V1–V7 先提交在 `fix/coop-sync-0.6.4`（`f435ba1`）；从上游 `v0.6.5`（`ab8b7c6`）新建 `fix/coop-sync-0.6.5` 并 cherry-pick 得到 `3964dd5`。主线 `main` 未动。
+- **冲突**：仅 `runtime/coop/multi.inc` 的 `MULTI_SWAP` 列表一处。上游新增 `X(wbinds) X(fik)`，我们新增 `X(hn) X(chemfx)` 等 8 项——已合并为一行（两项都保留）。`coop.c`、`avatar.inc`、`enemies.inc` 自动合并成功，逐 hunk 复核：
+  - `coop.c`：上游新增 `stop_anim_hard`/`astree_snapped`、`avl` 的 `fx_wade*` 字段、`footik.inc` include（在 `multi.inc` 前）、`footik_frame` 调用（在 `armor_frame` 后）；我们的 `reloadsync_due` 改动仍在原位，与上游行不冲突。
+  - `avatar.inc`：我们的 HAIRNECK（V1 修正版：look 0 跳过 hairneck+headfix）、HAIRJUMP、`HLEKEEP` + 清零句柄缓冲、`multi_in_pid()` 均完整保留；上游 0.6.5 的足部 IK（`footik.inc`）、手持武器 `wbinds`、胸带等改动未触碰 HAIRNECK/HAIRJUMP/inputs_reset 区域。`multi_in_pid()` 在 `looks.inc` 中仍存在。
+  - `enemies.inc`：上游新增 `wbinds`/`stasisfoe_hook_on` 钩子（1232–1332 区），我们的 `ENEMY_FOLLOW_MAX_AGE=3.0`、`FPSFAIR`、`ROTSMOOTH`、`heard_long` 常量改动均在各自位置；无重复/错位。
+  - `multi.inc`：除 MULTI_SWAP 合并外，我们的 `HLEKEEP`/清理保留块在 0.6.5 的 `multi_frame` 中位置正确（0.6.5 未改该清理块）。
+  - 上游 0.6.5 新增的 `stop_anim_hard`/`astree_snapped`（coop.c 文件级静态）**未**加入 MULTI_SWAP：它们是拔/收武器瞬间同帧的临时标志（上游设计），我们未改动，记录在案供 3 人实测观察。
+- **0.6.5 新特性已包含**：斜坡/岩石脚部贴地（`footik.inc`）、浅水伙伴水波水花、拔/收武器动画&手持装备贴手（`wbinds`）、希卡石板髋部、胸带、SWMM+ 世界 mod 打包修复、简体/繁体中文菜单（PR #127）。
+- **构建**：`build-20261216l-065.log` exit 0；`Co-op/VERSION`=0.6.5；manifest `version: 0.6.5`、`protocol: 107`（线协议仍 126）；仅 1 条上游原有 warning（`relay_skipped`）。
+- **单测**：5 个模式（默认/guest/sim/events/upnp）全 PASS。
+- **冒烟**：启动器不再弹更新（`updater.log`: current 0.6.5, latest 0.6.5）；首次启动重建 overlay（`overlay-setup.log` PROGRESS 100 done，属 0.6.5 预期）；游戏日志 `application version 0.7.101`、`[coop] multi: up to 7 extra avatars (20528 bytes of state each)`（增大来自 0.6.5 的 fik/wbinds）、无 `FATAL`、120 fps。测试进程已关闭。
+- **部署**：整包 `build/coop-dist/Co-op/.` 覆盖到游戏目录（保留 `play`/`local`/`mods`）；备份 `savagewind.exe.official-0.6.4.bak`（官方 0.6.4）与 `savagewind.exe.fix-0.6.4-build10.bak`（0.6.4+修复 build 10）。最终 `savagewind.exe` SHA-256 `d35f1c5168aa5240…`。
+- **队友**：所有人必须用 0.6.5+修复整包（协议 126 仍兼容 0.6.4，但 0.6.5 的 overlay 变了，首次启动会各自重建一次 overlay，约几分钟，属正常）。
+- **未做**：真实 2–3 人联机实测；0.6.5 的足部 IK/武器绑定/中文菜单与我们的修复在真实游戏中的联机观感（需实测）。
+
+
 > 2026-12-16 · 对象：`E:\肥鱼不乐园\SavageWind-Coop` 工作树中此前的 28 项修复（构建 1–9，18 个文件、+531/−116 行）。
 > 方法：**逐 hunk 重读 diff 与周边原始源码**（不是凭印象）、核对线程/锁、内存/HLE、状态机、协议线布局、边界条件、日志与性能副作用；然后对修改后的代码重新构建（第 10 次构建 `build-20261216k.log`）、跑全部 co-op 单元测试、启动器冒烟。
 > 未做：真实 2–3 人联机实测（需要用户与队友）。
