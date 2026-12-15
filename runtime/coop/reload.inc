@@ -26,9 +26,10 @@ static void reload_guard_start(const char *why) {
     }
     rguard.on = true, rguard.woke = false, rguard.since_ns = plat_now_ns(), rguard.end_ns = 0;
 }
-static void reload_guard_frame(uint64_t now) {
+// Returns true on the frame a load finishes: the caller then restores the session's world flags (RELOADSYNC).
+static bool reload_guard_frame(uint64_t now) {
     static int on_c = -1;
-    if (!env_on("SAVAGEWIND_COOP_RELOADGUARD", &on_c)) return;
+    if (!env_on("SAVAGEWIND_COOP_RELOADGUARD", &on_c)) return false;
     bool ev = framepace_in_event();
     const char *nm = ev ? framepace_event_name() : "";
     if (ev && !strncmp(nm, RELOAD_EVENT, sizeof RELOAD_EVENT - 1)) {
@@ -37,9 +38,9 @@ static void reload_guard_frame(uint64_t now) {
             enemies_save_loaded();
         }
         rguard.on = true, rguard.woke = false, rguard.since_ns = now, rguard.end_ns = 0;
-        return;
+        return false;
     }
-    if (!rguard.on) return;
+    if (!rguard.on) return false;
     if (ev && !strncmp(nm, RELOAD_WAKE_EVENT, sizeof RELOAD_WAKE_EVENT - 1)) rguard.woke = true;
     bool back = (rguard.woke && !ev) || (last_local.world_since_ns > rguard.since_ns && local_in_world());
     if (back && !rguard.end_ns) rguard.end_ns = now + RELOAD_SETTLE_NS;
@@ -47,5 +48,7 @@ static void reload_guard_frame(uint64_t now) {
     if ((rguard.end_ns && now >= rguard.end_ns) || timeout) {
         rguard.on = false;
         LOG("[coop] reload: over (%s)\n", timeout ? "timed out" : "our Link is back");
+        return true;
     }
+    return false;
 }

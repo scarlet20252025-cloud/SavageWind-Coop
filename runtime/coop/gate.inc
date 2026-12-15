@@ -156,7 +156,7 @@ static bool gdt_set_bool(Cpu *c, const char *name, bool val) {
 // (whether triggered locally or shared by a partner), plus high-water HiddenKorok_Number. When a player dies and
 // reloads an older disk save, BOTW rolls those flags back to 0; reloadsync_apply() restores them after the reload
 // without re-broadcasting them. SAVAGEWIND_COOP_RELOADSYNC=0 turns it off.
-#define SESSION_FLAGS_MAX 512
+#define SESSION_FLAGS_MAX 2048  // (was 512: a long session with many chests / Koroks / quest flags filled it and new ones were not remembered over a reload)
 static struct {
     char flag[80];
     uint32_t crc;
@@ -719,6 +719,48 @@ static void sk_frame(Cpu *c) {
     if (sk_send_i >= sk_n) sk_send_i = -1;
 }
 
+// (WORLDPEND) A shared flag that arrived while we were too far from it or in another area was dropped for good:
+// the partner had the chest open / the item taken, ours stayed closed (or the item still lay there) and nothing ever
+// corrected it. Keep the event and the EV_ITEM events that follow it, and apply them once we are back in its area
+// and within its radius (the same rules are re-run through world_event; a 5 min TTL, 16 entries).
+#define WORLDPEND_MAX 16
+#define WORLDPEND_TTL_NS 300000000000ull
+static struct {
+    EvWorld w;
+    EvItem items[ACQ_ITEMS];
+    int n;
+    uint64_t at_ns, last_ns;
+} world_pend[WORLDPEND_MAX];
+static int world_pend_n;
+static int world_pend_cur = -1;  // the pending entry the following EV_ITEM events belong to
+static bool world_pend_replay;
+static bool world_pend_add(const EvWorld *w, uint64_t now) {
+    int k = -1;
+    for (int i = 0; i < world_pend_n; i++)
+        if (world_pend[i].w.hashid == w->hashid && world_pend[i].w.area == w->area && !strcmp(world_pend[i].w.flag, w->flag)) {
+            k = i;
+            break;
+        }
+    if (k >= 0) {  // (VERIFY FIX) the same flag shared again: a fresh event, with its own item list (was appended)
+        world_pend[k].w = *w;
+        world_pend[k].n = 0;
+        world_pend[k].at_ns = now;
+    }
+    if (k < 0) {
+        if (world_pend_n == WORLDPEND_MAX) {
+            k = 0;
+            for (int i = 1; i < world_pend_n; i++)
+                if (world_pend[i].last_ns < world_pend[k].last_ns) k = i;
+        } else {
+            k = world_pend_n++;
+        }
+        memset(&world_pend[k], 0, sizeof world_pend[k]);
+        world_pend[k].w = *w, world_pend[k].at_ns = now;
+    }
+    world_pend[k].last_ns = now;
+    world_pend_cur = k;
+    return true;
+}
 // A peer's event (game thread).
 static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
     float me[3];
@@ -727,6 +769,7 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         EvWorld w;
         memcpy(&w, data, sizeof w);
         w.flag[sizeof w.flag - 1] = 0;
+        world_pend_cur = -1;  // (WORLDPEND) a new world event: later EV_ITEMs belong to it
         peer_world_chest = false, peer_world_map = false;
         kor_hold_last = -1;
         // (BEASTCATCHUP, beast.inc) the partner's boss fight is on: never set raw here, our own start is played
@@ -892,9 +935,16 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
                     return;
                 }
             }
-            LOG("[coop] share from the other player: %s - not here (%.0f m away%s)\n", w.flag, d,
-                same_area ? "" : ", another area");
-            return;
+            if (!world_pend_replay) {
+                if (world_pend_add(&w, plat_now_ns())) {  // (WORLDPEND)
+                    LOG("[coop] share from the other player: %s - not here yet (%.0f m away%s): kept until we are there\n",
+                        w.flag, d, same_area ? "" : ", another area");
+                    return;
+                }
+                LOG("[coop] share from the other player: %s - not here (%.0f m away%s)\n", w.flag, d,
+                    same_area ? "" : ", another area");
+            }
+            return;  // (a replay that is still out of range: no log every 0.5 s, keep waiting)
         }
         // (2026-11-15, first two-PC session: both players opened the same chest within a second; each game gave its
         // own item, then took the other's too: the pants twice.) A chest or placed item whose flag is already on here
@@ -1058,6 +1108,11 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         EvItem it;
         memcpy(&it, data, sizeof it);
         it.name[sizeof it.name - 1] = 0;
+        if (world_pend_cur >= 0 && world_pend_cur < world_pend_n) {  // (WORLDPEND) belongs to a kept EV_WORLD
+            if (world_pend[world_pend_cur].n < ACQ_ITEMS)
+                world_pend[world_pend_cur].items[world_pend[world_pend_cur].n++] = it;
+            return;
+        }
         if (korok_hold_item(&it)) return;  // (KOROKOWN: kept with its held flag)
         if (!peer_world_taken || it.count <= 0 || it.count > 999) return;
         if (shared_inv_on() && sharedinv_handles_name(it.name)) return;  // (Issue #9: sharedinv syncs all pouch deltas)
@@ -1472,11 +1527,60 @@ static void chest_shut_ev(Cpu *c, const uint8_t *data, int len) {
 static volatile int pouch_dump;  // `coop pouch [filter]` (dev)
 static char pouch_dump_filter[64];
 static void world_flags(uint64_t now, const float *me);
+// (WORLDPEND) retry kept world events half a second apart: once the area is current and the normal rules take the
+// flag (peer_world_taken), replay it and its item events.
+// Remove pending entry i (swap with the last, like the tables everywhere): keep world_pend_cur pointing at the same
+// event if the removed or the moved entry was its target.
+static void world_pend_drop(int i) {
+    int last = --world_pend_n;
+    if (world_pend_cur == last) world_pend_cur = i;
+    else if (world_pend_cur == i) world_pend_cur = -1;
+    if (i != last) world_pend[i] = world_pend[last];
+}
+static void world_pend_frame(Cpu *c, uint64_t now) {
+    static uint64_t next_ns;
+    if (world_pend_cur >= 0 && (world_pend_cur >= world_pend_n || now - world_pend[world_pend_cur].last_ns > 3000000000ull))
+        world_pend_cur = -1;
+    if (!world_pend_n || now < next_ns) return;
+    next_ns = now + 500000000ull;
+    char area[96];
+    uint32_t here = local_area(area, sizeof area);
+    bool inw = local_in_world();
+    for (int i = 0; i < world_pend_n; i++) {
+        if (now - world_pend[i].at_ns > WORLDPEND_TTL_NS) {
+            LOG("[coop] world pend: %s dropped (5 min, never in range)\n", world_pend[i].w.flag);
+            world_pend_drop(i), i--;
+            continue;
+        }
+        if (now - world_pend[i].at_ns < 1500000000ull) continue;  // let the item events of the flag arrive first
+        if (!inw || world_pend[i].w.area != here) continue;
+        EvWorld w = world_pend[i].w;
+        // (VERIFY FIX) The flag may have been set here meanwhile by another path (or by our own pickup): replaying it
+        // would just hit the "already taken here too" branch every 0.5 s until the 5 min TTL. Drop it instead.
+        if (gdt_get_bool(w.flag) == 1) {
+            LOG("[coop] world pend: %s already set here: dropped\n", w.flag);
+            world_pend_drop(i), i--;
+            continue;
+        }
+        EvItem its[ACQ_ITEMS];
+        int its_n = world_pend[i].n;
+        memcpy(its, world_pend[i].items, sizeof its);
+        world_pend_replay = true;
+        peer_world_taken = false;
+        world_event(c, EV_WORLD, (const uint8_t *)&w, (int)sizeof w);
+        world_pend_replay = false;
+        if (!peer_world_taken) continue;  // still outside the radius: keep waiting
+        LOG("[coop] world pend: %s applied now we are back in its area, %d item(s)\n", w.flag, its_n);
+        world_pend_drop(i), i--;
+        for (int k = 0; k < its_n; k++) world_event(c, EV_ITEM, (const uint8_t *)&its[k], (int)sizeof its[k]);
+    }
+}
 static void world_frame(Cpu *c) {
     static uint64_t next_ns, named_ns;
     chest_early_frame(c);
     chest_lid_frame(c);
     getdemo_frame(c);
+    world_pend_frame(c, plat_now_ns());  // (WORLDPEND) retry shared flags kept while we were out of range/area
     if ((orb_wait.count || orb_wait.other) && local_in_world() && !(menushare_on() && (local_paused() || spawn_hold()))) {  // (a shared spirit orb held while we were in the shrine)
         char area[96];
         local_area(area, sizeof area);
@@ -1558,8 +1662,10 @@ static void world_frame(Cpu *c) {
     // (108) a load in progress (a manual System > Load included, which keeps PlayerInfo "placed"): drop the flag
     // baseline so the first look after the world is back records the save's pre-existing flags instead of sharing
     // them as newly earned.
+    // (WORLDHOLD) Do not drop the flag baseline just because we are briefly out of the world (an event, a death
+    // wait, the settle after a load): world_reset() does that for a real area change / load. Clearing flag_n here
+    // made world_flags re-baseline after a short absence and swallow every flag that turned on meanwhile.
     if (local_in_world()) world_flags(now, me);  // (first: an item picked up turns its flag on in the same frame it reaches the pouch)
-    else flag_n = 0;
     if (local_in_world() && !framepace_in_event() && downed_is_alive() && !revive.pending) {
         int32_t kn = 0;
         if (gdt_get_s32("HiddenKorok_Number", &kn) && kn > session_korok_max && kn < 900)

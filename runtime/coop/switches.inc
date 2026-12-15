@@ -208,7 +208,7 @@ static void swhit_dev_frame(void) {
         LD32(swhit_dev.actor + 0x71c) & 1);
 }
 // The other player's hit switches turned on/off (by hash, with the state): ours gets a hit while it differs.
-static struct { uint32_t hash; bool on; uint64_t at; } sw_hits_in[8];
+static struct { uint32_t hash; bool on; uint64_t at; } sw_hits_in[SW_MAX];  // (SW_MAX: a shrine can have more than 8 hit switches)
 static void switch_hit_ev(const uint8_t *data, int len) {
     if (len != (int)sizeof(EvSwitch)) return;
     EvSwitch e;
@@ -217,9 +217,9 @@ static void switch_hit_ev(const uint8_t *data, int len) {
     if (!switch_on() || e.area != local_area(area, sizeof area) || e.on > 1) return;
     uint64_t now = plat_now_ns();
     int k = -1;
-    for (int i = 0; i < 8 && k < 0; i++)
+    for (int i = 0; i < SW_MAX && k < 0; i++)
         if (sw_hits_in[i].hash == e.hash) k = i;
-    for (int i = 0; i < 8 && k < 0; i++)
+    for (int i = 0; i < SW_MAX && k < 0; i++)
         if (!sw_hits_in[i].hash || now - sw_hits_in[i].at > 3000000000ull) k = i;
     if (k < 0) return;
     sw_hits_in[k].hash = e.hash, sw_hits_in[k].on = e.on, sw_hits_in[k].at = now;
@@ -291,7 +291,7 @@ static void sw_hit_frame(Cpu *c, struct Sw *s, bool together, uint32_t here, uin
     (void)c;
     bool on = sw_signal(s->actor);
     bool spin = sw_spin_ready(s);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < SW_MAX; i++) {
         if (sw_hits_in[i].hash != s->hash) continue;
         s->remote_on = sw_hits_in[i].on;  // (what theirs is now: a held switch stays held until they say "off")
         if (spin) {  // (its own AI follows the speed we give it: nothing to inject)
@@ -391,6 +391,7 @@ static void switch_ev(const uint8_t *data, int len) {
 }
 static void switches_frame(Cpu *c) {
     if (!switch_on()) return;
+    static bool sw_was_together;
     uint64_t now = plat_now_ns();
     char area[96];
     uint32_t here = local_area(area, sizeof area);
@@ -399,13 +400,28 @@ static void switches_frame(Cpu *c) {
         sw_n = 0, sw_area = here;
         memset(sw_remote, 0, sizeof sw_remote);
         memset(sw_hits_in, 0, sizeof sw_hits_in);
+        sw_was_together = false;  // (VERIFY FIX) so the join replay runs in the new area even if both arrived together
         return;
     }
-    CoopState rs;
-    double rage = 99;
-    bool together = coop_net_get_remote(&rs, &rage) && rage < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here;
-    static bool sw_was_together;
-    bool joined_shrine = together && !sw_was_together && !strncmp(area, "CDungeon", 8) && coop_net_is_host() && waterpuz_on();
+    // (multi) Any other world player in our area, not only the world partner: 3-player rooms have more.
+    bool together = false;
+    {
+        uint32_t w = coop_net_world_players(3.0);
+        int me = coop_net_my_id();
+        for (int p = 0; p < COOP_MAX_PLAYERS && !together; p++) {
+            if (!(w >> p & 1) || p == me) continue;
+            CoopState rs;
+            double rage = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&rs, &rage);
+            coop_net_view(-1);
+            together = ok && rage < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here;
+        }
+    }
+    // (SWJOIN) host: on a rejoin (not only in a shrine) replay every hit switch's state (on AND off), so a shrine's
+    // crystals/torches or an overworld switch are the same after a load or a split; the old replay was CDungeon-only,
+    // host-only, waterpuz-on only and sent "on" only.
+    bool joined = together && !sw_was_together && coop_net_is_host();
     sw_was_together = together;
     if (!together && !sw_probe) {
         for (int i = 0; i < sw_n; i++) {
@@ -429,10 +445,11 @@ static void switches_frame(Cpu *c) {
         struct Sw *s = &sws[i];
         if (!sw_alive(s)) { sws[i--] = sws[--sw_n]; continue; }
         if (s->hit) {
-            if (joined_shrine && s->hit_on && !sw_is_pinwheel(s->name) && now - s->found_ns > 1500000000ull) {
-                EvSwitch e = {s->hash, here, 1, {0}};
+            if (joined && !sw_is_pinwheel(s->name) && now - s->found_ns > 1500000000ull) {
+                EvSwitch e = {s->hash, here, s->hit_on ? 1 : 0, {0}};
                 coop_net_send_event(EV_SWITCH_HIT, &e, sizeof e);
-                LOG("[coop] switch %s %u: host shared active shrine switch on join\n", s->name, s->hash);
+                LOG("[coop] switch %s %u: host shared hit switch state (%s) on join\n", s->name, s->hash,
+                    s->hit_on ? "on" : "off");
             }
             sw_hit_frame(c, s, together, here, now);
             continue;

@@ -3735,15 +3735,27 @@ static void armor_frame(Cpu *c, const CoopState *rs, bool have) {
         float fixed[12];
         if (i == 0 && p->frames >= 6 && hairbind(c, p)) continue;  // (HAIRBIND: the game places it from the body)
         // (HAIRNECK, coop/ragdoll.inc: the trunk-to-head bones placed by modifiers; the actor matrix stays the body's)
-        if (i == 0 && p->frames >= 6 && hairneck(c, p)) {
-            memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX), 48);
-            memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX2), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX2), 48);
-            continue;
-        }
-        if (i == 0 && p->frames >= 6 && headfix(c, p->actor, fixed)) {
-            memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX), fixed, 48);
-            memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX2), fixed, 48);
-            continue;
+        // It was written for the long-haired looks (Zelda etc.), whose head model does not share the body's bone
+        // lengths. The original Link's head armour has the same skeleton as his body, and forcing the trunk/head
+        // chain on it (plus the Havok hair cloth) can throw the hair out; use it only for look > 0.
+        // SAVAGEWIND_COOP_HAIRNECK_LINK=1 keeps the old behaviour for original Link (A/B).
+        static int hairneck_link_c = -1;
+        bool hairneck_here = avatar.look > 0 || env_on("SAVAGEWIND_COOP_HAIRNECK_LINK", &hairneck_link_c);
+        // (VERIFY FIX) HEADFIX was the fallback whenever hairneck() returned false. With HAIRNECK skipped for the
+        // original Link, the old if-chain still fell through to headfix (its matrix math has a known scale risk), not
+        // to the plain body-matrix copy. Skip BOTH skeleton corrections for look 0 (unless the A/B env is set): the
+        // head puppet then copies the body's matrices unchanged, as documented for SAVAGEWIND_COOP_HAIRNECK_LINK=0.
+        if (i == 0 && p->frames >= 6 && hairneck_here) {
+            if (hairneck(c, p)) {
+                memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX), 48);
+                memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX2), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX2), 48);
+                continue;
+            }
+            if (headfix(c, p->actor, fixed)) {
+                memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX), fixed, 48);
+                memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX2), fixed, 48);
+                continue;
+            }
         }
         memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX), 48);
         memcpy((void *)(uintptr_t)(p->actor + ACTOR_MTX2), (void *)(uintptr_t)(avatar.actor + ACTOR_MTX2), 48);
@@ -4272,14 +4284,23 @@ static void avatar_inputs_reset(void) {
     astree_charge_lv = 0;
     nodepos_avatar = nodepos_avatar_initial;
     uint64_t charge_handle = avl.cf_h, ice_handle = avl.ice_h, fire_handle = avl.fire_h, shock_handle = avl.shock_h;
+    uint64_t glide_handle = avl.glide_h, mg_handle = avl.mg_h, mg_move_handle = avl.mg_move_h;  // (HLEKEEP)
     memset(&avl, 0, sizeof avl);
     avl.cf_h = charge_handle;
     avl.ice_h = ice_handle;
     avl.fire_h = fire_handle;
     avl.shock_h = shock_handle;
+    avl.glide_h = glide_handle;
+    avl.mg_h = mg_handle;
+    avl.mg_move_h = mg_move_handle;
     if (shock_handle) memset((void *)(uintptr_t)shock_handle, 0, 0x20);
     if (ice_handle) memset((void *)(uintptr_t)ice_handle, 0, 0x20);
     if (fire_handle) memset((void *)(uintptr_t)fire_handle, 0, 0x20);
+    // (VERIFY FIX) the preserved sound handles are zeroed like the four above: a stale live-sound record from the
+    // old actor must not be taken for a running paraglider / Magnesis sound by the next avatar.
+    if (glide_handle) memset((void *)(uintptr_t)glide_handle, 0, 0x20);
+    if (mg_handle) memset((void *)(uintptr_t)mg_handle, 0, 0x20);
+    if (mg_move_handle) memset((void *)(uintptr_t)mg_move_handle, 0, 0x20);
     avl.sw_was_anim = -1;
     outfit_done[0] = 0;
     armor_resync = false;
@@ -4434,7 +4455,7 @@ static void avatar_frame(Cpu *c) {
     // ground, unless a fresh ragdoll pose drives the bones (that one conforms to the slope by itself).
     static bool av_down_said;
     if (downed_ground_on() && avatar.frames >= 6 && !tree) {
-        int dpid = coop_net_partner_id();
+        int dpid = multi_in_pid();  // (multi: the player this avatar shows, not always the world partner)
         uint64_t down_ns = 0;
         if (dpid >= 0 && dpid < COOP_MAX_PLAYERS && downed_partner_down_ns(dpid, &down_ns) &&
             now - down_ns >= 850000000ull && !rag_active_pose()) {
@@ -4496,7 +4517,14 @@ static void avatar_frame(Cpu *c) {
         }
     }
     for (int i = 0; i < 3; i++) d2 += (rs.pos[i] - avatar.pos[i]) * (rs.pos[i] - avatar.pos[i]);
-    if (d2 > 20 * 20) k = 1;  // (far: jump there)
+    if (d2 > 20 * 20) {  // (far: jump there)
+        k = 1;
+        // (HAIRJUMP) A teleport snaps the avatar and its puppets across the map in one frame; the hair puppet's
+        // Havok cloth strands can be stretched into long spikes by such a jump. Drop the head puppet so armor_frame
+        // makes it again from rest (fresh cloth) at the new place. SAVAGEWIND_COOP_HAIRJUMP_RESET=0: off.
+        static int hairjump_c = -1;
+        if (env_on("SAVAGEWIND_COOP_HAIRJUMP_RESET", &hairjump_c) && armor_pup[0].actor) pup_drop(c, &armor_pup[0]);
+    }
     for (int i = 0; i < 3; i++) avatar.pos[i] += (rs.pos[i] - avatar.pos[i]) * k;
     float dy = fmodf(rs.yaw - avatar.yaw + 540, 360) - 180;
     avatar.yaw += dy * k;

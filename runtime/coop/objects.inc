@@ -117,7 +117,7 @@ static bool rb_get_linvel(Cpu *c, uint64_t rb, float out[3]) {
 // other side owns (it ends a frame > OBJ_CLAIM_M from where we put it), we take it over with a newer claim. Owners
 // keep their objects (no time-out: a door that one side opened must not be closed again by the other side's logic).
 // SAVAGEWIND_COOP_OBJECTS=0 turns this off.
-#define OBJ_MAX 160
+#define OBJ_MAX 320  // (was 160: a long session in a busy shrine / camp filled the table and no new object was shared)
 #define OBJ_MOVE_M 0.20f    // our copy moved this far from where it rested: ours now (when nobody owns it)
 #define OBJ_CLAIM_M 0.50f   // a followed copy ended a frame this far from where we put it: our player moved it
 #define OBJ_CALM_NS 1500000000ull  // after an object changed hands: no claim of ours for this long
@@ -313,7 +313,8 @@ static void obj_found(Cpu *c, uint64_t a, const char *name, void *ctx) {
         if (objs[i].actor == a) return;
     if (f->budget <= 0 || obj_n == OBJ_MAX) return;
     float p[3];
-    if (f->overworld && actor_dist(a, f->me, p) > 80.0f) return;
+    // (overworld objects are shared and kept up to 120 m (obj_near_any): find them up to the same distance)
+    if (f->overworld && actor_dist(a, f->me, p) > 120.0f) return;
     f->budget--;
     uint32_t h = actor_hash(c, a);
     objects_fast_only = true;
@@ -997,6 +998,12 @@ static void objects_frame(Cpu *c) {
         return;
     }
     fb_together = together;
+    // (REJOINRECON) On a rejoin (together false -> true) the host gives objects nobody owns a fresh claim for a few
+    // seconds: after a read the two sides can sit at different resting spots with owner 0 and never send again.
+    static bool together_was, recon_host;
+    static uint64_t obj_recon_until_ns;
+    if (together && !together_was) obj_recon_until_ns = now + 8000000000ull, recon_host = coop_net_is_host();
+    together_was = together;
     if (farbrk_on() && brk_on() && overworld) farbrk_frame(c, now, me, together);
     uint64_t held = carry_on() ? local_held() : 0;
     if (held) {  // (local_look: a shared object's prop is not kept on the avatar after the throw)
@@ -1117,6 +1124,15 @@ static void objects_frame(Cpu *c) {
         bool theirs = have_ro && age < OBJ_STALE_S && (ro.flags & COOP_OBJ_OWNED);
         objtrace_line(o, &ro, have_ro, age, now);
         bool settled = now - o->found_ns > OBJ_SETTLE_NS;
+        // (REJOINRECON) host, after a rejoin: claim a settled object with no owner (and no fresher claim of theirs)
+        // once so its pose goes out again; guests follow it like any host-owned object. The changed_ns stamp puts it
+        // into the normal 1.5 s calm period, so our player's or the other side's physics cannot flip it right back.
+        if (recon_host && obj_recon_until_ns && now < obj_recon_until_ns && o->owner == 0 && settled && !theirs) {
+            uint16_t g = o->gen;
+            if (have_ro && (int16_t)(ro.gen - g) > 0) g = ro.gen;
+            o->owner = 1, o->gen = (uint16_t)(g + 1), o->moved_ns = o->changed_ns = now;
+            LOG("[coop] objects: %s %u re-claimed after a rejoin (claim %u)\n", o->name, o->hash, o->gen);
+        }
         // Our player holds it: ours at once (a newer claim; no settle/calm wait: lifting is unambiguous).
         bool holding = held && o->actor == held;
         if (holding) {
@@ -1457,9 +1473,12 @@ static void objects_frame(Cpu *c) {
                 quat_mtx(ro.rot, to, m);
                 rb_set_transform(c, o->rb, m);
                 rb_set_linvel(c, o->rb, dvel);
+                // (FPSFAIR) where it should be at our next frame: it moves along that velocity until then. The
+                // old fixed 1/30 assumed 30 fps (at 60 fps o->put was always one step ahead, at 30 one behind).
+                float fdt = o->driven_ns && now > o->driven_ns ? (float)((now - o->driven_ns) / 1e9) : 1.0f / 60.0f;
+                if (fdt < 0.004f || fdt > 0.1f) fdt = 1.0f / 60.0f;
                 o->driven_ns = now;
-                // (where it should be at our next look: it moves along that velocity until then)
-                for (int k = 0; k < 3; k++) o->put[k] = to[k] + dvel[k] * (1.0f / 30.0f);
+                for (int k = 0; k < 3; k++) o->put[k] = to[k] + dvel[k] * fdt;
                 o->have_put = true;
             }
         } else if (o->owner == 0) {

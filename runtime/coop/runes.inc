@@ -392,10 +392,23 @@ static void ice_frame(Cpu *c) {
     }
     float me[3];
     memcpy(me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
-    CoopState rs;
-    double rage = 99;
-    bool together = coop_net_get_remote(&rs, &rage) && rage < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD) &&
-                    rs.area == here && (!strncmp(area, "CDungeon", 8) || (overworld && dist3(me, rs.pos) < 120.0f));
+    // (multi) Any other world player in the same area counts (not only the world partner): with 3 players the
+    // partner may be elsewhere while another guest is here, and Cryonis blocks / Stasis objects were not shared.
+    bool together = false;
+    {
+        uint32_t w = coop_net_world_players(3.0);
+        int meid = coop_net_my_id();
+        for (int p = 0; p < COOP_MAX_PLAYERS && !together; p++) {
+            if (!(w >> p & 1) || p == meid) continue;
+            CoopState rs;
+            double rage = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&rs, &rage);
+            coop_net_view(-1);
+            together = ok && rage < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here &&
+                       (!strncmp(area, "CDungeon", 8) || (overworld && dist3(me, rs.pos) < 120.0f));
+        }
+    }
     if (rune_aim_ns != aim_seen_ns) {  // (bugs B4) which rune was it? (the avatar code only sees "a rune is aimed")
         int32_t sel = -1;
         aim_seen_ns = rune_aim_ns;

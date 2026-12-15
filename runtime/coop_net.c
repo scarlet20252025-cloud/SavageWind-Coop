@@ -822,6 +822,7 @@ static bool packet_valid(const CoopPacket *p) {
     return true;
 }
 
+static void unretire(uint64_t session);  // (LEFTRETURN, defined with the resume helpers below)
 static bool session_retired(uint64_t session) {
     for (Retired *r = retired; r; r = r->next) if (r->session == session) return true;
     return false;
@@ -882,6 +883,10 @@ static struct {
     bool used;
     struct sockaddr_in addr;
     uint64_t session, last_ns, restarted_ns;
+    // (LEFTRETURN) The session retired by the 30 s silence cleanup, with its address: that guest may come back with
+    // the same session once its slot is free again (it used to be refused for good by session_retired).
+    uint64_t left_session;
+    struct sockaddr_in left_addr;
 } conn[COOP_MAX_PLAYERS];
 static int view_pid = -1;  // (game thread) coop_net_view
 
@@ -1361,20 +1366,37 @@ static void take_events(int L, const CoopEventPacket *p) {
             continue;
         if (shrine_type(type) && !shrine_payload_ok(type, e->data, e->len)) continue;
         if (target) {
-            if (in_count == EVENT_QUEUE) break;  // (keeps the order with the events below: comes again)
-            w->in_last = e->id;
-            if (target < COOP_MAX_PLAYERS && target != L && link_world(target) && !link_push(target, type, payload, e->len, L) &&
-                !(relay_dropped++ % 64))
-                LOG("[coop] player %d's event queue is full: an event of player %d for it not passed on (%u so far)\n",
-                    target, L, relay_dropped);
+            // (RELAYACK) Only acknowledge once the target's queue has room: an acknowledged event is never sent
+            // again, so a full relay queue used to lose it for that player for good. Not taken -> the sender resends.
+            if (target < COOP_MAX_PLAYERS && target != L && link_world(target)) {
+                if (wl[target].out_count >= EVENT_QUEUE) {
+                    w->in_last = e->id - 1;
+                    break;
+                }
+                if (!link_push(target, type, payload, e->len, L) && !(relay_dropped++ % 64))
+                    LOG("[coop] player %d's event queue is full: an event of player %d for it not passed on (%u so far)\n",
+                        target, L, relay_dropped);
+            }
             continue;
         }
         int origin = host_mode ? L : e->type >> 8;  // (a guest: the host names the player it relays)
         if (origin >= COOP_MAX_PLAYERS || (!host_mode && origin == my_id && my_id > 0)) continue;
         if (host_mode && L != partner_pid && type == EV_NUM_OBJ && !multiworld_on()) continue;  // (objects: the partner's only)
+        bool broadcast = host_mode && !ev_pairwise(type, e->data, e->len);
+        if (broadcast) {
+            // (RELAYACK) every world guest that will get a copy must have room before this event is taken: a full
+            // queue would otherwise drop the copy for that guest although the event was acknowledged here.
+            bool relay_full = false;
+            for (int g = 1; g < COOP_MAX_PLAYERS && !relay_full; g++)
+                if (g != L && link_world(g) && wl[g].out_count >= EVENT_QUEUE) relay_full = true;
+            if (relay_full) {
+                w->in_last = e->id - 1;  // not taken: the sender sends it again
+                break;
+            }
+        }
         in_events[in_count] = *e;
         in_events[in_count++].type = (uint16_t)(type | (origin << 8));
-        if (host_mode && !ev_pairwise(type, e->data, e->len))
+        if (broadcast)
             for (int g = 1; g < COOP_MAX_PLAYERS; g++)
                 if (g != L && link_world(g) && !link_push(g, type, e->data, e->len, L) && !(relay_dropped++ % 64))
                     LOG("[coop] player %d's event queue is full: an event of player %d not passed on (%u so far)\n", g, L,
@@ -2504,7 +2526,7 @@ static void take_remote_enemies(int L, const CoopEnemyPacket *p) {
 #define RELAY_MARGIN 6.0f
 #define RELAY_HOLD_NS 3000000000ull
 #define RELAY_FRESH_NS 3000000000ull  // an entry heard this recently counts (the guest has it loaded now)
-#define RELAY_POS_NS 1000000000ull    // a position this recent is passed on
+#define RELAY_POS_NS 2500000000ull    // a position this recent is passed on (was 1 s: the follower keeps it for 3 s, so the relay dropped it before the follower gave up)
 static struct { uint32_t hash; int8_t pid; uint64_t since_ns, used_ns; } relay_own[256];
 bool coop_net_set_enemy_generation(uint16_t generation) {
     pthread_mutex_lock(&lock);
@@ -2882,7 +2904,11 @@ static void log_status(uint64_t now) {
     pthread_mutex_lock(&lock);
     for (int i = 0; i < COOP_MAX_PLAYERS && w < sizeof who - 64; i++) {
         if (i == my_id) continue;
-        bool on = host_mode ? conn_recent(i, now) : (i == 0 ? have_peer && views[0].at_ns : ((players_mask >> i) & 1));
+        // (LOSTLOG) guest: the host counts as connected only while its state packet is fresh (it used to say
+        // "connected ... heard 1300 s ago" long after the host was gone)
+        bool on = host_mode ? conn_recent(i, now)
+                            : (i == 0 ? (have_peer && views[0].at_ns && now - views[0].at_ns <= 5000000000ull)
+                                      : ((players_mask >> i) & 1));
         if (!on) continue;
         count++;
         double heard = views[i].at_ns ? (now - views[i].at_ns) / 1e9 : -1;
@@ -2909,6 +2935,14 @@ static bool same_addr(const struct sockaddr_in *a, const struct sockaddr_in *b) 
 
 static bool conn_recent(int g, uint64_t now) {
     return g > 0 && conn[g].used && conn[g].session && now - conn[g].last_ns <= CONN_FORGET_NS;
+}
+
+// (LEFTRETURN) A non-partner guest that the 30 s silence cleanup retired may come back with the same session: its
+// packet is let in again while its old slot is still free and the address matches (host_admit then un-retires it).
+static bool left_return_ok(uint64_t session, const struct sockaddr_in *from) {
+    for (int g = 1; g < COOP_MAX_PLAYERS; g++)
+        if (!conn[g].used && conn[g].left_session == session && same_addr(&conn[g].left_addr, from)) return true;
+    return false;
 }
 
 // Stateless challenge, keyed separately from the room code. The address, UDP port and client session
@@ -3032,8 +3066,9 @@ static int host_admit(const struct sockaddr_in *from, const CoopPacket *p, uint6
     for (int g = 1; g < COOP_MAX_PLAYERS; g++)  // (an extra guest silent for long: its id is free again)
         if (conn[g].used && g != partner_pid && now - conn[g].last_ns > CONN_FORGET_NS) {
             LOG("[coop] player %d left (silent for 30 s)\n", g);
+            conn[g].left_session = conn[g].session, conn[g].left_addr = conn[g].addr;  // (LEFTRETURN)
             retire(conn[g].session);
-            conn[g].used = false;
+            conn[g].used = false, conn[g].session = 0;
             view_reset(g);
             link_reset(g), names_forget(g);  // (58)
         }
@@ -3058,12 +3093,20 @@ static int host_admit(const struct sockaddr_in *from, const CoopPacket *p, uint6
         }
         conn[pid].used = true, conn[pid].addr = *from, conn[pid].session = session, conn[pid].last_ns = now;
         conn[pid].restarted_ns = 0;
+        // (LEFTRETURN) this session may have been retired by the 30 s silence cleanup: take it back (any slot that
+        // remembers it), so its later packets are not refused by session_retired again.
+        for (int k = 1; k < COOP_MAX_PLAYERS; k++)
+            if (conn[k].left_session == session) {
+                unretire(session);
+                conn[k].left_session = 0;
+            }
         view_reset(pid);
         link_reset(pid), names_forget(pid);  // (58: a new guest's world data starts empty)
         LOG("[coop] player %d joined from %s:%d\n", pid, ip_masked(&from->sin_addr, (char[INET_ADDRSTRLEN]){0}), ntohs(from->sin_port));
     } else if (conn[pid].session != session) {  // (the guest restarted: same address, new session)
         if (conn[pid].restarted_ns && now - conn[pid].restarted_ns < 2000000000ull) return -1;
         retire(conn[pid].session);
+        conn[pid].left_session = 0;
         conn[pid].session = session, conn[pid].last_ns = conn[pid].restarted_ns = now;
         view_reset(pid);
         if (pid == partner_pid) peer_session = session;
@@ -3763,18 +3806,31 @@ static void handle_datagram(const unsigned char *wire, int n, struct sockaddr_in
     if (n == (int)sizeof(CoopEnemyPosePacket)) {  // (protocol 124, ENEMYRAG) dying enemies' poses: from a world link
         CoopEnemyPosePacket ep;
         memcpy(&ep, wire, sizeof ep);
-        if (ep.magic != COOP_EPOSE_MAGIC || ep.version != COOP_VERSION || ep.count > COOP_EPOSE_MAX || ep.pad8 || ep.pad8b ||
-            ep.pad)
+        // (EPOSEORIGIN) pad8 is the origin player of a host relay (0: the sender itself; old builds sent 0)
+        if (ep.magic != COOP_EPOSE_MAGIC || ep.version != COOP_VERSION || ep.count > COOP_EPOSE_MAX ||
+            ep.pad8 >= COOP_MAX_PLAYERS || ep.pad8b || ep.pad)
             return;
         for (int i = 0; i < ep.count; i++)
             if (!coop_enemy_pose_ok(&ep.p[i])) return;
         pthread_mutex_lock(&lock);
         int L = world_link_from(&from, ep.session, ep.echo);
         uint64_t now = plat_now_ns();
-        if (L >= 0 && L < COOP_MAX_PLAYERS && link_on(L) &&
-            (!epose_rx_ns[L] || (int32_t)(ep.seq - epose_seq_in[L]) > 0 || now - epose_rx_ns[L] > 1000000000ull)) {
-            epose_seq_in[L] = ep.seq, epose_rx_ns[L] = now;
+        // (EPOSEORIGIN) a relayed pose is tracked under its origin's own seq slot (the host's own: pad8 == 0, slot L)
+        int slot = ep.pad8 ? (int)ep.pad8 : L;
+        if (L >= 0 && L < COOP_MAX_PLAYERS && slot < COOP_MAX_PLAYERS && link_on(L) &&
+            (!epose_rx_ns[slot] || (int32_t)(ep.seq - epose_seq_in[slot]) > 0 || now - epose_rx_ns[slot] > 1000000000ull)) {
+            epose_seq_in[slot] = ep.seq, epose_rx_ns[slot] = now;
             for (int i = 0; i < ep.count; i++) take_remote_epose(&ep.p[i], now);
+            // (EPOSEORIGIN) host: pass another guest's enemy ragdoll pose on to the other world guests (it used to stop
+            // at the host: in a 3-player room a dying enemy from guest A never reached guest B)
+            if (host_mode && L > 0) {
+                for (int g = 1; g < COOP_MAX_PLAYERS; g++) {
+                    if (g == L || !link_world(g) || !conn_recent(g, now)) continue;
+                    CoopEnemyPosePacket q = ep;
+                    q.pad8 = (uint8_t)L, q.session = local_session, q.echo = conn[g].session;
+                    coop_sendto(sock, &q, (int)sizeof q, &conn[g].addr);
+                }
+            }
         }
         pthread_mutex_unlock(&lock);
         return;
@@ -3846,7 +3902,9 @@ static void handle_datagram(const unsigned char *wire, int n, struct sockaddr_in
         uint64_t now = plat_now_ns();
         int pid = -1;
         if (host_mode) {
-            if (!session_retired(p.session) && host_confirm(&from, &p, now))
+            // (LEFTRETURN) a guest retired by the 30 s cleanup is let back in with the same session while its old slot
+            // is free: without this, a network drop longer than 30 s locked that guest out for good.
+            if ((!session_retired(p.session) || left_return_ok(p.session, &from)) && host_confirm(&from, &p, now))
                 pid = host_admit(&from, &p, now);
         } else if (have_peer && same_addr(&from, &peer) && p.echo == local_session) {
             // Guest: only the host. A new host session (the host restarted) starts everything again.
@@ -3968,7 +4026,27 @@ static void send_local(uint32_t *seq) {
     }
     uint64_t now_ns = plat_now_ns();
     bool send = have_peer && (!host_mode || conn_recent(partner_pid, now_ns));
-    bool world = host_mode || guest_partner;  // (56) an extra guest sends no world data (the host ignores it)
+    // (GUESTLOST) A guest that has not heard the host for 10 s stops the world traffic (enemies, events, objects, ...)
+    // and only sends a state probe once a second until the host answers: the Steam queue no longer fills with
+    // resends (result 25) and the game is not really playing a shared world any more. have_peer/peer_session stay, so
+    // the same host session resumes at once when its next state packet arrives (or the host restarts: new session).
+    static bool lost_said;
+    bool host_lost = !host_mode && have_peer && peer_session && views[0].at_ns && now_ns - views[0].at_ns > 10000000000ull;
+    if (host_lost) {
+        static uint64_t probe_ns;
+        if (now_ns < probe_ns) send = false;
+        else probe_ns = now_ns + 1000000000ull;
+        if (!lost_said) {
+            lost_said = true;
+            LOG("[coop] host lost (no state packet for 10 s): world traffic paused, probing once a second\n");
+        }
+    } else if (lost_said) {
+        lost_said = false;
+        // (VERIFY FIX) only say "host is back" when it really answered (have_peer may just have been cleared)
+        if (have_peer && views[0].at_ns && now_ns - views[0].at_ns <= 10000000000ull)
+            LOG("[coop] host is back: world traffic resumes\n");
+    }
+    bool world = (host_mode || guest_partner) && !host_lost;  // (56) an extra guest sends no world data (the host ignores it)
     struct sockaddr_in to = peer;
     int self_link = host_mode ? partner_pid : 0;  // (58) the world link of `to` (host: the partner's)
     CoopEnemyPacket ep = {0};

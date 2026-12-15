@@ -489,6 +489,20 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
     CoopState rs;
     double rage = 99;
     bool peer = coop_net_get_remote(&rs, &rage) && rage < 5.0;
+    // (multi) any other world player in the world counts for sharing a cutscene (not only the world partner)
+    if (!peer) {
+        uint32_t w = coop_net_world_players(5.0);
+        int me = coop_net_my_id();
+        for (int p = 0; p < COOP_MAX_PLAYERS && !peer; p++) {
+            if (!(w >> p & 1) || p == me) continue;
+            CoopState r2;
+            double a2 = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&r2, &a2);
+            coop_net_view(-1);
+            peer = ok && a2 < 5.0 && (r2.flags & COOP_FLAG_IN_WORLD);
+        }
+    }
     if (!replayed && beast_join_quiet()) {  // (BEASTCATCHUP, beast.inc: our late start of the partner's boss fight)
         LOG("[coop] story: cutscene %s / %s here: our own catch-up of the partner's boss fight, not sent\n", flow, entry);
         return;

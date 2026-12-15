@@ -776,7 +776,17 @@ void rt_coop_game_frame(void) {
         spawn_hold_frame(plat_now_ns());  // (first: no creations while an event / load runs, crash report 21)
         bloodmoon_frame(gc);
         publish_local(gc);
-        reload_guard_frame(plat_now_ns());  // (after publish_local: local_in_world current)
+        // (RELOADSYNC) A load that does not go through the death path (menu load, pause-menu System > Load) used to
+        // roll the session's shared world flags back here: restore them as soon as the load is over, like a death.
+        // (VERIFY FIX) reloadsync_apply walks actors and sets GDT flags: only call it once the world is really back
+        // (local_in_world). The guard can also end by its 60 s timeout while still loading: keep it due and apply it
+        // on the first frame in the world, instead of running a world walk during a teardown.
+        static bool reloadsync_due;
+        if (reload_guard_frame(plat_now_ns())) reloadsync_due = true;
+        if (reloadsync_due && gc && local_in_world()) {
+            reloadsync_due = false;
+            reloadsync_apply(gc, plat_now_ns());
+        }
         enemy_load_watch(plat_now_ns());  // (LOADHOLD, enemies.inc: also while our own load runs)
         splithud_frame();  // (split map: after publish_local, which keeps local_in_world current)
         coop_weather_frame(gc);

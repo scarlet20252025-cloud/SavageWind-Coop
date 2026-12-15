@@ -1875,7 +1875,8 @@ int main(int argc, char **argv) {
       ep.p[1].root[1]=2e5f; SENDE(); assert(!coop_net_remote_enemy_pose(700,&eo,&age));             // too far
       ep.p[1].root[1]=210; ep.p[1].q[3][0]=5; SENDE(); assert(!coop_net_remote_enemy_pose(700,&eo,&age));  // unmasked not 0
       ep.p[1].q[3][0]=0; ep.count=3; SENDE(); assert(!coop_net_remote_enemy_pose(700,&eo,&age));     // count
-      ep.count=2; ep.pad8=1; SENDE(); assert(!coop_net_remote_enemy_pose(700,&eo,&age));             // padding
+      // (EPOSEORIGIN) pad8 is the relay origin player id: COOP_MAX_PLAYERS and above are invalid
+      ep.count=2; ep.pad8=COOP_MAX_PLAYERS; SENDE(); assert(!coop_net_remote_enemy_pose(700,&eo,&age));  // bad origin
       ep.pad8=0; SENDE();
       assert(coop_net_remote_enemy_pose(700,&eo,&age) && eo.root[0]==-880.5f && eo.flags==COOP_POSE_ACTIVE);  // accepted
       assert(coop_net_remote_enemy_pose(701,&eo,&age) && !coop_net_remote_enemy_pose(702,&eo,&age));

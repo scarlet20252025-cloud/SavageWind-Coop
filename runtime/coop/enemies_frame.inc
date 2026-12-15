@@ -818,6 +818,14 @@ static void enemies_frame(Cpu *c) {
         if (!placed) return;
     }
     uint64_t now = plat_now_ns();
+    {  // (FPSFAIR) frame time for the enemy follow smoothing in enemies.inc (follow_step / rot_step)
+        static uint64_t last_ns;
+        if (last_ns && now > last_ns) {
+            float dt = (float)((now - last_ns) / 1e9);
+            if (dt >= 0.002f && dt <= 0.1f) enemy_frame_dt = dt;
+        }
+        last_ns = now;
+    }
     {  // (108) a blood moon brings the night's Chuchus back
         static uint16_t bm_was;
         if (bloodmoon_serial != bm_was) {
@@ -1877,7 +1885,11 @@ static void enemies_frame(Cpu *c) {
             while (k > 0 && dist[order[k - 1]] > dist[i]) order[k] = order[k - 1], k--;
             order[k] = i;
         }
-    int animal_max = COOP_ENEMY_MAX - npc_n;  // (npc.inc: townspeople before wild animals, after real enemies)
+    // (npc.inc: townspeople before wild animals, after real enemies) Only the NPC entries that can really take a
+    // slot after the loaded enemies are kept free: the old COOP_ENEMY_MAX - npc_n counted all candidates (up to 16)
+    // and pushed every animal out of the packet in a town, so the other side ran its own copies.
+    int npc_keep = npc_n < COOP_ENEMY_MAX - loaded_max ? npc_n : COOP_ENEMY_MAX - loaded_max;
+    int animal_max = loaded_max - npc_keep;
     for (int j = 0; j < n && picked < loaded_max; j++) {
         if (enemies[order[j]].animal && picked >= animal_max) continue;
         enemy_entry(c, &enemies[order[j]], &out[picked++]);

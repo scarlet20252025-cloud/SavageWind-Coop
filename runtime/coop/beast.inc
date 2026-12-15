@@ -462,6 +462,20 @@ static void beast_catchup_frame(void) {
     double age = 99;
     bool together = b >= 0 && local_in_world() && coop_net_get_remote(&rs, &age) && age < 2.0 &&
                     (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here;
+    // (multi) another world player in the same beast also counts (not only the world partner)
+    if (!together && b >= 0 && local_in_world()) {
+        uint32_t w = coop_net_world_players(3.0);
+        int me = coop_net_my_id();
+        for (int p = 0; p < COOP_MAX_PLAYERS && !together; p++) {
+            if (!(w >> p & 1) || p == me) continue;
+            CoopState r2;
+            double a2 = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&r2, &a2);
+            coop_net_view(-1);
+            together = ok && a2 < 2.0 && (r2.flags & COOP_FLAG_IN_WORLD) && r2.area == here;
+        }
+    }
     if (!together) { sent_area = 0, rounds = 0; return; }
     uint64_t now = plat_now_ns();
     if (sent_area == here && (rounds >= 3 || now < next_ns)) return;

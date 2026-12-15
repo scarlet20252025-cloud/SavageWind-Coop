@@ -472,6 +472,26 @@ static bool drop_partner(float pos[3]) {
     memcpy(pos, rs.pos, 12);
     return true;
 }
+// (multi) Is any other world player (the partner OR another guest, host or guest) in our area and, when limit > 0,
+// within limit metres of pos? Drops and tree drops are broadcast to every world guest: deciding by the partner
+// alone left the closer guest out when the host's partner was far away (3-player rooms).
+static bool drop_any_peer_near(const float pos[3], float limit) {
+    char area[96];
+    uint32_t here = local_area(area, sizeof area);
+    uint32_t w = coop_net_world_players(3.0);
+    int me = coop_net_my_id();
+    for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+        if (!(w >> p & 1) || p == me) continue;
+        CoopState rs;
+        double age = 99;
+        coop_net_view(p);
+        bool ok = coop_net_get_remote(&rs, &age);
+        coop_net_view(-1);
+        if (!ok || age > 3.0 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != here) continue;
+        if (limit <= 0.0f || dist3(rs.pos, pos) < limit) return true;
+    }
+    return false;
+}
 
 static void drop_gone_send(const struct Drop *d, int reason) {
     if (reason == COOP_DROP_VANISHED && reload_guard()) {  // (RELOADGUARD: the save's teardown)
@@ -811,35 +831,44 @@ static void drops_throw_watch(Cpu *c, uint64_t now) {
     d->flying = true;
 }
 
-// The flying weapon against the other player's avatar (in our game): a hit is told to the other game.
+// The flying weapon against the other player's avatar (in our game): a hit is told to the other game. (multi) Any
+// other player's drawn avatar is tested, not only the world partner's; a hit on an extra guest goes to that player
+// only (send_event_to), the partner as before (broadcast / pairwise AREAFX).
 static void drops_throw_hit(struct Drop *d, const float prev[3], const float p[3], float v) {
-    if (d->hit_done || !d->flying || v < 1.5f || !pvp_on() || !avatar.actor || !avatar_alive() || avatar.frames < 6)
-        return;
-    float pp[3];
-    if (!drop_partner(pp)) return;
-    const float *am = (const float *)(uintptr_t)(avatar.actor + ACTOR_MTX);
-    float lo[3] = {am[3], am[7] + PVP_BODY_LO, am[11]}, hi[3] = {am[3], am[7] + PVP_BODY_HI, am[11]};
-    float dist = seg_seg(prev, p, lo, hi);
-    float dir[3] = {p[0] - prev[0], 0, p[2] - prev[2]}, l = sqrtf(dir[0] * dir[0] + dir[2] * dir[2]);
-    if (l > 1e-4f) dir[0] /= l, dir[2] /= l;
-    else dir[0] = 0, dir[2] = 1;
-    // (2026-11-12, test_drops on protocol 34; throwtrace) the weapon bounces off the avatar's collision capsule
-    // (Dm_CoopBody, r 0.4) before its origin (the grip; the blade reaches ~0.8 m ahead) gets near the axis: a thrown
-    // sword stopped 1.07 m from the axis and fell back (no hit with 0.8 m). So THROW_BODY_R is 1.2 m, and the push
-    // goes the way the weapon last flew AT the avatar (the frame of the hit may already be the bounce).
-    float to[3] = {am[3] - prev[0], 0, am[11] - prev[2]}, tl = sqrtf(to[0] * to[0] + to[2] * to[2]);
-    if (tl > 1e-3f && (dir[0] * to[0] + dir[2] * to[2]) / tl > 0.3f) memcpy(d->fly_dir, dir, 12);
-    if (getenv("SAVAGEWIND_COOP_THROWTRACE"))
-        LOG("[coop] throwtrace %s: at %.2f %.2f %.2f, %.2f m from the body axis, %.1f m/s, dir %.2f %.2f\n",
-            d->name, p[0], p[1], p[2], dist, v, dir[0], dir[2]);
-    if (dist > THROW_BODY_R) return;
-    if (d->fly_dir[0] || d->fly_dir[2]) dir[0] = d->fly_dir[0], dir[2] = d->fly_dir[2];
-    d->hit_done = true;
-    int power = weapon_power(d->name);
-    CoopAreaFx e = {COOP_AREAFX_THROW, 0, (int16_t)(power > 400 ? 400 : power), {p[0], p[1], p[2]}, {dir[0], 0, dir[2]}, 0};
-    bool ok = coop_net_send_event(COOP_EV_AREAFX, &e, sizeof e);
-    LOG("[coop] drops: our thrown %s hit the other player (%.2f m from the body axis, %.1f m/s, power %d): %s\n", d->name,
-        dist, v, power, ok ? "told them" : "NOT sent");
+    if (d->hit_done || !d->flying || v < 1.5f || !pvp_on() || rav_n <= 0) return;
+    char area[96];
+    uint32_t here = local_area(area, sizeof area);
+    for (int t = 0; t < rav_n; t++) {
+        const struct RemoteAv *ra = &rav[t];
+        if (!ra->actor || !in_guest(ra->actor) || !ra->fresh || !(ra->rs.flags & COOP_FLAG_IN_WORLD) ||
+            ra->rs.area != here)
+            continue;
+        const float *am = (const float *)(uintptr_t)(ra->actor + ACTOR_MTX);
+        float lo[3] = {am[3], am[7] + PVP_BODY_LO, am[11]}, hi[3] = {am[3], am[7] + PVP_BODY_HI, am[11]};
+        float dist = seg_seg(prev, p, lo, hi);
+        float dir[3] = {p[0] - prev[0], 0, p[2] - prev[2]}, l = sqrtf(dir[0] * dir[0] + dir[2] * dir[2]);
+        if (l > 1e-4f) dir[0] /= l, dir[2] /= l;
+        else dir[0] = 0, dir[2] = 1;
+        // (2026-11-12, test_drops on protocol 34; throwtrace) the weapon bounces off the avatar's collision capsule
+        // (Dm_CoopBody, r 0.4) before its origin (the grip; the blade reaches ~0.8 m ahead) gets near the axis: a thrown
+        // sword stopped 1.07 m from the axis and fell back (no hit with 0.8 m). So THROW_BODY_R is 1.2 m, and the push
+        // goes the way the weapon last flew AT the avatar (the frame of the hit may already be the bounce).
+        float to[3] = {am[3] - prev[0], 0, am[11] - prev[2]}, tl = sqrtf(to[0] * to[0] + to[2] * to[2]);
+        if (tl > 1e-3f && (dir[0] * to[0] + dir[2] * to[2]) / tl > 0.3f) memcpy(d->fly_dir, dir, 12);
+        if (getenv("SAVAGEWIND_COOP_THROWTRACE"))
+            LOG("[coop] throwtrace %s: at %.2f %.2f %.2f, %.2f m from player %d's body axis, %.1f m/s, dir %.2f %.2f\n",
+                d->name, p[0], p[1], p[2], dist, ra->pid, v, dir[0], dir[2]);
+        if (dist > THROW_BODY_R) continue;
+        if (d->fly_dir[0] || d->fly_dir[2]) dir[0] = d->fly_dir[0], dir[2] = d->fly_dir[2];
+        d->hit_done = true;
+        int power = weapon_power(d->name);
+        CoopAreaFx e = {COOP_AREAFX_THROW, 0, (int16_t)(power > 400 ? 400 : power), {p[0], p[1], p[2]}, {dir[0], 0, dir[2]}, 0};
+        bool ok = ra->partner ? coop_net_send_event(COOP_EV_AREAFX, &e, sizeof e)
+                              : coop_net_send_event_to(ra->pid, COOP_EV_AREAFX, &e, sizeof e);
+        LOG("[coop] drops: our thrown %s hit player %d (%.2f m from the body axis, %.1f m/s, power %d): %s\n", d->name,
+            ra->pid, dist, v, power, ok ? "told them" : "NOT sent");
+        return;  // one hit per throw
+    }
 }
 
 // The other game's thrown weapon hit our Link there (game thread, from pvp_areafx_ev).
@@ -1528,7 +1557,10 @@ static void drops_frame(Cpu *c) {
     }
     char area[96];
     uint32_t here = local_in_world() ? local_area(area, sizeof area) : 0;
-    if (!drops_on() || !here || here != area_was) {  // (a load / area change: the actors are gone)
+    // (DROPSHOLD) Being briefly out of the world (an event, a death wait, the 3 s settle after entering) is not an
+    // area change: keep the tracked drops instead of forgetting them silently. Their actor handles are re-checked
+    // with drop_alive when we are back; a real load / area change (here != area_was) still starts from an empty table.
+    if (!drops_on() || (here && here != area_was)) {  // (a load / area change: the actors are gone)
         if (drop_n || drop_pending_n) LOG("[coop] drops: %d tracked items forgotten (area change / load)\n", drop_n);
         drop_n = 0, drop_pending_n = 0, drop_pouch_n = -1, area_was = here, drop_hold_n = 0, drop_far_n = 0;
         drops_cook_until_ns = 0;
@@ -1536,6 +1568,7 @@ static void drops_frame(Cpu *c) {
         memset(drop_held_was, 0, sizeof drop_held_was);  // (actor addresses are reused after a load)
         return;
     }
+    if (!here) return;  // (out of the world: keep watching nothing until local_in_world is back)
     if (drop_hold_n && !spawn_hold()) {  // (drops that came in during the spawn hold: made now)
         CoopDrop q[8];
         int n = drop_hold_n;
@@ -1578,7 +1611,7 @@ static void drops_frame(Cpu *c) {
     drop_held_note(now);
     bool paused = local_paused(), polled = false;
     drops_race_frame(c, now, paused);
-    float me[3], partner[3];
+    float me[3], partner[3] = {0, 0, 0};
     int holding = -1;  // (our Link holds something in his hands: asked once per frame, only when needed)
     drop_me(me);
     bool need_throw_poll = false;
@@ -1606,7 +1639,23 @@ static void drops_frame(Cpu *c) {
         LOG("[coop] drops: an item we held left Link's hands: looking for it now\n");
         drops_pending_frame(c, now);
     }
-    bool have_partner = drop_partner(partner);
+    (void)drop_partner(partner);  // (log line below; whether to send is drop_any_peer_near, so a closer extra guest counts)
+    // (DROPRESHARE) A player who joins or comes back (a new id in the world mask) has none of the drops shared before:
+    // mark our resting shared drops unsent so the normal send path sends them again once near. A game that already
+    // has the copy ignores a non-UPDATE DROP for an id it knows; a new / returning one makes its copy.
+    {
+        static uint32_t drop_peers_was;
+        uint32_t drop_peers_now = coop_net_world_players(3.0);
+        if ((drop_peers_now & ~drop_peers_was) && drop_n) {
+            int again = 0;
+            for (int i = 0; i < drop_n; i++) {
+                struct Drop *d = &drops[i];
+                if (d->ours && d->sent && d->resting && !d->tree) d->sent = false, d->updates = 0, again++;
+            }
+            if (again) LOG("[coop] drops: a player joined or came back: %d of our drops to share again\n", again);
+        }
+        drop_peers_was = drop_peers_now;
+    }
     for (int i = 0; i < drop_n; i++) {
         struct Drop *d = &drops[i];
         bool alive = drop_alive(d);
@@ -1825,7 +1874,7 @@ static void drops_frame(Cpu *c) {
                  (throwpose_on() ? d->sent_ns && now - d->sent_ns >= 50000000ull
                                  : (d->mid_updates < 4 && d->sent_ns && now - d->sent_ns >= 120000000ull)))
             send_mid = true;
-        if ((send_new || send_upd || send_mid) && have_partner && (d->tree || dist3(partner, p) < DROP_SHARE_M)) {
+        if ((send_new || send_upd || send_mid) && (d->tree ? drop_any_peer_near(p, 0) : drop_any_peer_near(p, DROP_SHARE_M))) {
             CoopDrop e;
             memset(&e, 0, sizeof e);
             e.id = d->id, e.area = d->area;
@@ -1868,7 +1917,7 @@ static void drops_frame(Cpu *c) {
                     ok ? "told them" : "NOT sent (queue full)");
         }
         // (TREEDROP) still lying here: told every TREEDROP_LIVE_NS, so a game without it keeps it / makes it.
-        if (d->tree && treedrop_on() && have_partner && (d->sent || !d->ours) && d->resting && !paused &&
+        if (d->tree && treedrop_on() && drop_any_peer_near(p, 0) && (d->sent || !d->ours) && d->resting && !paused &&
             now - d->live_ns >= TREEDROP_LIVE_NS) {
             CoopDrop e;
             memset(&e, 0, sizeof e);

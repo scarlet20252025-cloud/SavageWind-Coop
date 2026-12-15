@@ -437,16 +437,29 @@ static uint32_t be_addr_of(uint64_t id) {
 static int be_send(uint32_t ip, const void *buf, int len) {
     int r = -1;
     pthread_mutex_lock(&mx);
+    // (SEND25) When Steam's send queue is full (EResult 25, k_EResultLimitExceeded) every further datagram just fails
+    // and keeps the queue full: back off 250 ms .. 2 s and drop packets until then (state packets are best effort and
+    // events are re-sent until acknowledged, so nothing is lost for good). Per peer: one congested peer must not
+    // silence the others (host with several guests).
+    static uint64_t block_until_ns[PEERS + 1];
+    static int fails[PEERS + 1];
     uint32_t n = ip & 0xFFu;
     if (ready && coop_steam_is_fake(ip) && n >= 1 && n <= PEERS && peer_id[n] && len >= 0) {
-        SteamNetIdentity to;
-        identity_of(peer_id[n], &to);
-        int res = api.send(msgs_if, &to, buf, (uint32_t)len, SEND_UNRELIABLE_NO_NAGLE | SEND_AUTO_RESTART_BROKEN, 0);
-        r = res == 1 ? len : -1;  // (EResult 1: k_EResultOK)
-        if (res != 1) {
-            static uint64_t said_ns;
-            uint64_t t = plat_now_ns();
-            if (!said_ns || t - said_ns > 10000000000ull) said_ns = t, SLOG("[coop] steam: send to peer #%u failed (result %d)\n", n, res);
+        uint64_t t = plat_now_ns();
+        if (t >= block_until_ns[n]) {
+            SteamNetIdentity to;
+            identity_of(peer_id[n], &to);
+            int res = api.send(msgs_if, &to, buf, (uint32_t)len, SEND_UNRELIABLE_NO_NAGLE | SEND_AUTO_RESTART_BROKEN, 0);
+            r = res == 1 ? len : -1;  // (EResult 1: k_EResultOK)
+            if (res == 1) {
+                fails[n] = 0;
+            } else {
+                fails[n]++;
+                block_until_ns[n] = t + (250000000ull << (fails[n] > 3 ? 3 : fails[n] - 1));  // 250 ms, 500 ms, 1 s, 2 s
+                static uint64_t said_ns;
+                if (!said_ns || t - said_ns > 10000000000ull)
+                    said_ns = t, SLOG("[coop] steam: send to peer #%u failed (result %d): backing off\n", n, res);
+            }
         }
     }
     pthread_mutex_unlock(&mx);

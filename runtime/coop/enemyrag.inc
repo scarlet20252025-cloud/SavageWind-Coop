@@ -146,12 +146,31 @@ static bool erag_sending(uint32_t hash) {
     return false;
 }
 
+// (multi) Any other world player in the world near ep (r <= 0: anywhere in the world). The old checks looked at the
+// world partner only: with 3 players a dying enemy next to another guest was not shared with them.
+static bool erag_world_any(const float ep[3], float r) {
+    uint32_t w = coop_net_world_players(3.0);
+    int me = coop_net_my_id();
+    for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+        if (!(w >> p & 1) || p == me) continue;
+        CoopState rs;
+        double age = 99;
+        coop_net_view(p);
+        bool ok = coop_net_get_remote(&rs, &age);
+        coop_net_view(-1);
+        if (!ok || age >= 2.0 || !(rs.flags & COOP_FLAG_IN_WORLD)) continue;
+        if (r <= 0.0f) return true;
+        float dx = ep[0] - rs.pos[0], dy = ep[1] - rs.pos[1], dz = ep[2] - rs.pos[2];
+        if (dx * dx + dy * dy + dz * dz <= r * r) return true;
+    }
+    return false;
+}
+
 static void erag_send(Cpu *c, uint64_t now) {
     CoopEnemyPose out[COOP_EPOSE_MAX];
     int n = 0;
-    CoopState rs;
-    double rage = 99;
-    bool partner = coop_net_get_remote(&rs, &rage) && rage < 2.0 && (rs.flags & COOP_FLAG_IN_WORLD);
+    static const float erag_origin[3] = {0, 0, 0};
+    bool partner = erag_world_any(erag_origin, 0.0f);
     // forget the ones gone / alive again
     for (int k = 0; k < ERAG_OUT; k++) {
         if (!erag_out[k].actor) continue;
@@ -197,8 +216,7 @@ static void erag_send(Cpu *c, uint64_t now) {
         if (k == ERAG_OUT) {
             float zero[3] = {0, 0, 0}, ep[3];
             actor_dist(e->actor, zero, ep);
-            float dx = ep[0] - rs.pos[0], dy = ep[1] - rs.pos[1], dz = ep[2] - rs.pos[2];
-            if (freek < 0 || dx * dx + dy * dy + dz * dz > 120.0f * 120.0f) continue;
+            if (freek < 0 || !erag_world_any(ep, 120.0f)) continue;  // (multi: any world player within 120 m)
             k = freek;
             memset(&erag_out[k], 0, sizeof erag_out[k]);
             erag_out[k].actor = e->actor, erag_out[k].hash = e->hash, erag_out[k].dead_ns = now, erag_out[k].down = true;
@@ -231,8 +249,7 @@ static void erag_send(Cpu *c, uint64_t now) {
         if (k == ERAG_OUT) {  // (a new death: only near the partner)
             float zero[3] = {0, 0, 0}, ep[3];
             actor_dist(e->actor, zero, ep);
-            float dx = ep[0] - rs.pos[0], dy = ep[1] - rs.pos[1], dz = ep[2] - rs.pos[2];
-            if (freek < 0 || dx * dx + dy * dy + dz * dz > 120.0f * 120.0f || now - e->erag_killed_ns > 1000000000ull) continue;
+            if (freek < 0 || !erag_world_any(ep, 120.0f) || now - e->erag_killed_ns > 1000000000ull) continue;
             CoopEnemyPose theirs;
             double tage = 99;
             // (both games ran it and both saw it die: the host's pose wins)
@@ -801,9 +818,11 @@ static void erag_recv(Cpu *c, uint64_t now) {
         if (!e->hash || !erag_kind_ok(e) || !enemy_alive(e) || erag_sending(e->hash)) continue;
         CoopEnemyPose p;
         double age = 99;
-        if (!coop_net_remote_enemy_pose(e->hash, &p, &age) || age > 0.3 || !(p.flags & COOP_POSE_ACTIVE)) continue;
+        // (ERAGAGE) 0.3 -> 0.5 s / 0.15 -> 0.30 s: with 20 Hz packets and a 3-player relay hop, one lost packet already
+        // crossed the old limits and the pose slot was dropped (get-up jumped back).
+        if (!coop_net_remote_enemy_pose(e->hash, &p, &age) || age > 0.5 || !(p.flags & COOP_POSE_ACTIVE)) continue;
         // (GETUPFIX: a knock-down pose is let go at 0.2 s old; a slot made again from it then snapped back for a frame)
-        if (getupfix_on() && (p.flags & COOP_EPOSE_DOWN) && age > 0.15) continue;
+        if (getupfix_on() && (p.flags & COOP_EPOSE_DOWN) && age > 0.30) continue;
         int k, freek = -1;
         for (k = 0; k < ERAG_IN; k++) {
             if (erag_in[k].actor == e->actor && erag_in[k].hash == e->hash) break;
@@ -891,8 +910,8 @@ static void erag_no_own(uint32_t hash) {
 static bool erag_thrown(uint32_t hash) {
     CoopEnemyPose p;
     double age = 99;
-    return erag_on() && coop_net_remote_enemy_pose(hash, &p, &age) && age < 0.3 && (p.flags & COOP_POSE_ACTIVE) &&
-           !(p.flags & COOP_EPOSE_DOWN);  // (a knock-down is no death throw)
+    return erag_on() && coop_net_remote_enemy_pose(hash, &p, &age) && age < 0.5 && (p.flags & COOP_POSE_ACTIVE) &&
+           !(p.flags & COOP_EPOSE_DOWN);  // (a knock-down is no death throw; 0.5 s: one lost packet + relay in 3 players)
 }
 
 // (enemies_frame.inc) A following copy the partner just killed keeps its life while the runner's throw streams (the

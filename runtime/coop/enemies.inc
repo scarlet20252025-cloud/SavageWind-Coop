@@ -107,7 +107,7 @@ static void list_actors(Cpu *c) {
 #define ENEMY_LIFE 0x848
 #define ENEMY_FLAGS 0x518
 #define ENEMY_SKIP_AI 0x40u
-#define ENEMY_FOLLOW_MAX_AGE 1.0  // s: older host data and the guest's copy runs its own AI again
+#define ENEMY_FOLLOW_MAX_AGE 3.0  // s: older host data and the guest's copy runs its own AI again (was 1.0: a lost packet or a missing slot made both sides run it)
 #define ENEMY_SCAN_NS 2000000000ull
 #define ENEMY_RADIUS 120.0f
 // Enemies remembered (totals of damage, positions). It used to be COOP_ENEMY_MAX (16) and never forgot one: after
@@ -1750,10 +1750,19 @@ static bool skullglide_on(void) {
     static int c = -1;
     return env_on("SAVAGEWIND_COOP_SKULLGLIDE", &c);
 }
+// (FPSFAIR) Frame time of the enemies' per-frame work, set once in enemies_frame: the smoothing below was tuned
+// at 60 fps (a share of the gap each frame), so at 120 fps copies caught up twice as fast and at 30 fps half as fast.
+static float enemy_frame_dt = 1.0f / 60.0f;
 // one smoothing step of shown toward p: k of the gap a frame (snap past snap_d2); gliding: capped as above
 static void follow_step(struct Enemy *e, const float p[3], float k, float snap_d2, bool snap) {
     float d2 = 0;
     for (int i = 0; i < 3; i++) d2 += (p[i] - e->shown[i]) * (p[i] - e->shown[i]);
+    {  // the same catch-up per second at any frame rate: 1 - (1 - k)^(dt * 60)
+        float f = enemy_frame_dt * 60.0f;
+        if (f < 0.01f) f = 0.01f;
+        k = 1.0f - powf(1.0f - k, f);
+        if (k > 1.0f) k = 1.0f;
+    }
     if (e->glide_ns) {
         const float *am = (const float *)(uintptr_t)(e->actor + ACTOR_MTX);
         if (e->glide_frames > 0) {
@@ -1767,12 +1776,46 @@ static void follow_step(struct Enemy *e, const float p[3], float k, float snap_d
                 e->name, e->hash, (plat_now_ns() - e->glide_ns) / 1e9, e->glide_frames, sqrtf(d2), e->glide_max);
             e->glide_ns = 0;
         } else {
-            float d = sqrtf(d2), step = fminf(d * k, 0.12f);
+            float d = sqrtf(d2), step = fminf(d * k, 0.12f * (enemy_frame_dt * 60.0f));
             for (int i = 0; i < 3; i++) e->shown[i] += (p[i] - e->shown[i]) * (step / d);
             return;
         }
     }
     for (int i = 0; i < 3; i++) e->shown[i] = (d2 > snap_d2 || snap) ? p[i] : e->shown[i] + (p[i] - e->shown[i]) * k;
+}
+// (ROTSMOOTH) Ease a followed enemy's facing toward the sender's quaternion (x y z w, shortest arc). A big turn
+// (over ~70 deg: dot = cos(angle/2) < 0.82, corrected from an earlier comment that said 35 deg) or a snap goes
+// straight there, as before; small per-packet turns are smoothed with the same frame-rate scaled share as the
+// position, so a turning enemy does not snap its body each packet.
+static void rot_step(float cur[4], const float target[4], float k, bool snap) {
+    float t2 = target[0] * target[0] + target[1] * target[1] + target[2] * target[2] + target[3] * target[3];
+    if (!(t2 > 0.25f && t2 < 4.0f)) return;  // no valid rotation in the packet
+    float c2 = cur[0] * cur[0] + cur[1] * cur[1] + cur[2] * cur[2] + cur[3] * cur[3];
+    if (snap || !(c2 > 0.25f && c2 < 4.0f)) {
+        memcpy(cur, target, 4 * sizeof(float));
+        return;
+    }
+    float d = cur[0] * target[0] + cur[1] * target[1] + cur[2] * target[2] + cur[3] * target[3];
+    float dot = d / sqrtf(c2 * t2);
+    if (dot < 0.0f) dot = -dot;  // shortest arc: the two quaternions q and -q are the same rotation
+    if (dot < 0.82f) {
+        memcpy(cur, target, 4 * sizeof(float));
+        return;
+    }
+    float f = enemy_frame_dt * 60.0f;
+    if (f < 0.01f) f = 0.01f;
+    k = 1.0f - powf(1.0f - k, f);
+    if (k > 1.0f) k = 1.0f;
+    float s = d < 0.0f ? -1.0f : 1.0f;
+    float q[4];
+    for (int i = 0; i < 4; i++) q[i] = cur[i] + (s * target[i] - cur[i]) * k;
+    float q2 = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
+    if (!(q2 > 1e-8f)) {
+        memcpy(cur, target, 4 * sizeof(float));
+        return;
+    }
+    float inv = 1.0f / sqrtf(q2);
+    for (int i = 0; i < 4; i++) cur[i] = q[i] * inv;
 }
 static bool stal_skull(Cpu *c, struct Enemy *e, bool fresh, const float p[3], const float rot[4], const char *as,
                        int32_t life) {
@@ -1848,10 +1891,10 @@ static bool stal_skull(Cpu *c, struct Enemy *e, bool fresh, const float p[3], co
         return back;
     }
     follow_step(e, p, 0.4f, 64.0f, false);
-    memcpy(e->rot, rot, sizeof e->rot);
+    rot_step(e->rot, rot, 0.4f, false);  // (ROTSMOOTH)
     if (!(LD8(e->actor + ENEMY_FLAGS) & ENEMY_SKIP_AI)) enemy_ai(e, false);
     e->following = true, e->mtx_follow = true, e->body = 0;  // (again after a moment as ours)
-    enemy_put_mtx(e->actor, e->shown, rot);
+    enemy_put_mtx(e->actor, e->shown, e->rot);
     return true;
 }
 
@@ -2158,21 +2201,21 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
     bool ease = e->down_end_ns && plat_now_ns() - e->down_end_ns < 1500000000ull && !yiga_snap &&
                 env_on("SAVAGEWIND_COOP_DOWNEASE", &downease_c);
     follow_step(e, p, ease ? 0.06f : 0.3f, ease ? 400.0f : 64.0f, yiga_snap);
-    memcpy(e->rot, rot, sizeof e->rot);
+    rot_step(e->rot, rot, ease ? 0.06f : 0.3f, yiga_snap);  // (ROTSMOOTH)
     if (!body) {
-        enemy_put_mtx(e->actor, e->shown, rot);  // (MTXPOS: no body here)
+        enemy_put_mtx(e->actor, e->shown, e->rot);  // (MTXPOS: no body here)
     } else {
         // Only the physics body: the game derives the actor matrices from it every frame. (Writing the host's matrix
         // position here, which is at the feet, put the body ~1 m into the ground and the copy lay flat.)
         if (yiga_snap) {
             static const uint32_t pos_at[] = {0x1a0, 0x1b0, 0x1c0, 0x250};
             for (int k = 0; k < 4; k++) memcpy((void *)(uintptr_t)(body + pos_at[k]), e->shown, 12);
-            enemy_put_mtx(e->actor, e->shown, rot);
+            enemy_put_mtx(e->actor, e->shown, e->rot);
         } else {
             memcpy((void *)(uintptr_t)(body + 0x1a0), e->shown, 12);
         }
-        memcpy((void *)(uintptr_t)(body + 0x1d0), rot, 16);
-        memcpy((void *)(uintptr_t)(body + 0x1e0), rot, 16);
+        memcpy((void *)(uintptr_t)(body + 0x1d0), e->rot, 16);
+        memcpy((void *)(uintptr_t)(body + 0x1e0), e->rot, 16);
     }
     if (enemy_anim_on() && as[0] && !e->ice_held) {
         char cur[64];
@@ -3425,7 +3468,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     bool heard = known && age < ENEMY_FOLLOW_MAX_AGE;
     // (host: the guest's packet holds 16 enemies; one missing for a moment must not move the enemy back: in a soak
     // run with ~15 enemies loaded, Chuchus at the edge of that list changed hands 9 times in 3 minutes)
-    bool heard_long = known && age < 3.0;
+    bool heard_long = known && age < ENEMY_FOLLOW_MAX_AGE;  // (was a bare 3.0: keep it equal to the follow age)
     if (!coop_net_is_host()) {  // guest: ours when the host says so, or when the host does not have it
         bool host_runs = heard && (flags & COOP_ENEMY_LOADED) && !(flags & COOP_ENEMY_GUEST_RUNS);
         // (n6, HOLDFOLLOW) 3+ players: a copy we follow stays followed while its entry is missing from the host's

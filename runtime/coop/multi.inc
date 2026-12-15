@@ -12,7 +12,8 @@
     X(gtail) X(hurt_flash) X(outfit_done) X(armor_resync) X(glidefx_pup) X(pouch) X(ears) X(hr) X(rag) X(rag_pup) X(aim) \
     X(aim_pup) X(fx_avatar_map) X(rip) X(rip_water_set) X(wfx) X(step_pup) X(snd_avatar_map) X(steps) X(avl) \
     X(col) X(body_pup) X(hcol) X(hbody_pup) X(grass) X(magbeam) X(stasisfx) X(champ) X(fire_torch) \
-    X(grip) X(grip_node) X(boltfx) X(quiver_pup) X(nock_pup) X(upper_hold_in_hand) X(wbinds) X(fik)
+    X(grip) X(grip_node) X(boltfx) X(quiver_pup) X(nock_pup) X(upper_hold_in_hand) X(wbinds) X(fik) X(hn) X(chemfx) \
+    X(magne_snd_pup) X(eat_snd_pup) X(gearsnd_h) X(actsnd_h) X(snd_step_map) X(astree_noshield)
 #define MULTI_FIELD(v) __typeof__(v) v;
 typedef struct { MULTI_SWAP(MULTI_FIELD) } MultiCtx;
 #undef MULTI_FIELD
@@ -249,7 +250,19 @@ static void multi_frame(Cpu *c) {
             uint64_t stasis = m->stasisfx.handles, ears_mem = m->ears.mem, champ_mem = m->champ.mem;
             uint64_t torch = m->fire_torch.h;
             uint64_t weapon[2] = {m->wfx.h[0], m->wfx.h[1]};
+            // (HLEKEEP) sound/effect handles allocated once per context must survive the dormant reset (hle_alloc
+            // cannot be freed): paraglider / Magnesis sounds (avatarsnd.inc) and the storm sparks handle.
+            uint64_t glide_h = m->avl.glide_h, mg_h = m->avl.mg_h, mg_move_h = m->avl.mg_move_h, bolt_h = m->boltfx.h;
+            // Keep the hair-neck bone nodes and the element-effect handle (HLE memory cannot be freed): the next
+            // avatar that uses this context releases the nodes (its actor differs) and reuses the handle.
+            __typeof__(m->hn) hn_keep = m->hn;
+            __typeof__(m->chemfx) chemfx_keep = m->chemfx;
             *m = multi_pristine;
+            m->hn = hn_keep;
+            m->hn.actor = 0, m->hn.id = 0;  // the next avatar releases the old nodes and makes its own
+            m->chemfx = chemfx_keep;
+            m->chemfx.actor = 0, m->chemfx.on = false;  // keep only the handle: an actor address may be reused
+            m->avl.glide_h = glide_h, m->avl.mg_h = mg_h, m->avl.mg_move_h = mg_move_h, m->boltfx.h = bolt_h;
             m->avl.cf_h = charge, m->avl.ice_h = ice, m->avl.fire_h = fire, m->avl.shock_h = shock, m->rip.h = ripple;
             m->magbeam.handle = beam;
             m->stasisfx.handles = stasis;

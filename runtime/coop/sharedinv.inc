@@ -938,14 +938,24 @@ static void sinv_twin_spent(const char *name) {
     struct SinvTwin *t = sinv_twin_of(name);
     t->local_n = t->recv_n = 0;
 }
-// The partner is in the same shrine as we are (fresh state, same area, a CDungeon area).
+// Another world player is in the same shrine as we are (fresh state, same area, a CDungeon area): any world player,
+// not only the partner (3-player rooms).
 static bool sinv_twin_partner_here(void) {
-    CoopState rs;
-    double age = 1e9;
     char text[96];
-    if (!coop_net_get_remote(&rs, &age) || age > 5.0) return false;
     uint32_t here = local_area(text, sizeof text);
-    return rs.area == here && !strncmp(text, "CDungeon", 8);
+    if (strncmp(text, "CDungeon", 8)) return false;
+    uint32_t w = coop_net_world_players(5.0);
+    int me = coop_net_my_id();
+    for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+        if (!(w >> p & 1) || p == me) continue;
+        CoopState rs;
+        double age = 1e9;
+        coop_net_view(p);
+        bool ok = coop_net_get_remote(&rs, &age);
+        coop_net_view(-1);
+        if (ok && age <= 5.0 && rs.area == here) return true;
+    }
+    return false;
 }
 static void sinv_twin_watch(uint64_t now) {
     if (sinv_twin_on() && sinv_twin_partner_here()) sinv_twin.together_ns = now;
