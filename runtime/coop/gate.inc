@@ -679,7 +679,9 @@ static void sk_record(const char *flag, uint32_t h) {
     while (sk_slot[i]) i = (i + 1) & (SK_SLOTS - 1);
     sk_slot[i] = h;
 }
+#include "kill_probe.inc"
 static void sk_clear(const char *why) {
+    memset(kill_pending, 0, sizeof kill_pending);
     if (sk_n) LOG("[coop] session kills: %d forgotten (%s)\n", sk_n, why);
     sk_n = 0, sk_send_i = -1;
     memset(sk_slot, 0, sizeof sk_slot);
@@ -700,9 +702,11 @@ static void sk_frame(Cpu *c) {
     static bool was_in;
     static uint32_t players_was;
     bool in = local_in_world();
+    if (in && !was_in) memset(kill_pending, 0, sizeof kill_pending);
     if (in && !was_in) sk_apply(c, "world loaded");
     was_in = in;
     if (!sk_on() || !coop_net_on()) { players_was = 0; return; }
+    kill_probe_frame(plat_now_ns());
     uint32_t players = coop_net_players(3.0);
     if (players & ~players_was && sk_n) {
         sk_send_i = 0;
@@ -1204,6 +1208,10 @@ static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
 }
 #include "recon_transfer.inc"
 static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
+    if (type == COOP_EV_KILL_QUERY || type == COOP_EV_KILL_CONFIRM) {
+        kill_probe_event(c, type, data, len, origin);
+        return;
+    }
     if (type == COOP_EV_PING) {
         ping_ev(c, data, len, origin);
         return;

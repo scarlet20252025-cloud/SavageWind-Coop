@@ -217,11 +217,39 @@ static void test_crates(void) {
     world_reset();
     puts("PASS crates: wooden boxes, sender only, opt out, fruit, arrows and rupee packets to three guests");
 }
+static void test_kill_routes(void) {
+    KillProbe q = {.hash = 987, .ticket = 3, .name = "Enemy_Bokoblin_Junior"};
+    assert(kill_probe_valid(&q));
+    CoopEventPacket p = {.count = 1};
+    p.e[0] = (CoopEvent){.id = 1, .type = COOP_EV_KILL_QUERY, .len = sizeof q};
+    memcpy(p.e[0].data, &q, sizeof q);
+    take_events(2, &p);
+    assert(in_count == 1 && !wl[1].out_count && !wl[3].out_count);
+    p.e[0].id++;
+    p.e[0].type = COOP_EV_KILL_CONFIRM;
+    take_events(2, &p);
+    assert(in_count == 1);
+    assert(coop_net_send_event_to(2, COOP_EV_KILL_CONFIRM, &q, sizeof q));
+    assert(!wl[1].out_count && wl[2].out_count == 1 && !wl[3].out_count);
+    assert(kill_probe_route(false, 0, COOP_EV_KILL_CONFIRM, sizeof q));
+    assert(!kill_probe_route(false, 2, COOP_EV_KILL_CONFIRM, sizeof q));
+    assert(!kill_probe_route(true, 0, COOP_EV_KILL_QUERY, sizeof q - 1));
+    assert(kill_probe_current(&q, &q, 100, 1, 1, 4, 4));
+    assert(!kill_probe_current(&q, &q, 100, 1, 2, 4, 4));
+    assert(!kill_probe_current(&q, &q, 100, 1, 1, 4, 5));
+    assert(!kill_probe_current(&q, &q, 5000000000ull, 1, 1, 4, 4));
+    strcpy(q.name, "Enemy_Stal");
+    assert(!kill_probe_valid(&q));
+    world_reset();
+    puts("PASS kill probes: directed query and reply, rejected guest confirmation, stale session, actor reuse and expiry");
+}
+
 static int contact_main(void) {
     test_contacts();
     test_reward_routes();
     test_damage_sources();
     test_crates();
+    test_kill_routes();
     test_scene_delivery();
     return 0;
 }
