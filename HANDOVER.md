@@ -1,0 +1,170 @@
+# 交接与审查说明（给外部审查者 / 下一代维护者）
+
+> 面向：外部 AI/人工审查者（例如“丢给 GPT 检查”）。目标：让审查者在**不重做一遍摸索**的前提下，准确判断本次工作做了什么、为什么这么做、哪些已验证、哪些没验证、哪些需要重点挑刺。
+> 仓库：`E:\肥鱼不乐园\SavageWind-Coop`（用户 fork，`origin` = `https://github.com/scarlet20252025-cloud/SavageWind-Coop`，`upstream` = `https://github.com/Jaumjvrs/SavageWind-Coop`）。
+> 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**。
+
+---
+
+## 0. 先读什么（按顺序）
+
+1. `HANDOVER.md`（本文件）—— 任务、约束、改动来源、审查重点。
+2. `WORK-SUMMARY.md` —— 工作摘要（做了什么、构建/部署/交付/验证结论、已知 backlog）。
+3. `VERIFICATION.md` —— 逐项校验记录（28 项 + V1–V7 + 0.6.5/0.6.6 整合 + 第 6 轮 + RECON 的设计/校验/未测项）。
+4. `COOP-UNDERSTANDING.md` —— 对联机 mod 的架构理解/代码地图（理解改动前提）。
+5. `FIXES-PROGRESS.md` —— 逐次构建台账（build 1–15，每次改了什么、SHA、验证结果）。
+6. 代码：`git diff v0.6.6..HEAD`（见 §2 命令）。
+
+---
+
+## 1. 任务来源与必须遵守的约束
+
+- 用户与朋友用 **Steam 联机 3 人**玩 Savage Wind（BOTW 的 PC 重编译 Native 版）+ Savage Wind Co-op（原 0.6.4，协议 126）。用户把上游 fork 了，要求分析并修复：3 人定时闪退（0xC0000409）、怪物物理/位置不同步、存档/地图可交互物状态不同步、物理/物品拾取不同步、角色头发被拉成长条飞出。
+- 后续追加要求：校验改动是否合理（不能只靠推测）；合入上游 0.6.5、0.6.6；再做一轮激进同步优化；实现更先进的状态纠错架构；**最后把工作整理、写摘要和对 mod 的理解，准备交接给 GPT 检查**（即本文件）。
+- 本工作的执行约束（审查时请按此判断是否合规）：
+  - 不改上游 `main`；改动在 `fix/coop-sync-*` 分支；不改游戏本体/存档（部署只覆盖 `Co-op` 目录内文件，保留 `play`/`local`/`mods`）。
+  - 每次改动：MSYS2 构建 → 单元测试 → 启动器冒烟 → 部署 → 记录到 `FIXES-PROGRESS.md`/`VERIFICATION.md`。
+  - **协议线格式（126）不升版**：新增 RECON 事件 56/57 对旧版是“未知事件，静默忽略”；既有包结构不扩；对 `CoopEnemyPosePacket.pad8` 的语义改动见 §4。
+  - 交付物按用户新要求放到 `E:\作业\交付\<中文名>\`（不放桌面；此前桌面旧交付已归档到 `E:\作业\交付\旷野之息-桌面整理归档\`）。
+  - 环境变量开关保留（A/B、可回退），中文注释与台账。
+
+---
+
+## 2. 仓库状态、分支、如何看 diff
+
+- 上游标签：`v0.6.4`=`f4a4e06`，`v0.6.5`=`ab8b7c6`，`v0.6.6`=`e8d7cc6`。
+- `main` 仍停在 `f4a4e06`（fork 创建时状态；未合并、未推送新内容）。
+- `fix/coop-sync-0.6.4`（`f435ba1`）、`fix/coop-sync-0.6.5`（`55fc5bf`）是历史分支，最终按上游 rebase 到 `fix/coop-sync-0.6.6`。
+- `fix/coop-sync-0.6.6` 提交（在 `v0.6.6` 之上）：
+  - `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）
+  - `c7b4637` STORYMULTI
+  - `44186d2` RECON（`recon_journal.inc`、新事件 56/57、`tests/test_recon.c`）
+  - 之后还有文档/整理提交（`WORK-SUMMARY.md`、`COOP-UNDERSTANDING.md`、`HANDOVER.md` 等；以 `git log` 为准）。
+- 查看代码差异（只含源码，不含文档）：
+  ```
+  git diff --stat v0.6.6..HEAD
+  git diff v0.6.6..HEAD -- runtime/coop runtime/coop_net.c runtime/coop_steam.c tests Co-op
+  ```
+  `git show <commit>` 可逐提交看。
+- 确认工作区干净：`git status --short`（应为空或仅未跟踪的临时文件；本仓库不提交 build/ 产物）。
+
+---
+
+## 3. 改动清单（**区分“上游自带”与“我们改的”**）
+
+**基线**：`git diff v0.6.6..HEAD` 涉及约 25 个文件（`+1322/−159` 左右，随文档提交略增）。
+- 上游 0.6.5/0.6.6 自带的改动（不是我们写的，不要算在修复头上）：`.inc` 里的 `footik.inc`、`wbinds`、`pouch`/`pouch_frame`、`astree STANCENS`、`world.inc mod_quests_add`、`build_overlay.py`（+388 行）、`launcher_common.ps1`、中文 i18n、`Co-op/CHANGELOG.md` 等。
+- 我们的提交（`fix/coop-sync-0.6.6` 相对 `v0.6.6`）：
+  - `runtime/coop.c`：`reloadsync_due`（RELOADSYNC 延时到 `local_in_world()`）。
+  - `runtime/coop/avatar.inc`：`HAIRNECK` 仅 look>0（V1 修正后同时跳过 `HEADFIX`）；`HAIRJUMP` 瞬移重建头 puppet；`avatar_inputs_reset` 保留并清零 3 个 HLE 句柄；倒地 pid 用 `multi_in_pid()`。
+  - `runtime/coop/multi.inc`：`MULTI_SWAP` 补 `hn`/`chemfx` 等 8 项（与上游 `wbinds`/`fik`/`pouch` 合并）；休眠清理保留 `hn` 节点、`chemfx` 句柄、`avl.glide_h/mg_h/mg_move_h`、`boltfx.h`。
+  - `runtime/coop/gate.inc`：`WORLDPEND`（512、force 条目、重放日志抑制、已置丢弃、`world_pend_drop` 索引维护、失败重试 8 次）；`RECON` 的 host 记录/请求/快照发送/接收强制应用/`world_force_apply`；`SWJOIN` 辅助（switches）；`SESSION_FLAGS_MAX` 2048；`world_event_from` 分派 56/57；`recon_reply` 等。
+  - `runtime/coop/world.inc`：`COOP_EV_WORLD_REPLAY 56`、`COOP_EV_WORLD_REQ 57`。
+  - `runtime/coop/recon_journal.inc`（新文件）：RECON 日志纯数据逻辑（`ReconEntry`/`recon_upsert`/`recon_note_world`/`recon_note_item_o`/`recon_note_local`/`recon_on`）。
+  - `runtime/coop/enemies.inc`：`ENEMY_FOLLOW_MAX_AGE` 3s、`enemy_frame_dt` 帧率无关/ glide 上限同步缩放、`rot_step` 朝向 nlerp、`EXTRAP` 估速前推、`heard_long` 常量；`enemies_frame.inc`：`animal_max` 公式、更新 `enemy_frame_dt`。
+  - `runtime/coop/enemyrag.inc`：阈值 0.5/0.30；`erag_world_any`（任意世界玩家距离）。
+  - `runtime/coop/objects.inc`：发现半径 120m、`OBJ_MAX` 320、`REJOINRECON`、`o->put` 帧 dt 修正、`OBJANG`（`obj_angvel_from`/`obj_rot_lead`、`struct Obj` 新字段）。
+  - `runtime/coop/drops.inc`：`drop_any_peer_near`（发送条件任意同区世界玩家、树同样）；`DROPSHOLD`（`!here` 保留表）；`DROPRESHARE`（新/回归玩家重发我方 resting drop）；`drops_throw_hit` 遍历 `rav[]`、额外 guest 用 `send_event_to`。
+  - `runtime/coop/switches.inc`：`together` 任意同区世界玩家；`SWJOIN`（任意区域 host 回放 hit 开关 on/off；`sw_hits_in` 8→`SW_MAX`；区域切换重置 `sw_was_together`）。
+  - `runtime/coop/runes.inc`：`together` 任意同区世界玩家。
+  - `runtime/coop/beast.inc`、`sharedinv.inc`：个别 partner-only 判定改任意世界玩家（beast catch-up together；圣祠 twin `sinv_twin_partner_here`）。
+  - `runtime/coop/story.inc`：`peer` 改任意在世界的玩家；`STORYMULTI`（`wait_mask`、`story_hold(..., wait_mask)` 按 origin 收集 ACK、逐玩家死亡/消失处理）。
+  - `runtime/coop/water.inc`：`WPREJOIN`（重聚 6s 窗口 host 重新认领 owner==0 的轮子与限时/延时开关；重置窗口/状态）。
+  - `runtime/coop_net.c`：`RELAYACK`（take_events 目标/广播队列容量检查、回滚 `w->in_last`）；`LEFTRETURN`（left_session/left_addr/left_return_ok + unretire 前向声明与调用）；`EPOSEORIGIN`（pad8 作为 relay origin，接收端按 origin 分槽 `epose_rx_ns`/`epose_seq_in`，host 转发客机 pose 给其他 world guest）；`LOSTLOG`（guest 状态日志 host 需 5s 内有包）；`GUESTLOST`（send_local：10s 无 host 状态包→world=false、1s 探针；保留 have_peer/peer_session 自动恢复）；`RELAY_POS_NS` 1s→2.5s。
+  - `runtime/coop_steam.c`：`SEND25` 按 peer 槽退避（250ms→2s）。
+  - `Co-op/build_coop.sh`：复制 `launcher_common.ps1`/`setup_coop.ps1`/`armor_dye.py`/`look_clips.py`（官方 release zip 有、原构建脚本漏掉的文件）。
+  - `tests/test_coop_net.c`：pad8 断言改为 `COOP_MAX_PLAYERS` 非法（EPOSEORIGIN 语义）。
+  - `tests/test_recon.c`（新）：RECON 日志纯数据单测。
+  - 文档：`FIXES-PROGRESS.md`、`VERIFICATION.md`、`WORK-SUMMARY.md`、`COOP-UNDERSTANDING.md`、`HANDOVER.md`（本文件）。
+
+> 每项的具体“为什么/验证/回退”，见 `VERIFICATION.md` 与 `FIXES-PROGRESS.md`；**不要只看 diff 猜意图**。
+
+---
+
+## 4. 最容易误解的点（审查前请对照，避免误判）
+
+1. **“3 人闪退的根因”**：用户提供了一份分析（`multi.inc` 的多玩家状态切换表 `MULTI_SWAP` 漏了 `hn` 静态变量），我们核实后确认：`hn` 是 `ragdoll.inc` 的 hairneck 骨节点状态；3 人时每个额外 avatar 每帧交换 context，`hn.actor/id` 不匹配 → `bmod_new_named` 每帧分配 5 个 `0x140` 字节的 HLE 节点（`SAVAGEWIND_COOP_BMODREUSE` 默认关，`bmod_release` 只清指针不回收），约 15–20 分钟耗尽 HLE 堆 → `0xC0000409`。修复不止加了 `X(hn)`，还补了 `chemfx` 等 6 个、以及休眠 context 清理时的 HLE 句柄保留。**不要以为只是“加一个字段”。**
+2. **HAIRNECK（原版 Link）**：我们的改法是 `look==0`（原版 Link）时 **`HAIRNECK` 与 `HEADFIX` 两者都跳过**，直接复制身体矩阵给头 puppet（V1 修正前曾落入 `HEADFIX`，已修）。`look>0`（如 Linkle/Zelda）仍走 `HAIRNECK`（失败才 `HEADFIX`）。`SAVAGEWIND_COOP_HAIRNECK_LINK=1` 可恢复“原版 Link 也走旧链”做 A/B。**今天实测日志里的 `hairneck: 5 of 5 ...` 是 Linkle look（overlay look=1）下的正常行为，不是原版 Link 路径。**
+3. **协议/兼容**：**`COOP_VERSION` 仍为 126**。RECON 事件 56/57 是新增类型，旧版在 `world_event_from` 无分支即忽略。既有包结构未变；**唯一改变既有字段语义的是 `CoopEnemyPosePacket.pad8`**：旧校验要求它为 0（padding），现在 0..7 表示 host 中继的 origin。2 人时 host 不会填非 0（不中继），旧客户端不受影响；3 人混用旧客户端时，旧客户端会丢弃 host 中继的他人 pose 包（旧版 `pad8!=0` 校验），但旧的 0.6.6 客户端本身在 3 人下本来就收不到这种包；新客户端之间正常。**这是有意的、有边界的兼容取舍，请在审查时确认你是否接受。**
+4. **RECON 的能力边界（勿高估）**：
+   - 只是 **host 侧、会话内、内存中** 的日志（上限 512 条，按 crc+flag 去重）；**不持久化**、**不是独立服务器**、**不覆盖所有子系统**（主要覆盖 `EV_WORLD`/`EV_ITEM` 正常的共享世界 flag+物品；不覆盖 drops/objects/switch/water，那些另有机制）。
+   - 仅在 **guest 检测到世界玩家位图新增（加入/重连）** 时发一次 `WORLD_REQ`，host 收到才发快照；**没有周期性反熵摘要**（设计上依赖可靠事件通道不丢 + 重连拉取）。
+   - 接收端 **强制应用（`world_force_apply`）绕过了 live 事件的距离/区域规则**，这是“late join 补齐世界状态”的有意语义；但若某 flag 在接收端不存在（缺 mod），`gdt_set_bool` 可能无效而 `peer_world_taken` 仍为 true → 后续 EV_ITEM 仍可能被尝试发放（边界情况，未验证）。
+   - 条目里的物品是 **重放 `EV_ITEM`**（和原事件相同，即双方各得一份的共享物品语义），**不是只让拾取者拥有**；flag 已置则整条跳过，避免重复。
+   - `recon_note_world`/`recon_note_item` 只在 host 上记录（host 看到/自身产生）；**先到 host 的日志是权威**；若 host 从未收到某事件（极端丢包/未连接），该条目不在日志。
+   - **单测只测 `recon_journal.inc` 数据结构**（`tests/test_recon.c` 使用本地 stub 的 `EvWorld/EvItem/crc_of`），**网络发送/中继/接收/强制应用/加载排队/3 人** 都没单测；冒烟只是单人启动。**真实联机未验证**（见 §6）。
+5. **`WORLDPEND`**：原 16 条 → 512 条（struct 约 688B → 静态 ~350KB，正常）。`force` 条目只用于 RECON 重放（加载中暂存，回来即应用、不检查区域/距离），普通条目仍遵守区域/距离；已置 flag 直接丢弃；force 被处理函数拒绝最多重试 8 次后丢弃；`world_pend_drop` 维护 `world_pend_cur` 索引。**不要把 force 条目的行为当成普通 EV_WORLD 行为。**
+6. **`EXTRAP` / `OBJANG`** 是启发式（两包估速/角速度、前推 ≤60ms、速度 0.5–15 m/s、角速度钳 30 rad/s），各带 env 开关（`SAVAGEWIND_COOP_EXTRAP=0`、`SAVAGEWIND_COOP_OBJANG=0`）；**没有真实手感验证**，可能过冲/抖动，请在审查时留意 `follow_step`/`rot_step`/`obj_rot_lead` 的数学与边界（例如 `lead` 在 age<0.06s 内前推，停止/转向时靠 follow 平滑收敛）。
+7. **`STORYMULTI`**：等待条件从“只等 partner”变为“等同区、`story_range` 内、在世界的所有 `wait_mask` 玩家”；任一答 `not started` 立即结束、全员答 `started` 结束、玩家消失/死亡从 pending 移除、120s 超时。2 人时与旧逻辑等价（mask 仅 partner 一位）。但 **3 人下行为变了**，并且 `story_started` 里仍保留旧变量 `rs`（partner 状态）用于日志/距离输出（非决定逻辑）——别把它误读成还是只看 partner。
+8. **`GUESTLOST`**：guest 10s 没收到 host 状态包 → `send=false`（除了 1s 探针）、`world=false`（停世界流量），但**不清 `have_peer/peer_session`**，host 同 session 下一包到达立即恢复（新 host session 走原 `adopt_session`）。`log_status` 的 host 在线判断用 5s（`LOSTLOG`）。这是设计取舍：不自动退出房间/不弹 UI 提示。
+9. **`LEFTRETURN`**：30s 静默清理的非 partner guest 被 `retire(session)` 后，允许同 session+同地址+槽位空闲返回（`left_return_ok`），并在 `host_admit` 新客机分支 `unretire`。**partner 槽位不清理（原设计）**。房间是信任模型（同房玩家可改世界），没有额外鉴权变更。
+10. **`RELAYACK`**：`take_events` 在目标队列满/广播前检查所有 world guest 队列是否满，满则回滚 `w->in_last = e->id - 1` 并 `break`（不 ack，等发送方重发）。请重点 review 此处的边界条件（单包多事件混合 target/broadcast、ev_pairwise、relay 循环、指针/序号类型、以及 `taken[o]` 静态数组在 `world_event_from` 的保存恢复）。
+11. **`build_coop.sh` 的 4 个文件**：官方 0.6.5 起的 release zip 含 `launcher_common.ps1`/`setup_coop.ps1`/`armor_dye.py`/`look_clips.py`，而源码 `build_coop.sh` 缺这 4 个；我们补上，避免源码构建包缺 SWMM+ PACKFALLBACK 等脚本逻辑。我们从官方 0.6.5 zip 核对顶层文件清单确认过（`official-0.6.5.zip` 在 `E:\肥鱼不乐园\botw-coop-research\`）。
+12. **上游合并**：0.6.4→0.6.5 有一次冲突（`multi.inc` `MULTI_SWAP` 行列合并）；0.6.5→0.6.6 rebase 无冲突（语义上 `MULTI_SWAP` 包含上游 `pouch`/`wbinds`/`fik` + 我们 8 项）。合并后逐 hunk 复核记录在 `VERIFICATION.md` 〇/〇·二/〇·三节。
+13. **本机部署现状**（审查时不要以为仓库=已部署；以 SHA 对）：游戏目录 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op\savagewind.exe` = build 15，SHA-256 `a7409e7a41b19fe0da224444981cdf87899b8bace3cde6c13e285eac31bd7a81`；官方备份 `savagewind.exe.official-0.6.4.bak` 等；本机 `mods.txt` 现为 `0 HDTextures / 1 Linkle`（Linkle 已装回并重建过 overlay——**用户朋友联机那次用的 build 14**）。
+
+---
+
+## 5. 验证证据（可复现）
+
+| 项目 | 结果/证据 | 复现命令（MSYS2 bash） |
+|---|---|---|
+| 构建 build 15 | exit 0；日志 `E:\肥鱼不乐园\botw-coop-research\build-20261216r-recon.log`；只有 1 条上游原有 warning | `PY312=/e/Python312/python.exe bash Co-op/build_coop.sh` |
+| RECON 单测 | PASS：`journal upsert, item attach by origin, local acq, filters, capacity (512 entries)` | `clang -O1 -I runtime tests/test_recon.c -o build/test_recon.exe && ./build/test_recon.exe` |
+| 协议单测 | 5 模式（默认/guest/sim/events/upnp）全 PASS | `clang -O1 -Iruntime tests/test_coop_net.c -lws2_32 -liphlpapi -o build/test_coop_net.exe && for m in "" guest sim events upnp; do ./build/test_coop_net.exe $m || exit 1; done` |
+| 冒烟 | 启动器 4s 起游戏；`application version 0.7.101`；无 `FATAL`；120fps；`[coop] multi: up to 7 extra avatars (20920 bytes of state each)` | 通过 `Co-op\Savage Wind Co-op.exe` 启动，等 20s 看 `Co-op\play\savagewind.log` |
+| 真实联机日志（build 14，2 人，Linkle look） | 12-16 12:46–13:03（3371 条 `[coop]`，无 error/failed/FATAL；ping 27–42ms；sent 6830/recv 6683；wrong room 0；relay drops 0；exit code 0）；见 `WORK-SUMMARY.md` §5、`exit.log` | 复看 `Co-op/play/savagewind.log`（若仍存在）/ 备份 `botw-coop-research\log-backup-20261216\` |
+| 校验修正 V1–V7 | `VERIFICATION.md` 二节（每条带文件/原因） | `git show e1a4e34` |
+| 逐项 API/边界复核 | `VERIFICATION.md` 四节 28 项表（含证据/风险） | — |
+
+**没有证据、审查时不要当作已验证的**：
+- RECON 的 **REQ→快照→force apply→物品发放** 真实多人链路（以及加载中排队、3 人并发请求重发、队列满重试）。
+- 3 人房一切行为（额外 guest、`EPOSEORIGIN` 中继、`STORYMULTI`、`WPREJOIN`、`REJOINRECON`、`EXTRAP`/`OBJANG` 的多人表现）。
+- 0.6.5/0.6.6 新特性除 Linkle look 以外的实际使用（Second Wind、其它角色 mod、模组任务、中文菜单等）。
+- 任何“手感”结论（EXTRAP/OBJANG 是否过冲、击杀 0.4s 兜底延迟、天气/载入停顿）。
+- Linux 构建/运行。
+
+---
+
+## 6. 建议审查者重点检查的地方（挑刺清单）
+
+1. **`runtime/coop/gate.inc` 的 RECON 代码**：`recon_replay_ev`、`recon_req_ev`、`recon_frame`、`world_pend_frame` 的 force 分支、`world_event_from` 新类型分派、`recon_upsert/recon_note_*`。
+   - 正确性：`taken[o]` / `peer_world_taken` 保存恢复；`world_pend_cur` 与 `world_pend_drop` 索引一致性；`recon_req_again` 并发/重发逻辑；快照发送状态机（`recon_world_sent`、`recon_send_item`、队列满恢复）；`EV_ITEM` 是否可能发给未接受 EV_WORLD 的接收者（`taken[o]=true` 残留、已在 `recon_replay_ev`/`world_event_from` 的边界）；`gdt_get_bool` 与 `gdt_set_bool` 在加载/非世界的安全性（都在 `local_in_world()` 或 `world_pend_frame` 的 `inw` 条件下）；force 应用对 `sinv_travel_peer/beast/location` 等早期分支是否可能误触；`recon_note_world` 记录点是否漏掉/多记（如 host 自己 `world_flags` 的非 acq 路径、sharedinv/trees/beast 等模块直发 EV_WORLD 未入日志——这是已知边界，不是 bug 但请确认是否接受）。
+   - 安全/稳健：日志容量 512 满后的行为（静默丢条目，不覆盖）；`recon_upsert` 过滤前缀；`snprintf` 截断；`world_pend` 512×~688B 静态内存；`recon_frame` 在 host 每帧调用开销；无新增锁/线程竞争（所有 recon 函数在游戏线程；`coop_net_send_event` 自己加锁）。
+2. **`runtime/coop_net.c`**：`take_events` 的 RELAYACK 回滚/break；`host_admit`/`left_return_ok`/`unretire` 的 LEFTRETURN 路径（同地址、槽位复用、session 重用）；`EPOSEORIGIN`（`pad8` 语义与校验、slot 索引越界、3 人 relay）；`send_local` 的 GUESTLOST 状态机（`views[0].at_ns` 读取在锁内、`lost_said`/`probe_ns`、`world` 门控、所有发送是否都被覆盖）；`log_status` 5s；`RELAY_POS_NS 2.5s` 影响。
+3. **`runtime/coop_steam.c`** SEND25 退避（`block_until_ns[PEERS+1]` 越界？`PEERS` 定义；`static` 在 helper/线程上下文；`fails` 溢出/右移 UB；所有非 1 结果按失败处理是否可接受）。
+4. **`enemies.inc`**：`enemy_frame_dt` 在 enemies_frame 早期返回时未更新的影响；`follow_step` 的 `powf(1-k,f)` 与 glide 0.12 上限缩放；`rot_step` 四元数归一/点积/阈值（0.82=70°）；`EXTRAP` 新包判定（age 回落 2ms 或位置变化）、`ex_age`/`ex_ns` 更新、停止/传送/延迟包时的外推上限；`ENEMY_FOLLOW_MAX_AGE=3.0` 对 `heard`/`heard_long`/HOLDFOLLOW 的影响（HOLDFOLLOW 现在实际上是死代码，是否接受）。
+5. **`objects.inc`**：`OBJANG` 四元数公式（`dq = b * conj(a)`、`w` 符号、轴角、夹紧）、新包判定、`ro_rot_age`；`REJOINRECON` 的 8s 窗口与 `together_was` 状态（`!together` 早退路径）；`OBJ_MAX 320` 静态内存与栈 `owned[320]`。
+6. **`story.inc` STORYMULTI** 的 `wait_mask` 构造、`pending` 位运算、origin 校验、与 `story_ack` 广播/中继的配合、超时/玩家消失/另一个过场逻辑；3 人场景下 `story_ev`/`story_started` 对每个玩家是否都能 ACK。
+7. **`drops.inc`** `drop_any_peer_near`（每帧多次锁/视图切换的正确性：`coop_net_view` 成对）、`DROPSHOLD` 的 `area_was`/`here==0` 处理、`DROPRESHARE` 的 `sent=false` 重发语义（已有副本收到非 UPDATE DROP 是否真的被忽略？去 drops_ev 确认）、`drops_throw_hit` 遍历 `rav[]` 对 `send_event_to` 的 target 与接收端 `drops_throw_ev` 的 `same_area` 使用（note：world_event_from 对 origin 已经切了 view，故 extra guest 的 same_area 用的是 origin 的 state——请确认）。
+8. **`switches.inc` SWJOIN** 的 `sw_was_together` 重置时机（在 area change 早退分支中）、`sw_hits_in[SW_MAX]` 所有循环、`EvSwitch` on/off 语义；**`runes/beast/sharedinv`** 循环 view 的正确性（`coop_net_view(-1)` 恢复）；**`water.inc` WPREJOIN** 的 recon 窗口状态与 place/owner 规则（wheels/timers；waters 原本已有 host auto-claim）。
+9. **`avatar.inc`**：`HAIRNECK` 条件（look>0 或 env）与 `HEADFIX` 关系、`HAIRJUMP` 中 `armor_pup[0]` 的上下文归属（multi 交换中调用 `pup_drop` 的安全性）、`avatar_inputs_reset` 句柄清零与 multi cleanup 保留的衔接。
+10. **`build_coop.sh` / 部署/交付**：manifest 与 zip 内容（含 4 个脚本）；`Co-op/VERSION`=0.6.6；`Co-op` 目录覆盖保留 `play/local/mods`；备份与回滚说明；交付目录 `E:\作业\交付\旷野之息联机修复版-0.6.6-RECON\` 与 zip。
+
+---
+
+## 7. 环境、构建、部署、回滚、交付
+
+- 工具链：MSYS2 UCRT64 在 `E:\msys64`（junction `C:\msys64`）；Python 3.12 在 `E:\Python312`；clang 23.1.7；`build_coop.sh` 需要 `PY312`。
+- 构建命令见 §5；产物 `build/coop-dist/Co-op/`、`build/coop-dist/SavageWind-Coop.zip`。
+- 部署：`cp -r build/coop-dist/Co-op/. "<游戏目录>/Co-op/"`（游戏目录 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\`；保留 `play`、`local`、`mods`；不能只替换 `savagewind.exe`）。
+- 回滚：`Co-op/savagewind.exe.official-0.6.4.bak`（官方 0.6.4，改回名覆盖）、`savagewind.exe.fix-0.6.4-build10.bak`、`savagewind.exe.fix-0.6.5-build11.bak`、`savagewind.exe.fix-0.6.6-build14.bak`。
+- 注意：启动器启动时若上游又发新版会弹“Update now?”——**不要点 Update**（会覆盖修复版）；当前 0.6.6 已是最新（updater.log：current 0.6.6, latest 0.6.6）。
+- 交付物（最新）：`E:\作业\交付\旷野之息联机修复版-0.6.6-RECON\` 与同名 zip（`01-先看这里.txt`、`修复说明.md`、`VERIFICATION.md`、`FIXES-PROGRESS.md`、`savagewind.exe`、`SavageWind-Coop-0.6.6-修复版.zip`、`退出游戏后双击更新本机.bat`、`给队友的更新步骤.txt`）。旧桌面交付已移到 `E:\作业\交付\旷野之息-桌面整理归档\`。
+- 朋友包（含 Linkle，Co-op build 14）：`E:\作业\交付\旷野之息-桌面整理归档\旷野之息联机包-0.6.6含Linkle\`（及同名 zip）；朋友要带 RECON 的话用新 `SavageWind-Coop-0.6.6-修复版.zip` 替换其 Co-op zip。
+- 本机 `mods.txt` 现启用 Linkle；`.gitignore` 应忽略 build 产物（不在提交里）。
+
+---
+
+## 8. 对审查者的请求
+
+- 若发现**确定性 bug**（尤其是 RECON/网络/应用路径），请按“文件:行号 + 触发条件 + 建议修正”列出；如果是设计取舍/未实测项，请归到风险而不是“错误”。
+- 重点区分：
+  - **上游原有问题**（`git diff v0.6.6..HEAD` 之外）——不作为本次改动责任。
+  - **我们改动的逻辑/新功能**（见 §3）——欢迎挑刺。
+  - **未实测**（见 §5、§6）——请作为风险记录，不要当作已证实。
+- 对比基线建议用 `v0.6.6`（不是 0.6.4/0.6.5；历史分支仅用于审计过程）。「我们相对 0.6.6 的净 diff」= `git diff v0.6.6..fix/coop-sync-0.6.6`。
+
+---
+
+*整理时间：2026-12-16 21:00（Asia/Shanghai）；记录以本仓库 `git log`/`VERIFICATION.md`/`FIXES-PROGRESS.md` 为准。*

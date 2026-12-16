@@ -1,0 +1,120 @@
+# SavageWind-Coop 修复工作摘要
+
+> 2026-12-16 · 仓库：`E:\肥鱼不乐园\SavageWind-Coop`（fork 自 `Jaumjvrs/SavageWind-Coop`）
+> 配套文档：`HANDOVER.md`（给外部审查者/GPT 的交接与审查重点）、`COOP-UNDERSTANDING.md`（对联机 mod 的架构理解）、`FIXES-PROGRESS.md`（逐次构建台账）、`VERIFICATION.md`（逐项校验与 0.6.5/0.6.6/RECON 记录）
+
+---
+
+## 1. 背景与目标
+
+- 用户与朋友 3 人通过 Steam 联机玩 Savage Wind（BOTW 的 PC 重编译版 Native）上的 Savage Wind Co-op mod，原版 0.6.4（协议 126）。
+- 起始问题：3 人联机约 15–20 分钟定时闪退（0xC0000409，Linkle 环境下更频繁）；怪物位置/物理不同步；存档/地图可交互物状态不同步；物理对象不同步；物品拾取不同步；角色头发被拉成长条飞出。
+- 工作方式：分支工作在用户 fork 上，不改上游 `main`；每次改动后编译、单测、启动器冒烟，部署到本机游戏目录，并产出给用户和朋友的交付包；所有改动有中文注释/台账。
+- 后续扩展：0.6.5、0.6.6 上游更新合入；第 6 轮同步优化；第 7 轮 RECON 权威会话日志/反熵快照。
+
+---
+
+## 2. 分支与提交（本机仓库）
+
+| 分支 | 内容 | 末提交 |
+|---|---|---|
+| `main` | 用户 fork 原始 main（= 上游 v0.6.4 `f4a4e06`），未动 | `f4a4e06` |
+| `fix/coop-sync-0.6.4` | 0.6.4 上 28 项修复 + V1–V7 校验修正 | `f435ba1` |
+| `fix/coop-sync-0.6.5` | 合入上游 0.6.5（含 `build_coop.sh` 补 `launcher_common.ps1` 等 4 个文件） | `55fc5bf` |
+| **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮优化（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON；含 `recon_journal.inc` 与 `tests/test_recon.c` | `44186d2`（后续文档提交见 git log） |
+
+`fix/coop-sync-0.6.6` 相对 `v0.6.6`（`e8d7cc6`）的提交：
+- `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）
+- `c7b4637` STORYMULTI：共享过场等待/ACK 覆盖所有同区在范围内的世界玩家
+- `44186d2` RECON：host 权威会话日志 + 新玩家/重连快照重放（新事件 56/57）+ `test_recon` 单测
+
+上游合并：`v0.6.4 (f4a4e06) → v0.6.5 (ab8b7c6) → v0.6.6 (e8d7cc6)`；0.6.6 合并时 rebase 无冲突（`multi.inc` 的 `MULTI_SWAP` 兼容：`pouch` + `wbinds`/`fik` + 我们的 `hn`/`chemfx` 等 8 项都在）。
+
+---
+
+## 3. 最终构建与部署状态
+
+- **build 15（最终）**：`build-20261216r-recon.log`，exit 0。
+  - `savagewind.exe` SHA-256：`a7409e7a41b19fe0da224444981cdf87899b8bace3cde6c13e285eac31bd7a81`
+  - `Co-op/VERSION` = `0.6.6`；manifest `version: 0.6.6`、`protocol: 107`（线协议仍 **126**）。
+  - 部署：整包 `build/coop-dist/Co-op/.` 覆盖到 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op\`（保留 `play`/`local`/`mods`）。
+  - 备份（同在 `Co-op\`）：`savagewind.exe.official-0.6.4.bak`（官方 0.6.4）、`savagewind.exe.fix-0.6.4-build10.bak`、`savagewind.exe.fix-0.6.5-build11.bak`、`savagewind.exe.fix-0.6.6-build14.bak`。
+  - 本机 `mods.txt`：`0 HDTextures / 1 Linkle`；`mods\Linkle` 已安装（397MB，来自 `E:\肥鱼不乐园\mods-backup\Linkle-20261215-2328`）；co-op overlay 已用 Linkle 重新构建（`local/overlay`，PROGRESS 100 done）。
+- **交付物**：
+  - 最新：`E:\作业\交付\旷野之息联机修复版-0.6.6-RECON\` 与同名 `.zip`（`01-先看这里.txt`、`修复说明.md`、`VERIFICATION.md`、`FIXES-PROGRESS.md`、`savagewind.exe`、`SavageWind-Coop-0.6.6-修复版.zip`、`退出游戏后双击更新本机.bat`、`给队友的更新步骤.txt`）。
+  - 朋友包（含 Linkle，build 14 的 Co-op）：`E:\作业\交付\旷野之息-桌面整理归档\旷野之息联机包-0.6.6含Linkle\` 与同名 zip（如需带上 RECON，用新 `SavageWind-Coop-0.6.6-修复版.zip` 替换其中旧 Co-op zip 即可）。
+  - 旧版桌面交付（`旷野之息联机修复版-20261216`、`-0.6.5`、`-0.6.6`、`旷野之息联机包`、`旷野之息远程异地联机手册` 及各自 zip）已全部从桌面移到 `E:\作业\交付\旷野之息-桌面整理归档\`；桌面不再放旷野之息交付物。
+  - 本机旧日志备份：`E:\肥鱼不乐园\botw-coop-research\log-backup-20261216\`。
+
+---
+
+## 4. 修复内容总览（详见 `修复说明.md` / `FIXES-PROGRESS.md` / `VERIFICATION.md`）
+
+### 4.1 0.6.4 首轮 28 项（`c1f3187`）
+- **3 人 HLE 泄漏闪退**：`multi.inc` 的 `MULTI_SWAP` 漏了 `hn`（hairneck 5 个骨节点）与 `chemfx`，3 人时两 avatar 每帧切换上下文 → 每帧 `bmod_new_named` 分配 5×0x140 字节不回收 → ~15–20 分钟耗尽 HLE → 0xC0000409。补 `X(hn)`、`X(chemfx)` 等 8 项（`magne_snd_pup/eat_snd_pup/gearsnd_h/actsnd_h/snd_step_map/astree_noshield`）及休眠清理时保留 HLE 句柄（`glide_h/mg_h/mg_move_h/boltfx.h`、`chemfx` 保留 h 清 actor/on）。
+- **头发飞出**：`HAIRNECK` 只对 `look>0`（Linkle 等）生效，原版 Link 两个骨骼修正（HAIRNECK/HEADFIX）都跳过、直接复制身体矩阵（`SAVAGEWIND_COOP_HAIRNECK_LINK=1` 回退）；avatar 瞬移 >20m 时重建头部 puppet 重置 Havok 布料（`SAVAGEWIND_COOP_HAIRJUMP_RESET=0` 关闭）。
+- **读档/重聚状态回滚**：普通读档（reload guard 结束且 `local_in_world()`）也调用 `reloadsync_apply`；`SESSION_FLAGS_MAX` 512→2048；`REJOINRECON` 重聚时 host 重新认领无主物理对象；`SWJOIN` 重聚任意区域回放 hit 开关 on/off（`sw_hits_in` 8→`SW_MAX`）；`DROPSHOLD` 短暂离开世界保留 drop 表；`DROPRESHARE` 新/回归玩家重发已有掉落；`WORLDPEND` 超距/异区 `EV_WORLD+EV_ITEM` 缓存 5 分钟并在回来时重放。
+- **怪物位置/物理**：`ENEMY_FOLLOW_MAX_AGE` 1→3s 对齐 host 的 3s；`animal_max` 槽位公式修正（`min(npc_n, 16-loaded_max)`）；`follow_step` 帧率无关（`enemy_frame_dt`）；`rot_step` 朝向最短弧 nlerp（~70° 以上直接到位）；布娃娃阈值 0.3→0.5 / DOWN 0.15→0.30；`erag_world_any` 任意世界玩家距离；3 人 `CoopEnemyPosePacket` 由 host 中继（`pad8` 作 origin，接收端按 origin 分槽）；`RELAY_POS_NS` 1→2.5s。
+- **物理对象**：发现半径 80→120m；`OBJ_MAX` 160→320；跟随预测 `1/30` 改真实帧 dt。
+- **拾取/多玩家**：drops 发送条件改任意同区世界玩家；`switches/runes/beast/sharedinv/story` 的 partner-only 判定改任意世界玩家；`drops_throw_hit` 遍历 `rav[]`、额外 guest 用 `send_event_to`；`avatar` 倒地状态 pid 用 `multi_in_pid()`。
+- **网络健壮性**：`LEFTRETURN`（30s 静默清理的非 partner guest 同 session 可返回）；`RELAYACK`（host 转发队列满不 ack，等重发）；`LOSTLOG`（guest 状态日志的 host 需 5s 内有包）；`GUESTLOST`（guest 10s 未见 host 状态包暂停世界流量、1Hz 探针、保留自动恢复）；`SEND25`（Steam result 25 退避 250ms→2s，按 peer 隔离）。
+
+### 4.2 校验修正 V1–V7（`e1a4e34`，`VERIFICATION.md`）
+- V1 HAIRNECK 改动曾落入 HEADFIX（已改为原版 Link 两者都跳过）；V2 reloadsync 超时未等 `local_in_world()`；V3 WORLDPEND 日志/已置位/索引/重复添加 4 小 bug；V4 SWJOIN 区域切换不重置 `sw_was_together` + 重复声明；V5 `avatar_inputs_reset` 保留句柄未清零缓冲；V6 SEND25 全局退避改按 peer；V7 GUESTLOST “host is back” 日志条件。
+
+### 4.3 上游整合与构建修正
+- 0.6.5 整合（`fix/coop-sync-0.6.5`）与 0.6.6 整合（当前分支）：保留 0.6.5/0.6.6 全部新特性（foot IK、wbinds 手持武器、浅水水花、胸带、中文菜单、Second Wind+角色 mod、模组任务、腰带小包、#129 崩溃修复、无盾动画、STANCENS 等）。
+- `Co-op/build_coop.sh` 补上官方包里有、源码构建脚本漏复制的 4 个文件：`launcher_common.ps1`、`setup_coop.ps1`、`armor_dye.py`、`look_clips.py`（0.6.5 的 SWMM+ PACKFALLBACK 在 `launcher_common.ps1`），并更新 manifest/zip。
+
+### 4.4 第 6 轮同步优化（`9939195` + `c7b4637`）
+- **WPREJOIN**（`water.inc`）：重聚边沿 6s 窗口 host 重新认领 `owner==0` 的水机关轮子与限时/延时开关。
+- **EXTRAP**（`enemies.inc`）：两包估速、按包龄前推 ≤60ms（0.5–15 m/s 才用；`SAVAGEWIND_COOP_EXTRAP=0` 关）；`struct Enemy` 新增 `ex_pos/ex_vel/ex_ns/ex_age/ex_have`。
+- **OBJANG**（`objects.inc`）：两包朝向估角速度（钳 30 rad/s）、前推 ≤60ms 并 `rb_set_angvel`（`SAVAGEWIND_COOP_OBJANG=0` 关）；`struct Obj` 新增 `ro_prev_rot/ro_w/ro_rot_ns/ro_rot_age/ro_rot_have`。
+- **STORYMULTI**（`story.inc`）：共享过场等待从只看 partner 改为 `wait_mask`（所有同区、在 `story_range` 内、在世界的其他玩家）；`story_hold` 按 origin 收集 ACK（全部 started / 任一 not-started / 玩家消失或死亡 / 120s 超时；EV_STORY 自己开始同一过场清对应位）。
+
+### 4.5 第 7 轮 RECON：权威会话日志 + 反熵快照（`44186d2`）
+- 设计：`host` 维护会话日志（`runtime/coop/recon_journal.inc`，条目 = flag + 最多 8 个物品 name/count；容量 512；记录点 = host 看到/自身产生的正常 `EV_WORLD`/`EV_ITEM` 及本地 `acq_send`）；guest 检测到世界玩家位图新增（加入/重连）→ 发 `COOP_EV_WORLD_REQ 57`；host 收到后以 50ms/≤8 事件节拍广播快照 `COOP_EV_WORLD_REPLAY 56` + `EV_ITEM`；接收端 `force` 应用（绕过区域/距离），flag 已置则跳过（幂等不重复给物品）；加载中进入 `WORLDPEND`（容量 512、force、最多重试 8 次）；发送中接到其他 guest 请求会在本次发完后重发。
+- 兼容：新事件类型 56/57，旧版忽略未知类型；**协议号仍 126**；`SAVAGEWIND_COOP_RECON=0` 可关闭。
+- 测试：新增 `tests/test_recon.c`（PASS）；`tests/test_coop_net.c` 5 模式 PASS；构建/冒烟 PASS；**真实多人联机下的 REQ→快照→force 应用链路尚未实测**。
+
+---
+
+## 5. 验证记录
+
+| 项 | 结果 |
+|---|---|
+| 构建（build 15） | `Co-op/build_coop.sh` exit 0；仅 1 条上游原有 warning（`relay_skipped`） |
+| `tests/test_recon.c` | PASS（512 entries 容量上限） |
+| `tests/test_coop_net.c` | 5 模式（默认/guest/sim/events/upnp）全 PASS |
+| 启动器冒烟 | 4s 起游戏，`application version 0.7.101`，无 FATAL，120fps，`multi: 20920 bytes/avatar` |
+| 真实 2 人联机（12-16 12:46–13:03，build 14，guest=player 1，Steam relay，Linkle look） | 日志 3371 行 coop，无 FATAL/error/failed；ping 27–42ms；state packets sent 6830 / received 6683；wrong room 0；relay drops 0；退出码 0。观察到 `enemyrag no pose` 兜底 ~10 次（约 0.40s 后判死）、退出前 `host lost`(GUESTLOST) 正常触发；Linkle 外观/`hairneck 5/5` 正常 |
+| 真实 3 人联机 | **未实测**（额外 guest、RECON 快照、STORYMULTI、WPREJOIN、enemypose 中继等在 3 人下都未验证） |
+
+---
+
+## 6. 已知问题与 backlog（后续可做）
+
+1. **击杀确认延迟 0.4s**：对方击杀但无“被击飞的布娃娃轨迹”时（`no pose came`），本机等 ~0.40s 才把怪判死，玩家体感可能是“最后一击慢半拍”。可考虑缩短兜底时间或收到死亡 AS 即结束等待。
+2. **主机退出无 UI 提示**：host 停包 10s 后 GUESTLOST 停流量，但玩家只看到队友消失；可在 UI 加“房主已离开”提示。
+3. **真实 3 人/重连/读档场景的 RECON 验证**：需要一次“先开箱再让朋友加入/重连”的联机测试，观察 `recon:` 日志。
+4. 其余 backlog（`FIXES-PROGRESS.md`）：`wildlife`/`fauna` per-pid、PvP 近战/炸弹多 avatar 数组化、`npc/roadnpc` 的 partner-only 判定、`korok/gone/trees` 读档恢复、`drops` 读档重放、`EV_OBJ` 无 area、对象表满淘汰、独立轻量状态服务器/主机迁移/存档快照等（架构路线见 `COOP-UNDERSTANDING.md` 第 9 节）。
+5. `EXTRAP`/`OBJANG` 为启发式外推，真实手感待验证（有环境变量开关）。
+6. 上游 0.6.5/0.6.6 的 `Second Wind`、角色 mod、模组任务等新特性未在本机实际验证过（本机只有 Linkle）。
+
+---
+
+## 7. 复现/继续工作
+
+- 环境：MSYS2 UCRT64（`E:\msys64`，`C:\msys64` junction）、Python 3.12（`E:\Python312`）、clang 23.1.7；`PY312=/e/Python312/python.exe`。
+- 构建：`MSYSTEM=UCRT64 /c/msys64/usr/bin/bash.exe -lc 'cd /e/肥鱼不乐园/SavageWind-Coop && PY312=/e/Python312/python.exe bash Co-op/build_coop.sh'`
+  - 输出：`build/coop-dist/Co-op/` 与 `build/coop-dist/SavageWind-Coop.zip`。
+- 单测：`clang -O1 -Iruntime tests/test_coop_net.c -lws2_32 -liphlpapi -o build/test_coop_net.exe && for m in "" guest sim events upnp; do ./build/test_coop_net.exe $m; done`；`clang -O1 -I runtime tests/test_recon.c -o build/test_recon.exe && ./build/test_recon.exe`。
+- 部署（游戏未运行）：`cp -r build/coop-dist/Co-op/. "<游戏目录>/Co-op/"`（保留 `play`/`local`/`mods`）。
+- 冒烟：`Start-Process "<游戏目录>\Co-op\Savage Wind Co-op.exe"`（勿直接运行 `savagewind.exe`）；若上游又发布新版，启动器会弹更新提示，**不要点 Update**（会覆盖修复版）；等待 20–40s 看 `Co-op/play/savagewind.log` 有 `application version 0.7.101`、无 `FATAL`。
+- 日志：`Co-op/play/savagewind.log`（当前）、`savagewind.prev.log`（上一次）、`exit.log`（退出码历史）、`Co-op/local/updater.log`、`overlay-setup.log`。
+- 合并新上游：`git fetch upstream --tags -c http.version=HTTP/1.1` → `git checkout -b fix/coop-sync-<ver> v<ver>` → `git rebase --onto v<ver> <上一个上游 tag> fix/coop-sync-0.6.6`（或 cherry-pick）→ 解决 `MULTI_SWAP` 等冲突 → 构建/单测/冒烟 → 更新 `VERIFICATION.md`/`FIXES-PROGRESS.md`/`修复说明.md` → 交付到 `E:\作业\交付\<中文名>\` + zip + present。
+- 交付要求：放在 `E:\作业\交付\<中文名>\`（不是桌面），带 `01-先看这里.txt` + zip + present。
+
+---
+
+*本文件由 2026-12-16 多轮修复/校验工作整理；详细逐项见 `VERIFICATION.md`，逐次构建见 `FIXES-PROGRESS.md`。*
