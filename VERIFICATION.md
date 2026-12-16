@@ -1,5 +1,24 @@
 # SavageWind-Coop 修复校验记录（VERIFICATION）
 
+## 〇·二、0.6.6 整合 + 新一轮同步优化（2026-12-16 12:06–12:16）
+
+- **分支/提交**：`fix/coop-sync-0.6.6`，从上游 `v0.6.6`（`e8d7cc6`，2026-12-16 01:33 UTC 发布）rebase 我们在 0.6.5 上的 3 个提交（`c1f3187` 修复、`e1a4e34` 校验文档、`76aeacf` 构建 ps1 补齐）；**无冲突**（语义复核：`multi.inc` 的 `MULTI_SWAP` 现在同时包含上游 0.6.6 的 `pouch` + 0.6.5 的 `wbinds`/`fik` 与我们的 `hn`/`chemfx` 等 8 项；`coop.c` 的 `reloadsync_due`、`avatar.inc` 的 HAIRNECK/HAIRJUMP/HLEKEEP、`enemies.inc` 的 FPSFAIR/ROTSMOOTH 等均完整）。
+- **0.6.6 新特性（已包含）**：
+  - Second Wind 与角色 mod（Linkle、Zelda's Ballad）同时启用可在联机中加载（`build_overlay.py` +388 行：保留其文件大小表、pack 内改动）；
+  - 模组任务（`world.inc mod_quests_add`：读取 overlay 的 `coop_quests.txt`，Shared progression 下远处也同步；`SAVAGEWIND_COOP_MODQUESTS=0` 可关）；
+  - 伙伴腰带小包（`pouch`/`pouch_frame`，随 `MULTI_SWAP` 支持额外 avatar）；
+  - 修复 #129 host 在加载切换（如神庙电梯）时因武器绘制残留条目崩溃；
+  - 无盾时伙伴拔/收武器手臂动画（`STANCENS`，`SAVAGEWIND_COOP_STANCENS=0` 回退）；
+  - co-op setup 不再改动 SWMM+ 自己的文件。
+- **0.6.6 新代码与我们的改动交叉复核**：`pouch`/`pouch_frame`、`astree` STANCENS、`avatarbolt`/`evcalm` 的 pouch puppets 都在 avatar/pouch 区域，与我们的 HAIRNECK/HAIRJUMP/HLEKEEP 无重叠；`world.inc mod_quests_add` 在 `named_story()` 尾部调用，不触碰 gate/world flags 逻辑；`build_overlay.py` 变化使 0.6.6 首次启动重建一次 overlay（实际已观察 PROGRESS 100 done）。
+- **新一轮同步优化（build 13）**：
+  1. **WPREJOIN（water.inc）**：`together` false→true 边沿起 6 s 窗口，host 重新认领 `owner==0` 的水机关轮子（`recon` 条件）与限时/延时开关（`recon_t`）；区域切换/加载早退分支重置 `wp_recon_until_ns`/`wp_together_was`。解决门/读档重聚后静止轮子角度与运行中的限时开关两边永久不一致。
+  2. **EXTRAP（enemies.inc）**：接收端用最近两包估计速度（dt 0.01–0.5 s，速度 0.5–15 m/s 才用），把包位置沿速度前推 `min(age, 0.06 s)`；`struct Enemy` 增加 `ex_pos/ex_vel/ex_ns/ex_age/ex_have`；新包检测用 `age` 回落 >2 ms 或位置变化；`SAVAGEWIND_COOP_EXTRAP=0` 关闭。
+  3. **OBJANG（objects.inc）**：从连续两包朝向估计角速度（四元数差分轴角，钳制 30 rad/s），把朝向按 `min(age,0.06)` 前推并 `rb_set_angvel` 给刚体；`struct Obj` 增加 `ro_prev_rot/ro_w/ro_rot_ns/ro_rot_age/ro_rot_have`；新包检测用 `age` 回落；`SAVAGEWIND_COOP_OBJANG=0` 关闭；helpers `obj_angvel_from`/`obj_rot_lead`。
+- **构建/验证**：build 12（0.6.6 整合，`build-20261216m-066.log`，SHA `4c49502b…`，单测 PASS，冒烟 PASS，overlay 重建 100%）；build 13（0.6.6+三项优化，`build-20261216n-066b.log`，SHA `41a6c161…`，单测 5 模式全 PASS，启动器冒烟 4 s 起游戏，日志 `application version 0.7.101`、`[coop] multi: up to 7 extra avatars (20920 bytes of state each)`、无 FATAL、120 fps）。已整包部署到游戏目录（保留 play/local/mods）；备份新增 `savagewind.exe.fix-0.6.5-build11.bak`（0.6.5+修复）。
+- **未实测**：三项新优化的真实联机观感（外推/角速度是否过冲、水机关重聚认领是否及时），均带环境变量开关便于 A/B；`story_hold` 多玩家 ACK、wildlife/PvP 数组化等仍在 backlog。
+
+
 ## 〇、0.6.5 整合（2026-12-16 04:16，第二轮校验）
 
 - **分支/提交**：前 28 项修复 + V1–V7 先提交在 `fix/coop-sync-0.6.4`（`f435ba1`）；从上游 `v0.6.5`（`ab8b7c6`）新建 `fix/coop-sync-0.6.5` 并 cherry-pick 得到 `3964dd5`。主线 `main` 未动。

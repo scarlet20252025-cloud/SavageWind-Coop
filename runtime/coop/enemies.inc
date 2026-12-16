@@ -171,6 +171,11 @@ static struct Enemy {
     bool snx_eyeout;            // (STALNOXEYE) a Stalnox body with its eye out (life 1) last frame
     bool following;        // guest: AI off, moved to the host's position
     float shown[3];        // guest: where we put it last frame (smoothed toward the host's position)
+    // (EXTRAP) last packet position / velocity estimated from two packets (leading between the 20 Hz updates)
+    float ex_pos[3], ex_vel[3];
+    uint64_t ex_ns;
+    double ex_age;
+    bool ex_have;
     char playing[32];      // guest: the host's AS we last told the copy to play
     char own_as[32];       // (2026-11-14, wake) the AS our own AI had chosen when the copy started following
     char stuck_as[32];     // (STUCKWAKE) the mirrored AS it showed when this side took it over ("": not watched)
@@ -2020,6 +2025,39 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
     char as[32];
     bool fresh = coop_net_remote_enemy_pos(e->hash, p, rot, &age, as, sizeof as) && age < ENEMY_FOLLOW_MAX_AGE;
     if (!fresh) as[0] = 0;
+    // (EXTRAP) The packet holds where the enemy was when it was sent: lead p by the time since we received it, using
+    // the velocity estimated from the last two packets (only steady motion 0.5..15 m/s, at most 60 ms), so a copy
+    // does not trail the owner between the 20 Hz packets. SAVAGEWIND_COOP_EXTRAP=0: off.
+    if (fresh) {
+        static int extrap_c = -1;
+        if (env_on("SAVAGEWIND_COOP_EXTRAP", &extrap_c)) {
+            uint64_t xnow = plat_now_ns();
+            bool newpkt = !e->ex_have || age + 0.002 < e->ex_age || p[0] != e->ex_pos[0] || p[1] != e->ex_pos[1] ||
+                          p[2] != e->ex_pos[2];
+            if (newpkt) {
+                e->ex_vel[0] = e->ex_vel[1] = e->ex_vel[2] = 0;
+                if (e->ex_have && e->ex_ns && xnow > e->ex_ns) {
+                    double pdt = (xnow - e->ex_ns) / 1e9;
+                    if (pdt > 0.01 && pdt < 0.5) {
+                        float vx = (float)((p[0] - e->ex_pos[0]) / pdt);
+                        float vy = (float)((p[1] - e->ex_pos[1]) / pdt);
+                        float vz = (float)((p[2] - e->ex_pos[2]) / pdt);
+                        float sp = sqrtf(vx * vx + vy * vy + vz * vz);
+                        if (sp > 0.5f && sp < 15.0f) e->ex_vel[0] = vx, e->ex_vel[1] = vy, e->ex_vel[2] = vz;
+                    }
+                }
+                memcpy(e->ex_pos, p, sizeof e->ex_pos);
+                e->ex_ns = xnow;
+                e->ex_have = true;
+            }
+            e->ex_age = age;
+            if (e->ex_vel[0] != 0.0f || e->ex_vel[1] != 0.0f || e->ex_vel[2] != 0.0f) {
+                float lead = (float)(age < 0.06 ? age : 0.06);
+                if (lead > 0.0f)
+                    for (int k = 0; k < 3; k++) p[k] += e->ex_vel[k] * lead;
+            }
+        }
+    }
     if (stal_skull(c, e, fresh, p, rot, as, life)) return;
     if (!fresh && life > 0 && e->spawned) return;  // (a copy has no AI of its own: it waits, or spawned_frame removes it)
     if (e->stalhit_ns && plat_now_ns() - e->stalhit_ns < 4000000000ull) return;  // (STALHIT: the game breaks it here)

@@ -246,6 +246,7 @@ static int wp_water_n;
 static struct WpTimer wp_timers[WP_TIMER_MAX];
 static int wp_timer_n;
 static uint32_t wp_area;
+static uint64_t wp_recon_until_ns;  // (WPREJOIN) host: re-claim window after a rejoin (like objects REJOINRECON)
 static bool wp_probe;  // (`coop water` was used: scan even when alone)
 
 // Pending events arriving before the actor is discovered in this shrine
@@ -677,11 +678,12 @@ static void wp_wheels_frame(Cpu *c, bool together, uint64_t now) {
             bool settled = dev_spinning || (now - w->found_ns > 1500000000ull);
             if (!settled) memcpy(w->rest_q, cur_q, 16);
             bool moved = ang_spd > 0.12f || sig != 0 || wp_quat_absdot(cur_q, w->rest_q) < 0.998f;
-            if (settled && moved && (dev_spinning || !wp_remote_closer(pos, 5.0f))) {
+            bool recon = coop_net_is_host() && now < wp_recon_until_ns && settled;
+            if (recon || (settled && moved && (dev_spinning || !wp_remote_closer(pos, 5.0f)))) {
                 w->gen = w->top = (uint16_t)((w->top > w->gen ? w->top : w->gen) + 1);
                 w->owner = 1; w->changed_ns = now; w->sent_ns = 0; w->claim_frames = 0;
-                LOG("[coop] water: wheel %s %u moved here: ours (claim %u, spd=%.2f sig=%u)\n",
-                    w->name, w->hash, w->gen, ang_spd, sig);
+                LOG("[coop] water: wheel %s %u %s (claim %u, spd=%.2f sig=%u)\n", w->name, w->hash,
+                    recon && !moved ? "re-claimed after a rejoin" : "moved here: ours", w->gen, ang_spd, sig);
             }
         } else if (w->owner == 2 && !remote_live && (dev_spinning || now - w->changed_ns > 2500000000ull)) {
             bool want = dev_spinning || (ang_spd > 0.25f && !wp_remote_closer(pos, 5.0f));
@@ -873,9 +875,12 @@ static void wp_timers_frame(Cpu *c, bool together, uint64_t now) {
         bool retriggered = (t->kind == COOP_WP_LIMITED) && on && in_on && !t->last_in_on &&
                            (now - t->applied_ns > 1000000000ull);
 
-        if (t->owner == 0 && (ours_edge || counting_start)) {
+        bool recon_t = host && now < wp_recon_until_ns && now - t->found_ns > 1500000000ull;  // (WPREJOIN)
+        if (t->owner == 0 && (ours_edge || counting_start || recon_t)) {
             t->gen = t->top = (uint16_t)((t->top > t->gen ? t->top : t->gen) + 1);
             t->owner = 1; t->changed_ns = now; t->sent_ns = 0;
+            if (recon_t && !ours_edge && !counting_start)
+                LOG("[coop] water: %s %u re-claimed after a rejoin (claim %u)\n", t->name, t->hash, t->gen);
         } else if (t->owner == 2 && (retriggered || (ours_edge && on && !t->remote_on && now - t->changed_ns > 1000000000ull))) {
             t->gen = t->top = (uint16_t)((t->top > t->gen ? t->top : t->gen) + 1);
             t->owner = 1; t->changed_ns = now; t->sent_ns = 0; t->have_remote = false;
@@ -1024,6 +1029,7 @@ static void wp_dev_run(Cpu *c, bool together, uint64_t now) {
 
 static void waterpuz_frame(Cpu *c) {
     if (!waterpuz_on() || !wp_code_ok()) return;
+    static bool wp_together_was;
     uint64_t now = plat_now_ns();
     char area[96];
     uint32_t here = local_area(area, sizeof area);
@@ -1034,6 +1040,7 @@ static void waterpuz_frame(Cpu *c) {
         wp_wheel_n = wp_water_n = wp_timer_n = 0;
         wp_area = here;
         memset(wp_pend, 0, sizeof wp_pend);
+        wp_recon_until_ns = 0, wp_together_was = false;
         return;
     }
     CoopState rs;
@@ -1046,6 +1053,11 @@ static void waterpuz_frame(Cpu *c) {
         obj_near_players(&nr, here, true, false, me);
         together = nr.n > 0;
     }
+    // (WPREJOIN) On a rejoin (together false -> true) the host re-claims the water-puzzle mechanisms nobody owns for
+    // 6 s, so their state (a wheel's angle, a running limited / time-lag switch) goes out again: after a load / split
+    // both sides could keep different local states with owner 0 forever.
+    if (together && !wp_together_was) wp_recon_until_ns = now + 6000000000ull;
+    wp_together_was = together;
     if (!together && !wp_probe && !wp_dev.list_req && !wp_dev.spin_req && !wp_dev.trig_req && !wp_dev.level_req)
         return;
     static uint64_t scan_ns;

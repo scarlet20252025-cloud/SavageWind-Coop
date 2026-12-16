@@ -90,6 +90,49 @@ static void rb_set_angvel(Cpu *c, uint64_t rb, const float v[3]) {
     guest_call(c, A_RB_SET_ANGVEL_D);
     *c = saved;
 }
+// (OBJANG) Angular velocity (world frame, rad/s) that turns quaternion a into b over dt seconds (x y z w): the
+// relative rotation dq = b * conj(a) gives axis and angle 2 atan2(|v|, w); clamped at 30 rad/s to ignore jumps.
+static void obj_angvel_from(const float a[4], const float b[4], double dt, float w[3]) {
+    w[0] = w[1] = w[2] = 0.0f;
+    if (!(dt > 0.001) || !isfinite(dt)) return;
+    float ax = a[0], ay = a[1], az = a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];
+    float x = bw * (-ax) + bx * aw + by * (-az) - bz * (-ay);
+    float y = bw * (-ay) - bx * (-az) + by * aw + bz * (-ax);
+    float z = bw * (-az) + bx * (-ay) - by * (-ax) + bz * aw;
+    float ww = bw * aw + bx * ax + by * ay + bz * az;
+    if (ww < 0.0f) x = -x, y = -y, z = -z, ww = -ww;
+    float s = sqrtf(x * x + y * y + z * z);
+    if (!(s > 1e-6f) || !isfinite(s)) return;
+    float ang = 2.0f * atan2f(s, ww);
+    float k = ang / (s * (float)dt);
+    if (!(k > 0.0f) || !isfinite(k)) return;
+    if (ang / (float)dt > 30.0f) k = 30.0f / s;
+    w[0] = x * k, w[1] = y * k, w[2] = z * k;
+}
+// (OBJANG) Rotate q0 forward by the axis-angle w * lead (shortest arc) into out (normalised).
+static void obj_rot_lead(const float q0[4], const float w[3], float lead, float out[4]) {
+    float wm = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    float ang = wm * lead;
+    if (!(ang > 1e-5f) || !isfinite(ang)) {
+        memcpy(out, q0, 4 * sizeof(float));
+        return;
+    }
+    float ax = w[0] / wm, ay = w[1] / wm, az = w[2] / wm;
+    float s = sinf(ang * 0.5f), c = cosf(ang * 0.5f);
+    float dx = ax * s, dy = ay * s, dz = az * s, dw = c;
+    float qx = q0[0], qy = q0[1], qz = q0[2], qw = q0[3];
+    float x = dw * qx + dx * qw + dy * qz - dz * qy;
+    float y = dw * qy - dx * qz + dy * qw + dz * qx;
+    float z = dw * qz + dx * qy - dy * qx + dz * qw;
+    float ww = dw * qw - dx * qx - dy * qy - dz * qz;
+    float n2 = x * x + y * y + z * z + ww * ww;
+    if (!(n2 > 1e-8f) || !isfinite(n2)) {
+        memcpy(out, q0, 4 * sizeof(float));
+        return;
+    }
+    float inv = 1.0f / sqrtf(n2);
+    out[0] = x * inv, out[1] = y * inv, out[2] = z * inv, out[3] = ww * inv;
+}
 // (2026-11-28, THROWFIX) Read the body's real linear velocity through MotionAccessor vtable +0x58 (verified in
 // FUN_71012d4c7c, the twin of A_RB_GET_ANGVEL 0x70012d4cc8).
 static bool rb_get_linvel(Cpu *c, uint64_t rb, float out[3]) {
@@ -141,6 +184,11 @@ static struct Obj {
     uint64_t last_ns, found_ns, moved_ns, changed_ns;
     float put[3];           // where we put it last frame (following)
     bool have_put;
+    // (OBJANG) the orientation of the last two received samples and the angular velocity estimated from them
+    float ro_prev_rot[4], ro_w[3];
+    uint64_t ro_rot_ns;
+    double ro_rot_age;
+    bool ro_rot_have;
     bool matched;           // following: resting where they have it, and let go of
     // carried objects (protocol 30)
     bool carried;           // our player holds it overhead
@@ -1470,9 +1518,33 @@ static void objects_frame(Cpu *c) {
                     else if (sp > ICECHEST_VEL_MAX) for (int k = 0; k < 3; k++) dvel[k] *= ICECHEST_VEL_MAX / sp;
                 }
                 for (int k = 0; k < 3; k++) to[k] = ro.pos[k] + dvel[k] * lead;
-                quat_mtx(ro.rot, to, m);
+                // (OBJANG) estimate the angular velocity from the last two received orientations, lead the rotation
+                // by the packet age and give the body that angular velocity: a rolling / tumbling object spins
+                // smoothly between the 20 Hz poses instead of stepping. SAVAGEWIND_COOP_OBJANG=0: off.
+                float qlead[4];
+                static int objang_c = -1;
+                bool objang = env_on("SAVAGEWIND_COOP_OBJANG", &objang_c);
+                if (objang) {
+                    bool newpkt = !o->ro_rot_have || age + 0.002 < o->ro_rot_age;
+                    if (newpkt) {
+                        o->ro_w[0] = o->ro_w[1] = o->ro_w[2] = 0.0f;
+                        if (o->ro_rot_have && o->ro_rot_ns && now > o->ro_rot_ns) {
+                            double rdt = (now - o->ro_rot_ns) / 1e9;
+                            if (rdt > 0.01 && rdt < 0.5) obj_angvel_from(o->ro_prev_rot, ro.rot, rdt, o->ro_w);
+                        }
+                        memcpy(o->ro_prev_rot, ro.rot, 16);
+                        o->ro_rot_ns = now;
+                        o->ro_rot_have = true;
+                    }
+                    o->ro_rot_age = age;
+                    obj_rot_lead(ro.rot, o->ro_w, (float)(age < 0.06 ? age : 0.06), qlead);
+                } else {
+                    memcpy(qlead, ro.rot, 16);
+                }
+                quat_mtx(qlead, to, m);
                 rb_set_transform(c, o->rb, m);
                 rb_set_linvel(c, o->rb, dvel);
+                if (objang) rb_set_angvel(c, o->rb, o->ro_w);
                 // (FPSFAIR) where it should be at our next frame: it moves along that velocity until then. The
                 // old fixed 1/30 assumed 30 fps (at 60 fps o->put was always one step ahead, at 30 one behind).
                 float fdt = o->driven_ns && now > o->driven_ns ? (float)((now - o->driven_ns) / 1e9) : 1.0f / 60.0f;
