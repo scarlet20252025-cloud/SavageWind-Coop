@@ -104,6 +104,7 @@ static bool tp_local_anim_ok(void) {
 static bool tp_poke(const float to[3]) {
     uint64_t pa = control_cell_addr(&control_cell_player_pos);
     bool ok = pa && control_mem_poke(pa, (void *)to, 12);
+    if (!ok) return false;
     double y = to[1];  // (the fall's damage is the drop from the highest point: start it here)
     control_cell_set(&control_cell_player_fall_top, &y);
     control_cell_set(&control_cell_player_fall_top2, &y);
@@ -268,6 +269,7 @@ static bool tp_stage_start(Cpu *c, uint64_t now, int pid, const CoopState *rs) {
     uint32_t here_crc = local_area(here, sizeof here);
     const char *there = tp_area_name(rs->area);
     if (!tpstage_on() || !there) return false;
+    if (!strcmp(there, "MainField") && gdt_get_bool("IsGet_PlayerStole2") != 1) return false;
     char map[48], pos[48];
     bool chain = false;
     if (!strcmp(here, "MainField")) {  // into the shrine / Divine Beast the partner is in
@@ -324,6 +326,13 @@ static void tp_start(Cpu *c, int want, uint64_t now, bool chained) {
     }
     float to[3];
     bool clear = tp_spot(c, &rs, to);
+    char current[96];
+    local_area(current, sizeof current);
+    if (travel_blocked(!strcmp(current, "MainField"), gdt_get_bool("IsGet_PlayerStole2"), hd,
+                       clear && hd < tp_near_m())) {
+        tp_finish(TP_FAILED, "blocked unverified or long field jump before paraglider unlock");
+        return;
+    }
     tp.pid = pid, tp.t0 = now, tp.need_second = !clear, tp.dist = hd;
     memcpy(tp.from, me, sizeof tp.from);
     if (hd < tp_near_m()) {
@@ -365,6 +374,11 @@ static void tp_start(Cpu *c, int want, uint64_t now, bool chained) {
 
 static void tpbuddy_frame(Cpu *c) {
     uint64_t now = plat_now_ns();
+    if (tp_stage != TP_ST_IDLE && (travel_failed(framepace_event_name()) || revive.pending || !downed_is_alive())) {
+        tpst.on = false;
+        tp_finish(TP_FAILED, "arrival interrupted by void return or death; no second jump");
+        return;
+    }
     if (tp_stage == TP_ST_IDLE) tp_cover_stop(now);  // (TPCOVER: a chained jump refused, or anything else that ended)
     if (tp_stage == TP_ST_STAGE) {  // (the warp event, the load, the new world)
         if (now - tpst.t0 > 90000000000ull) { tpst.on = false; tp_finish(TP_FAILED, "stage change timed out"); return; }

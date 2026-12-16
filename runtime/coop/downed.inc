@@ -244,6 +244,22 @@ static bool dn_partner_can_help(void) {
     return false;
 }
 
+// A connected helper disappears from the avatar list during travel.
+// Keep the original revive deadline; never restart or extend it.
+static bool dn_helper_loading(void) {
+    uint32_t peers = coop_net_world_players(3.0);
+    for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+        if (!(peers & (1u << p))) continue;
+        CoopState rs;
+        double age;
+        coop_net_view(p);
+        bool ok = coop_net_get_remote(&rs, &age);
+        coop_net_view(-1);
+        if (ok && age <= 3.0 && travel_absent((rs.flags & COOP_FLAG_IN_WORLD) != 0, rs.anim, dn.other[p].on))
+            return true;
+    }
+    return false;
+}
 static void dn_hold(Cpu *c, uint64_t mgr) {
     uint64_t ev = 0;
     const char *evn = dn_ev(mgr, &ev);
@@ -261,7 +277,7 @@ static void dn_game_over(Cpu *c, uint64_t pa, uint64_t mgr, const char *why) {
 static void dn_stand_up(Cpu *c, uint64_t pa, uint64_t mgr) {
     uint64_t root = dn_find_root(pa);
     if (!root) {
-        dn_send(dn_solo_mode(downed_mode()) ? COOP_REVIVE_EV_UP : COOP_REVIVE_EV_DIE, 0, 0);
+        dn_send(revive_linked(downed_mode()) ? COOP_REVIVE_EV_DIE : COOP_REVIVE_EV_UP, 0, 0);
         dn_game_over(c, pa, mgr, "could not get Link up");
         return;
     }
@@ -328,6 +344,7 @@ static void downed_ev(const uint8_t *data, int len, int origin) {
 static void downed_frame(Cpu *c) {
     uint64_t now = plat_now_ns(), pa = dn_pa(), mgr = dn_mgr();
     int mode = downed_mode();
+    if (!revive_linked(mode) || now > dn.die_pending_ns) dn.die_pending_ns = 0;
     for (int p = 0; p < COOP_MAX_PLAYERS; p++) {  // (a DOWNED whose time ran out long ago: forgotten)
         if (dn.other[p].on && now > dn.other[p].until_ns + 10000000000ull)
             dn.other[p].on = false, dn.other[p].near = false, dn.other[p].hold_ns = 0;
@@ -406,7 +423,7 @@ static void downed_frame(Cpu *c) {
             }
             dn.phase = DN_DEAD;
             revive_died(now);
-        } else if (!dn_partner_can_help()) {
+        } else if (!dn_partner_can_help() && !dn_helper_loading()) {
             if (dn_solo_mode(mode)) {
                 LOG("[coop] downed: died with no partner near to help, solo Game Over\n");
             } else {
@@ -479,7 +496,7 @@ static void downed_frame(Cpu *c) {
             break;
         }
         if (now - dn.down_ns > DOWNED_SECONDS * 1000000000ull) {
-            if (dn_solo_mode(mode)) {
+            if (!revive_linked(mode)) {
                 dn_send(COOP_REVIVE_EV_UP, 0, 0);
                 dn_game_over(c, pa, mgr, "nobody revived us in time (solo)");
             } else {
@@ -488,10 +505,10 @@ static void downed_frame(Cpu *c) {
             }
             break;
         }
-        if (dn_partner_can_help()) dn.alone_ns = 0;
+        if (dn_partner_can_help() || dn_helper_loading()) dn.alone_ns = 0;
         else if (!dn.alone_ns) dn.alone_ns = now;
         else if (now - dn.alone_ns > DOWNED_ALONE_NS) {
-            if (dn_solo_mode(mode)) {
+            if (!revive_linked(mode)) {
                 dn_send(COOP_REVIVE_EV_UP, 0, 0);
                 dn_game_over(c, pa, mgr, "no partner left to revive us (solo)");
             } else {

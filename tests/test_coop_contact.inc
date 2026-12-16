@@ -296,7 +296,29 @@ static void test_skull_motion(void) {
     assert(!kill_probe_valid(&q));
     puts("PASS skull: post-throw samples, assembly divergence, stale pose, frame-rate cap, save exclusion");
 }
+#include "coop/travel_guard.inc"
+static void test_travel_guard(void) {
+    // Two blocked shrine-waypoint trips and a post-load jump from the trace.
+    assert(travel_blocked(true, 0, 860, true));
+    assert(travel_blocked(true, 0, 970, true));
+    assert(travel_blocked(true, -1, 733, false));
+    assert(travel_blocked(true, 0, 45, false));
+    assert(!travel_blocked(true, 0, 45, true));
+    assert(!travel_blocked(true, 1, 970, false));
+    assert(!travel_blocked(false, 0, 320, true));
+    assert(travel_failed("Demo048_0") && travel_failed("Demo006_0"));
+    assert(!travel_failed("Demo005_1") && !travel_failed(NULL));
+    assert(travel_absent(false, 0, false));
+    assert(travel_absent(true, COOP_ANIM_WARP, false));
+    assert(!travel_absent(false, COOP_ANIM_DIE, false));
+    assert(!travel_absent(false, COOP_ANIM_WARP, true));
+    assert(!travel_absent(true, 0, false));
+    assert(!revive_linked(COOP_REVIVE_OFF) && !revive_linked(COOP_REVIVE_WINDOW_SOLO));
+    assert(revive_linked(COOP_REVIVE_SHARED) && revive_linked(COOP_REVIVE_WINDOW));
+    puts("PASS travel: plateau, grounded short jump, fall return, interrupted warp, loading, four death modes");
+}
 static int contact_main(void) {
+    test_travel_guard();
     test_skull_motion();
     test_beam_motion();
     test_contacts();

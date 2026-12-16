@@ -2648,6 +2648,7 @@ static void find_gate(Cpu *c, uint64_t a, const char *name, void *ctx) {
     struct FindGate *f = ctx;
     if (!f->a) f->a = a;
 }
+static bool tp_poke(const float to[3]);
 static void leave_follow(Cpu *c) {
     if (!leave_pending.on) return;
     uint64_t now = plat_now_ns();
@@ -2708,8 +2709,7 @@ static void leave_follow(Cpu *c) {
             float p[3], to[3];
             actor_dist(x.actor, me, p);
             to[0] = p[0], to[1] = p[1] + 0.5f, to[2] = p[2];
-            uint64_t pa = control_cell_addr(&control_cell_player_pos);
-            bool ok = pa && control_mem_poke(pa, to, sizeof to);
+            bool ok = tp_poke(to);
             LOG("[coop] gate: the other player left %s (cleared here): onto the exit platform at %.1f %.1f %.1f%s\n", area,
                 to[0], to[1], to[2], ok ? "" : " (could not move Link)");
             return;
@@ -2724,8 +2724,7 @@ static void leave_follow(Cpu *c) {
     float p[3], me[3] = {0, 0, 0};
     actor_dist(f.a, me, p);
     float to[3] = {p[0], p[1] + 1.5f, p[2]};
-    uint64_t pa = control_cell_addr(&control_cell_player_pos);
-    bool ok = pa && control_mem_poke(pa, to, sizeof to);
+    bool ok = tp_poke(to);
     LOG("[coop] gate: the other player left %s: onto its elevator at %.1f %.1f %.1f (A rides up)%s\n", area, to[0],
         to[1], to[2], ok ? "" : " (could not move Link)");
 }
@@ -2834,6 +2833,7 @@ static bool revive_pick_safe_spot(Cpu *c, const float ref[3], float yaw_deg, flo
 static float last_safe_pos[3];
 static uint32_t last_safe_area;
 static bool last_safe_valid;
+#include "travel_guard.inc"
 static void revive_frame(Cpu *c, uint64_t now) {
     uint64_t pi = player_info_ptr(), pa_act = pi ? LD64(pi + 0x60) : 0;
     bool alive_ready = downed_is_alive() && local_in_world() && !framepace_in_event() && !spawn_hold() &&
@@ -2868,6 +2868,11 @@ static void revive_frame(Cpu *c, uint64_t now) {
         LOG("[coop] revive: staying at last save point (host respawn mode 2)\n");
         return;
     }
+    if (!strcmp(area, "MainField") && gdt_get_bool("IsGet_PlayerStole2") != 1) {
+        revive.pending = false;
+        LOG("[coop] revive: staying at save point until the paraglider is unlocked\n");
+        return;
+    }
     if (rmode == COOP_RESPAWN_DEATH) {
         revive.pending = false;
         if (last_safe_valid && last_safe_area == here) {
@@ -2881,8 +2886,7 @@ static void revive_frame(Cpu *c, uint64_t now) {
                     last_safe_pos[0], last_safe_pos[1], last_safe_pos[2]);
                 return;
             }
-            uint64_t pa = control_cell_addr(&control_cell_player_pos);
-            bool ok = pa && control_mem_poke(pa, to, sizeof to);
+            bool ok = tp_poke(to);
             LOG("[coop] revive: back at death location (%.0f m from the save point) at %.1f %.1f %.1f%s (we were at %.0f %.0f %.0f)\n",
                 d, to[0], to[1], to[2], ok ? "" : " (could not move Link)", me[0], me[1], me[2]);
         } else {
@@ -2906,6 +2910,7 @@ static void revive_frame(Cpu *c, uint64_t now) {
             bool ok = coop_net_get_remote(&rs, &age) && age < 2.0 && (rs.flags & COOP_FLAG_IN_WORLD) &&
                       rs.area == here && revive_ground(&rs);
             coop_net_view(-1);
+            if (!ok) continue;
             float dx = rs.pos[0] - me[0], dy = rs.pos[1] - me[1], dz = rs.pos[2] - me[2], d2 = dx * dx + dy * dy + dz * dz;
             if (ok && d2 < bd) bd = d2, pick = pid;
         }
@@ -2948,8 +2953,7 @@ static void revive_frame(Cpu *c, uint64_t now) {
         to[1] = rs.pos[1] + 1.0f;
         to[2] = rs.pos[2] - 1.5f * cosf(yaw);
     }
-    uint64_t pa = control_cell_addr(&control_cell_player_pos);
-    bool ok = pa && control_mem_poke(pa, to, sizeof to);
+    bool ok = tp_poke(to);
     LOG("[coop] revive: back next to the other player (%.0f m from the save point) at %.1f %.1f %.1f%s (%s, player %d; we were at %.0f %.0f %.0f)\n",
         d, to[0], to[1], to[2], ok ? "" : " (could not move Link)",
         !safe_used ? "legacy" : clear ? "safe-offset" : "safe-fallback",
