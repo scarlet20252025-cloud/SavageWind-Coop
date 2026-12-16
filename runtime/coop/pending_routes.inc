@@ -7,3 +7,26 @@ static void pending_remove(int index, int last) {
         else if (pending_by_origin[o] == last) pending_by_origin[o] = index;
     }
 }
+
+// A reward can arrive several packets after its flag. Local pending retries
+// and each network origin have independent chest, map and held-scene context.
+typedef struct {
+    bool taken, chest, map;
+    int held;  // one-based index, zero = no held scene
+} RewardRoute;
+static RewardRoute reward_routes[COOP_MAX_PLAYERS + 1];
+static RewardRoute *reward_route(void) {
+    return &reward_routes[(unsigned)world_ev_origin < COOP_MAX_PLAYERS ? world_ev_origin : COOP_MAX_PLAYERS];
+}
+static void reward_begin(void) {
+    *reward_route() = (RewardRoute){0};
+    world_pend_cur = -1;
+}
+static void reward_release(int slot) {
+    for (int i = 0; i <= COOP_MAX_PLAYERS; i++)
+        if (reward_routes[i].held == slot + 1) reward_routes[i].held = 0;
+}
+static void reward_reset(void) {
+    memset(reward_routes, 0, sizeof reward_routes);
+    for (int i = 0; i <= COOP_MAX_PLAYERS; i++) pending_by_origin[i] = -1;
+}

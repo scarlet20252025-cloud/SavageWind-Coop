@@ -1095,6 +1095,9 @@ typedef struct {
     uint64_t pos_at[REMOTE_ENEMIES];     // when it arrived (0: never)
     uint64_t heard[REMOTE_ENEMIES];      // when the link last sent this enemy at all
     uint32_t flags_seq[REMOTE_ENEMIES];  // packet seq of the flags kept in en[].flags
+    uint64_t hit_order[REMOTE_ENEMIES];
+    uint64_t hit_ns[REMOTE_ENEMIES];  // changes only on damage growth, never on a pose refresh
+    uint32_t hit_flags[REMOTE_ENEMIES];
     uint32_t dmg_floor[REMOTE_ENEMIES];      // (#80 SAVELOADHP) the total when we loaded a save: only damage past it counts here
     int n;
     CoopEvent out[EVENT_QUEUE];  // unacknowledged, oldest first
@@ -1302,6 +1305,23 @@ bool coop_net_queue_replay(int pid, uint64_t session, const EvWorld *world, cons
     }
     pthread_mutex_unlock(&lock);
     return ok;
+}
+
+// The camera request is optional. Reserve the actual scene first so a
+// one-slot queue cannot leave a dangling request and a 120 s wait.
+uint32_t coop_net_send_story(const EvStory *story, const CoopStoryReq *req) {
+    uint32_t sent = 0;
+    pthread_mutex_lock(&lock);
+    for (int L = 0; L < COOP_MAX_PLAYERS; L++) {
+        if (!link_on(L) || ((!host_mode || L == partner_pid) && !(have_peer && peer_session))) continue;
+        int space = EVENT_QUEUE - wl[L].out_count;
+        if (!space) continue;
+        if (req && space >= 2) link_push(L, COOP_EV_STORYREQ, req, sizeof *req, 0);
+        link_push(L, COOP_EV_STORY, story, sizeof *story, 0);
+        sent |= host_mode ? 1u << L : (1u << COOP_MAX_PLAYERS) - 1;
+    }
+    pthread_mutex_unlock(&lock);
+    return sent;
 }
 
 bool coop_net_send_event(uint16_t type, const void *data, int len) {
@@ -2459,14 +2479,16 @@ uint32_t coop_net_remote_enemy_elem(uint32_t hash) {
 }
 // Read the guest and its enemy report in the same lock epoch. No temporary
 // game-thread view switch and no second copy of the full player state.
-bool coop_net_enemy_candidate(int pid, uint32_t hash, float player[3], uint64_t *sample_ns) {
+bool coop_net_enemy_candidate(int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns) {
     pthread_mutex_lock(&lock);
     int L = pid_link(pid);
     int k = L > 0 ? link_find(&wl[L], hash) : -1;
     uint64_t now = plat_now_ns();
     bool ok = k >= 0 && views[L].at_ns && now - views[L].at_ns <= 1000000000ull &&
-              (views[L].st.flags & COOP_FLAG_IN_WORLD) && (wl[L].en[k].flags & COOP_ENEMY_LOADED) &&
-              wl[L].heard[k] && now - wl[L].heard[k] < 3000000000ull;
+              coop_enemy_player_ready(&views[L].st) && views[L].st.area == area &&
+              (wl[L].en[k].flags & COOP_ENEMY_LOADED) && wl[L].heard[k] && now - wl[L].heard[k] < 3000000000ull;
+    if (ok && wl[L].pos_at[k] && now - wl[L].pos_at[k] < 1000000000ull &&
+        !strncmp(wl[L].en[k].as, "Die", 3)) ok = false;
     if (ok) {
         memcpy(player, views[L].st.pos, 3 * sizeof(float));
         *sample_ns = views[L].at_ns;
@@ -2528,33 +2550,58 @@ int coop_net_remote_spawned(CoopEnemyDamage *out, double *heard_age_s, int max) 
     return n;
 }
 
-// (lock held) the sum of the links' totals, but not link `except`
-static uint32_t damage_sum(uint32_t hash, int except) {
-    uint64_t d = 0;
+static bool other_world_guest(int g);
+#include "coop/departed_damage.inc"
+
+#define DAMAGE_HIT_MASK (COOP_ENEMY_HITKIND | COOP_ENEMY_HIT_KIND_MASK | COOP_ENEMY_HIT_POW_MASK)
+// Pose authority and hit source are independent. For relays also exclude the
+// receiver's contribution, including its reaction, and keep pre-load wire totals.
+static CoopDamageSample damage_sample(uint32_t hash, int except) {
+    CoopDamageSample result = {.pid = -1};
+    uint64_t d = departed_sum(hash, except), order = 0;
     for (int L = 0; L < COOP_MAX_PLAYERS; L++) {
         if (L == except || !link_on(L)) continue;
-        int k = link_find(&wl[L], hash);
-        if (k >= 0) d += wl[L].en[k].damage;
+        const WorldLink *w = &wl[L];
+        int k = link_find(w, hash);
+        if (k < 0) continue;
+        uint32_t floor = except < 0 ? w->dmg_floor[k] : 0;
+        if (w->en[k].damage <= floor) continue;
+        d += w->en[k].damage - floor;
+        if (w->hit_order[k] > order) {
+            order = w->hit_order[k];
+            result.hit_ns = w->hit_ns[k];
+            result.pid = L;
+            result.hit_flags = w->hit_flags[k];
+        }
     }
-    return d > 1000000 ? 1000000 : (uint32_t)d;
+    result.total = d > 1000000 ? 1000000 : (uint32_t)d;
+    return result;
 }
-// (#80 SAVELOADHP) The total seen here: past the floor set when we last loaded a save (a load rewinds our world; the
-// other players' totals are still sent and relayed whole, damage_sum).
-uint32_t coop_net_remote_damage(uint32_t hash) {
+
+static void merge_damage(CoopEnemyDamage *o, int receiver, uint64_t now) {
+    CoopDamageSample s = damage_sample(o->hash, receiver);
+    uint64_t d = (uint64_t)o->damage + s.total;
+    o->damage = d > 1000000 ? 1000000 : (uint32_t)d;
+    // Preserve a current local reaction. Never relay the recipient's own kind.
+    if (!(o->flags & COOP_ENEMY_HITKIND) && s.hit_ns && now >= s.hit_ns && now - s.hit_ns < 600000000ull)
+        o->flags = (o->flags & ~DAMAGE_HIT_MASK) | s.hit_flags;
+}
+CoopDamageSample coop_net_damage_sample(uint32_t hash) {
     pthread_mutex_lock(&lock);
-    uint64_t d = 0;
-    for (int L = 0; L < COOP_MAX_PLAYERS; L++) {
-        if (!link_on(L)) continue;
-        int k = link_find(&wl[L], hash);
-        if (k >= 0 && wl[L].en[k].damage > wl[L].dmg_floor[k]) d += wl[L].en[k].damage - wl[L].dmg_floor[k];
-    }
+    CoopDamageSample result = damage_sample(hash, -1);
     pthread_mutex_unlock(&lock);
-    return d > 1000000 ? 1000000 : (uint32_t)d;
+    return result;
+}
+uint32_t coop_net_remote_damage(uint32_t hash) {
+    return coop_net_damage_sample(hash).total;
 }
 // (#80 SAVELOADHP) we loaded a save: the damage the other players dealt until now no longer counts here
 int coop_net_damage_forget(void) {
     pthread_mutex_lock(&lock);
     int n = 0;
+    for (size_t i = 0; i < sizeof departed / sizeof departed[0]; i++)
+        for (int j = 0; j < DAMAGE_WAYS; j++)
+            departed[i][j].floor = departed[i][j].damage;
     for (int L = 0; L < COOP_MAX_PLAYERS; L++)
         for (int k = 0; k < wl[L].n; k++)
             if (wl[L].dmg_floor[k] != wl[L].en[k].damage) wl[L].dmg_floor[k] = wl[L].en[k].damage, n++;
@@ -2588,6 +2635,8 @@ static void take_remote_enemies(int L, const CoopEnemyPacket *p) {
             }
             w->en[k] = (CoopEnemyDamage){.hash = h};
             w->pos_seq[k] = 0, w->pos_at[k] = 0, w->heard[k] = 0, w->dmg_floor[k] = 0;
+            w->hit_order[k] = w->hit_ns[k] = 0, w->hit_flags[k] = 0;
+            damage_resume(L, k, h);
         }
         if (!w->heard[k] || (int32_t)(p->seq - w->flags_seq[k]) >= 0) {  // (newest flags win)
             w->en[k].flags = p->e[i].flags & (COOP_ENEMY_POS | COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS | COOP_ENEMY_SPAWNED |
@@ -2603,7 +2652,13 @@ static void take_remote_enemies(int L, const CoopEnemyPacket *p) {
             w->flags_seq[k] = p->seq;
             w->heard[k] = plat_now_ns();
         }
-        if (d > w->en[k].damage) w->en[k].damage = d;
+        if (d > w->en[k].damage) {
+            w->en[k].damage = d;
+            static uint64_t hit_order;  // two links can report in the same clock tick
+            w->hit_order[k] = ++hit_order;
+            w->hit_ns[k] = plat_now_ns();
+            w->hit_flags[k] = (p->e[i].flags & COOP_ENEMY_HITKIND) ? p->e[i].flags & DAMAGE_HIT_MASK : 0;
+        }
         if ((p->e[i].flags & COOP_ENEMY_POS) && finite_pos(&p->e[i]) &&
             (!w->pos_at[k] || (int32_t)(p->seq - w->pos_seq[k]) > 0)) {
             memcpy(w->en[k].pos, p->e[i].pos, sizeof p->e[i].pos);
@@ -2631,6 +2686,7 @@ bool coop_net_set_enemy_generation(uint16_t generation) {
     bool changed = enemy_generation != generation;
     if (changed) {
         enemy_generation = generation;
+        memset(departed, 0, sizeof departed);
         local_enemy_count = 0;
         for (int i = 0; i < COOP_MAX_PLAYERS; i++) wl[i].n = 0;
         memset(relay_own, 0, sizeof relay_own);
@@ -2686,7 +2742,7 @@ static int relay_owner(uint32_t hash, uint64_t now) {
     float bd = 1e30f, cd = 1e30f;
     for (int L = 1; L < COOP_MAX_PLAYERS; L++) {
         if (!link_on(L) || !link_loaded(L, hash, now) || !views[L].at_ns ||
-            now - views[L].at_ns > RELAY_FRESH_NS || !(views[L].st.flags & COOP_FLAG_IN_WORLD)) continue;
+            now - views[L].at_ns > RELAY_FRESH_NS || !coop_enemy_player_ready(&views[L].st)) continue;
         float d = have_at ? dist2_pos(at, views[L].st.pos) : 1e20f;
         if (d < bd) bd = d, best = L;
         if (L == cur) cd = d;
@@ -2743,8 +2799,7 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
                 bool copy = (o.flags & COOP_ENEMY_COPY) != 0;
                 if (!owner && !copy && (o.flags & COOP_ENEMY_GUEST_RUNS)) owner = partner_pid;  // (no owner named: the partner)
                 o.flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY | COOP_ENEMY_GUEST_RUNS);
-                uint64_t sum = (uint64_t)o.damage + damage_sum(o.hash, g);
-                o.damage = sum > 1000000 ? 1000000 : (uint32_t)sum;
+                merge_damage(&o, g, now);
                 if (copy) {
                     // our copy of a guest's run-time enemy: to that guest as before; to the others as that guest's spawn
                     if (owner != g && owner > 0) {
@@ -2781,7 +2836,7 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
                 bool ours = false;  // (in our own list: sent above)
                 for (int j = 0; j < local_enemy_count && !ours; j++) ours = local_enemies[j].hash == s->hash;
                 if (ours) continue;
-                CoopEnemyDamage o = {.hash = s->hash, .damage = damage_sum(s->hash, g)};
+                CoopEnemyDamage o = {.hash = s->hash};
                 if (spawned) {
                     o.flags = COOP_ENEMY_SPAWNED | (s->flags & COOP_ENEMY_LOADED);
                     relay_pos(&o, L, now);
@@ -2790,6 +2845,7 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
                     if (own == g) o.flags = COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS;
                     else if (own > 0) o.flags = COOP_ENEMY_LOADED, relay_pos(&o, own, now);
                 }
+                merge_damage(&o, g, now);
                 o.flags |= enemy_elem(o.hash, g, now);
                 q->e[q->count++] = o;
             }
@@ -3086,6 +3142,7 @@ static void names_forget(int pid) {
 // All world data (enemies, objects, run-time names, events): a guest's new host session or role; the host's new
 // partner without MULTIWORLD (as with two players).
 static void world_reset(void) {
+    memset(departed, 0, sizeof departed);
     for (int L = 0; L < COOP_MAX_PLAYERS; L++) link_reset(L);  // (a restarted peer starts its totals from 0)
     for (int L = 0; L < COOP_MAX_PLAYERS; L++) ol[L].n = 0;
     memset(relay_own, 0, sizeof relay_own);
@@ -3180,6 +3237,7 @@ static int host_admit(const struct sockaddr_in *from, const CoopPacket *p, uint6
     for (int g = 1; g < COOP_MAX_PLAYERS; g++)  // (an extra guest silent for long: its id is free again)
         if (conn[g].used && g != partner_pid && now - conn[g].last_ns > CONN_FORGET_NS) {
             LOG("[coop] player %d left (silent for 30 s)\n", g);
+            damage_depart(g, now);
             conn[g].left_session = conn[g].session, conn[g].left_addr = conn[g].addr;  // (LEFTRETURN)
             retire(conn[g].session);
             conn[g].used = false, conn[g].session = 0;
@@ -3219,6 +3277,7 @@ static int host_admit(const struct sockaddr_in *from, const CoopPacket *p, uint6
         LOG("[coop] player %d joined from %s:%d\n", pid, ip_masked(&from->sin_addr, (char[INET_ADDRSTRLEN]){0}), ntohs(from->sin_port));
     } else if (conn[pid].session != session) {  // (the guest restarted: same address, new session)
         if (conn[pid].restarted_ns && now - conn[pid].restarted_ns < 2000000000ull) return -1;
+        damage_depart(pid, now);
         retire(conn[pid].session);
         conn[pid].left_session = 0;
         conn[pid].session = session, conn[pid].last_ns = conn[pid].restarted_ns = now;

@@ -219,6 +219,7 @@ static void switch_ev(const uint8_t *data, int len);
 static void switch_hit_ev(const uint8_t *data, int len);
 #define EV_SWITCH 5      // (switches_frame: a floor switch is pressed / released in the sender's game)
 #define EV_SWITCH_HIT 6  // (sw_hit_frame: a hit switch lit up by a hit in the sender's game)
+static void story_reset_room(void);
 static void story_ev(const uint8_t *data, int len);  // (EV_STORY 7: a cutscene started in the sender's game)
 static void story_ack_ev(const uint8_t *data, int len);  // (EV_STORY_ACK 13: the answer to it)
 static void storyreq_ev(const uint8_t *data, int len);  // (COOP_EV_STORYREQ 51: its start matrix, before EV_STORY)
@@ -260,8 +261,8 @@ static void sinv_loc_peer(const char *flag);  // (SHARELOC: sharedinv.inc)
 static bool sinv_travel_peer(const char *flag, const float pos[3], const float me[3]);  // (FARTRAVEL: sharedinv.inc)
 static bool ownplayed_hold(const char *flag);  // (OWNPLAYED: below)
 static bool questbusy_hold(const char *flag);  // (QUESTBUSY: below)
-static int kor_hold_last = -1;  // (KOROKOWN, korok.inc: the held share the following EV_ITEMs belong to)
 static bool korok_share_hold(Cpu *c, const EvWorld *w);
+static void korok_hold_reset(void);
 static bool korok_hold_item(const EvItem *it);
 static bool chest_is_ours_now(uint64_t a, uint32_t hid);  // (CHESTMINE, below)
 static bool shared_inv_on(void);
@@ -313,8 +314,6 @@ static bool event_start_args(Cpu *c, uint64_t actor, const char *flow, const cha
 #define A_GETDEMO_IS_OPEN 0x70013e8bccull
 #define A_SCREEN_MGR 0x7001e374b8ull
 #define GETDEMO_Q_MAX 24
-static bool peer_world_chest;  // (the last EV_WORLD taken was a chest: its EV_ITEMs get the window)
-static bool peer_world_map;    // (ONEWORLD) the last EV_WORLD taken was a map actor (chest / placed item)
 static struct { char name[64]; uint64_t queued_ns; int mode; } getdemo_q[GETDEMO_Q_MAX];  // (mode 0 pick-up panel, 1 flow, 2 dialog)
 static int getdemo_n;
 static bool getdemo_mine;
@@ -780,29 +779,27 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         EvWorld w;
         memcpy(&w, data, sizeof w);
         w.flag[sizeof w.flag - 1] = 0;
-        world_pend_cur = -1;  // (WORLDPEND) a new world event: later EV_ITEMs belong to it
-        recon_cur_o[(world_ev_origin >= 0 ? world_ev_origin : 0) & 7] = -1;  // (RECON) items belong to this world event
-        peer_world_chest = false, peer_world_map = false;
-        kor_hold_last = -1;
+        reward_begin();
+        if ((unsigned)world_ev_origin < COOP_MAX_PLAYERS) recon_cur_o[world_ev_origin] = -1;
         // (BEASTCATCHUP, beast.inc) the partner's boss fight is on: never set raw here, our own start is played
-        if (beast_appear_from_partner(w.flag, w.area)) { peer_world_taken = false; return; }
+        if (beast_appear_from_partner(w.flag, w.area)) { reward_route()->taken = false; return; }
         // (FARTRAVEL, sharedinv.inc) a travel point the partner unlocked, with Shared progression: ours too, anywhere
         if (sinv_travel_peer(w.flag, w.pos, me)) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             return;
         }
         if (!strncmp(w.flag, "Open_Dungeon", 12) || !strncmp(w.flag, "Enter_Dungeon", 13)) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             return;
         }
         if (!w.hashid && ownplayed_hold(w.flag)) {  // (OWNPLAYED: the partner's played flag of a scene each plays)
-            peer_world_taken = false;
+            reward_route()->taken = false;
             return;
         }
         // (SHARELOC, sharedinv.inc) a shrine / tower the partner found: its map marker (an s32 counter, not a bool)
         if (!strncmp(w.flag, "Location_Dungeon", 16) || !strncmp(w.flag, "Location_MapTower", 17) ||
             !strncmp(w.flag, "Location_Remains", 16)) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             sinv_loc_peer(w.flag);
             return;
         }
@@ -813,14 +810,14 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
                 snprintf(name, sizeof name, "MapTower_%02d", t);
                 if (!strcmp(w.flag, name)) tower_late |= 1u << t;
             }
-            peer_world_taken = false;
+            reward_route()->taken = false;
             LOG("[coop] share from the other player: %s - we are loading: kept for later\n", w.flag);
             return;
         }
         // (FARDEATH, enemies_frame.inc) an enemy that died in the partner's game: its flag here at any distance, so
         // it is not placed again until the blood moon. One loaded here right now is left to the enemy sync.
         if (!strncmp(w.flag, "MainField_Enemy_", 16)) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             bool replay = w.area == SK_REPLAY;  // (SESSIONKILLS: a partner's earlier kill, sent again)
             sk_record(w.flag, w.hashid);  // (also while loading: set when our world is loaded, sk_frame)
             if (!fardeath_on() || !local_in_world() || gdt_get_bool(w.flag) != 0) return;
@@ -890,12 +887,12 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         static int kr_c = -1;
         bool korok = strstr(w.flag, "_Npc_HiddenKorok") != NULL && env_on("SAVAGEWIND_COOP_KOROKRADIUS", &kr_c);
         float eff_radius = (enemy_chest || korok) && share_radius() < 120.0f ? 120.0f : share_radius();
-        peer_world_taken = world_force_apply ||
+        reward_route()->taken = world_force_apply ||
                            (local_in_world() &&
                             (global_prog || (same_area && (dist_check < eff_radius || whole_shrine || whole_beast || whole_castle))));
         // (RECON) host: every shared world event the host sees enters its journal (own pickups are noted in acq_send)
-        if (coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_world(&w);
-        if (!peer_world_taken) {
+        if (world_ev_origin >= 0 && coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_world(&w);
+        if (!reward_route()->taken) {
             // Leave far chests closed here when items are not given so the partner can still open them upon arrival.
             // (2026-11-17, play report: "the other players must not be able to open the chest once one player opened
             // it".) A chest opened by a player too far away for its items: still opened here (flag set, our copy
@@ -966,26 +963,26 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         // was already taken here (by us, or shared earlier): its items are not given again.
         // (2026-11-15: the same for a shrine's clear - our own closing scene already gave our spirit orb.)
         if ((w.hashid || !strncmp(w.flag, "Clear_Dungeon", 13)) && gdt_get_bool(w.flag) == 1) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             LOG("[coop] share from the other player: %s - already taken here too (both took it): items not given twice\n",
                 w.flag);
             return;
         }
         // (KOROKOWN, korok.inc) our own copy of this Korok is out with its found scene: that scene gives our seed
         if (w.hashid && korok_share_hold(c, &w)) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             return;
         }
         // (FARQUEST) a quest step we did ourselves: our own game already gave its reward
         if (global_prog && !w.hashid && far_quest_flag(w.flag) && gdt_get_bool(w.flag) == 1) {
-            peer_world_taken = false;
+            reward_route()->taken = false;
             LOG("[coop] share from the other player: %s - already done here: its items not given twice\n", w.flag);
             return;
         }
         // (QUESTBUSY, #118 bug 3) our own minigame of a quest runs (saving is off): its timer is only taken down by
         // our own Failed / Finish scene, so the partner's step waits until it has ended
         if (global_prog && !w.hashid && far_quest_flag(w.flag) && questbusy_hold(w.flag)) {
-            peer_world_taken = false;  // (its reward is not given: we play the challenge ourselves)
+            reward_route()->taken = false;  // (its reward is not given: we play the challenge ourselves)
             return;
         }
         // (2026-11-15, play report: while the other player's chest scene played, ours could still be opened, and
@@ -999,14 +996,14 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             (walk_actors(c, share_actor_name, find_hashid, &chest), chest.a)) {
             float cx = LDF32(chest.a + ACTOR_MTX + 12) - me[0], cz = LDF32(chest.a + ACTOR_MTX + 44) - me[2];
             if (cx * cx + cz * cz < 16.0f && chest_is_ours_now(chest.a, w.hashid)) {
-                peer_world_taken = false;
+                reward_route()->taken = false;
                 LOG("[coop] share from the other player: %s - we are opening it ourselves right now: chest left "
                 "alone, their items not given\n", w.flag);
                 return;
             }
         }
-        peer_world_chest = w.hashid && strstr(w.flag, "_TBox_");
-        peer_world_map = w.hashid != 0;
+        reward_route()->chest = w.hashid && strstr(w.flag, "_TBox_");
+        reward_route()->map = w.hashid != 0;
         if (!strncmp(w.flag, "Clear_Dungeon", 13)) snprintf(peer_clear_name, sizeof peer_clear_name, "%.15s", w.flag + 6);
         gdt_set_bool(c, w.flag, true);
         if (!w.hashid) quest_take_note(w.flag);  // (QUESTTAKE)
@@ -1123,14 +1120,14 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         EvItem it;
         memcpy(&it, data, sizeof it);
         it.name[sizeof it.name - 1] = 0;
-        if (coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_item(&it);  // (RECON) host journal
+        if (world_ev_origin >= 0 && coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_item(&it);  // (RECON) host journal
         if (world_pend_cur >= 0 && world_pend_cur < world_pend_n) {  // (WORLDPEND) belongs to a kept EV_WORLD
             if (world_pend[world_pend_cur].n < ACQ_ITEMS)
                 world_pend[world_pend_cur].items[world_pend[world_pend_cur].n++] = it;
             return;
         }
         if (korok_hold_item(&it)) return;  // (KOROKOWN: kept with its held flag)
-        if (!peer_world_taken || it.count <= 0 || it.count > 999) return;
+        if (!reward_route()->taken || it.count <= 0 || it.count > 999) return;
         if (shared_inv_on() && sharedinv_handles_name(it.name)) return;  // (Issue #9: sharedinv syncs all pouch deltas)
         // (2026-11-15, play: "I have 2 spirit orbs, she has 1, she did the shrine's closing scene".) The orb came from
         // her clear, then the same closing scene, shared, ran here too and its own orb came on top. A shared orb that
@@ -1155,25 +1152,25 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         // item's weapons, armor, materials and rupees stay with the player who took them: the flag above still closes
         // the chest / removes the item here. Progress (spirit orbs, Korok seeds, key items: Obj_*) is still shared, and
         // so is what a story / quest flag gave (no map actor: the paraglider, a quest's reward): both players get it.
-        if (enemyloot_on() && peer_world_map && (!strncmp(it.name, "Weapon_", 7) || !strncmp(it.name, "Armor_", 6) ||
+        if (enemyloot_on() && reward_route()->map && (!strncmp(it.name, "Weapon_", 7) || !strncmp(it.name, "Armor_", 6) ||
                                !strncmp(it.name, "Item_", 5) || strstr(it.name, "Rupee"))) {
             LOG("[coop] share from the other player: %s x%d stays theirs (one world)\n", it.name, it.count);
             return;
         }
         if (menushare_on() && (local_paused() || spawn_hold())) {
-            menu_share_push(it.name, it.count, peer_world_chest, plat_now_ns());
+            menu_share_push(it.name, it.count, reward_route()->chest, plat_now_ns());
             return;
         }
         int32_t had = pouch_count_of(it.name);
         give_shared_item(c, it.name, it.count);
-        if ((pickup_toast_on() || peer_world_chest) && pouch_count_of(it.name) > had && getdemo_mode() >= 0)
+        if ((pickup_toast_on() || reward_route()->chest) && pouch_count_of(it.name) > had && getdemo_mode() >= 0)
             getdemo_push(it.name);
     }
 }
 
 // (58) An event from player `origin` (with more than two players, events of every world player arrive; the host
 // relays them with the sender's id). The handlers read "the other player" (coop_net_get_remote...) and the last
-// share they took (peer_world_taken / _chest) as that player's, so the distance rules apply to the player that sent
+// share they took (including chest state) as that player's, so the distance rules apply to the player that sent
 // it. With two players origin is always the partner: as before.
 static void wildlife_event(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin);
 static void fauna_event(Cpu *c, const uint8_t *data, int len, int origin);  // (coop/fauna.inc)
@@ -1181,8 +1178,7 @@ static void dish_event(uint16_t type, const uint8_t *data, int len, int origin);
 // (RECON) receive half: the host's journal entry (EvWorld); applied now when in the world & flag off, otherwise
 // queued (world_pend force) for when the world is back.
 static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
-    world_pend_cur = -1;
-    peer_world_taken = peer_world_chest = false;
+    reward_begin();
     if (!recon_on() || len != (int)sizeof(EvWorld)) return;
     EvWorld w;
     memcpy(&w, data, sizeof w);
@@ -1192,17 +1188,17 @@ static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
         world_force_apply = true, world_pend_replay = true;
         world_event(c, EV_WORLD, data, len);
         world_force_apply = false, world_pend_replay = false;
-        if (peer_world_taken) LOG("[coop] recon: applied %s\n", w.flag);
-        if (!peer_world_taken && gdt_get_bool(w.flag) != 1) {
+        if (reward_route()->taken) LOG("[coop] recon: applied %s\n", w.flag);
+        if (!reward_route()->taken && gdt_get_bool(w.flag) != 1) {
             // rejected transiently (e.g. our own quest minigame is running): retry as a queued force entry
             world_pend_add_ex(&w, plat_now_ns(), true);
-            peer_world_taken = false;
+            reward_route()->taken = false;
         }
-        return;  // peer_world_taken true: the EV_ITEMs that follow are given now
+        return;  // reward_route()->taken true: the EV_ITEMs that follow are given now
     }
     if (!local_in_world()) {  // loading: keep it (and the EV_ITEMs that follow) until back in the world
         world_pend_add_ex(&w, plat_now_ns(), true);
-        peer_world_taken = false;
+        reward_route()->taken = false;
     }
     // flag already set, or queued: the following EV_ITEMs are dropped / go into the pending entry
 }
@@ -1268,10 +1264,8 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
         wildlife_event(c, type, data, len, origin);
         return;
     }
-    static bool taken[8], chest[8];
-    int o = origin & 7;
+    if ((unsigned)origin >= COOP_MAX_PLAYERS) return;
     bool other = origin >= 0 && origin != coop_net_partner_id();
-    peer_world_taken = taken[o], peer_world_chest = chest[o];
     if (other) coop_net_view(origin);
     world_ev_origin = origin;
     if (type == COOP_EV_WORLD_REPLAY) recon_replay_ev(c, data, len);
@@ -1279,7 +1273,6 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
     else world_event(c, type, data, len);
     world_ev_origin = -1;
     if (other) coop_net_view(-1);
-    taken[o] = peer_world_taken, chest[o] = peer_world_chest;
 }
 
 // An item shared by the other player into our pouch (the game's pouch add), kept out of our own pouch diff.
@@ -1574,7 +1567,7 @@ static volatile int pouch_dump;  // `coop pouch [filter]` (dev)
 static char pouch_dump_filter[64];
 static void world_flags(uint64_t now, const float *me);
 // (WORLDPEND) retry kept world events half a second apart: once the area is current and the normal rules take the
-// flag (peer_world_taken), replay it and its item events.
+// flag (reward_route()->taken), replay it and its item events.
 // Remove pending entry i (swap with the last, like the tables everywhere): keep world_pend_cur pointing at the same
 // event if the removed or the moved entry was its target.
 static void world_pend_drop(int i) {
@@ -1615,12 +1608,12 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
         int its_n = world_pend[i].n;
         memcpy(its, world_pend[i].items, sizeof its);
         world_pend_replay = true;
-        peer_world_taken = false;
+        reward_route()->taken = false;
         world_force_apply = world_pend[i].force;
         world_event(c, EV_WORLD, (const uint8_t *)&w, (int)sizeof w);
         world_force_apply = false;
         world_pend_replay = false;
-        if (!peer_world_taken) {  // still outside the radius: keep waiting
+        if (!reward_route()->taken) {  // still outside the radius: keep waiting
             if (world_pend[i].force) {  // (RECON) a force replay rejected by its handler: retry a few times, then drop
                 if (++world_pend[i].tries >= 8) {
                     LOG("[coop] recon: %s not applied here after 8 tries: dropped\n", w.flag);
@@ -1639,7 +1632,22 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
 }
 static void world_frame(Cpu *c) {
     static uint64_t next_ns, named_ns;
-    // The game thread can survive leaving and hosting another room.
+    // The game thread survives leaving and joining another room. Never
+    // carry delayed grants, menu rewards or held scenes across that boundary.
+    static uint64_t reward_local, reward_host;
+    uint64_t ours = 0, host = 0;
+    coop_net_dish_session(0, &ours, &host);
+    if (ours && (ours != reward_local || (host && reward_host && host != reward_host))) {
+        reward_reset();
+        world_pend_n = menu_share_n = 0;
+        menu_share_calm_ns = 0;
+        orb_wait.count = orb_wait.other = 0;
+        korok_hold_reset();
+        story_reset_room();
+        reward_local = ours;
+        reward_host = host;
+    }
+    if (host) reward_host = host;
     static uint64_t journal_session;
     if (coop_net_is_host()) {
         uint64_t session = coop_net_player_session(0);

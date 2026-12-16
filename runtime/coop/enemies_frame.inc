@@ -1207,8 +1207,12 @@ static void enemies_frame(Cpu *c) {
                         e->name, e->hash, rd);
                 }
             }
-            uint32_t remote = coop_net_remote_damage(e->hash);
-            if (e->remote_known && remote > e->applied_remote) e->peer_hit_ns = now;  // (aggro: the peer hit it)
+            CoopDamageSample combat = coop_net_damage_sample(e->hash);
+            uint32_t remote = combat.total;
+            if (e->remote_known && remote > e->applied_remote && combat.hit_ns && combat.hit_ns > e->peer_hit_ns) {
+                e->peer_hit_ns = combat.hit_ns > now ? now : combat.hit_ns;
+                e->peer_hit_pid = (int8_t)combat.pid;
+            }
             if (e->remote_known && remote > e->applied_remote && e->following) e->react_ns = now;  // (HITREACT, enemy_follow)
             if (!e->remote_known) {
                 e->hitfx_remote = remote;
@@ -1670,10 +1674,9 @@ static void enemies_frame(Cpu *c) {
                     // gets the life written instead; otherwise the game applies the hit itself.
                     // (HITKIND) the partner's game said what kind of hit it was: the same one here (a knock-down hit
                     // knocks it down, not only a flinch). SAVAGEWIND_COOP_HITKIND=0: the flinch hit as before.
-                    uint32_t hkf = 0;
-                    double hk_age = 9;
-                    bool hk = hitkind_on() && coop_net_remote_enemy_flags(e->hash, &hkf, &hk_age) &&
-                              (hkf & COOP_ENEMY_HITKIND) && hk_age < 1.0;
+                    uint32_t hkf = combat.hit_flags;
+                    bool hk = hitkind_on() && (hkf & COOP_ENEMY_HITKIND) && combat.hit_ns &&
+                              (combat.hit_ns >= now || now - combat.hit_ns < 1000000000ull);
                     uint32_t hk_kind = (hkf & COOP_ENEMY_HIT_KIND_MASK) >> COOP_ENEMY_HIT_KIND_SHIFT;
                     uint32_t hk_pow = (hkf & COOP_ENEMY_HIT_POW_MASK) >> COOP_ENEMY_HIT_POW_SHIFT;
                     if (hk && enemy_inject(e->actor, (int)(life - target), (int)hk_kind)) {

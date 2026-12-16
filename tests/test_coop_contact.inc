@@ -1,0 +1,201 @@
+// Synthetic contacts, interleaved grants and real host merge code.
+#include "coop/contact.inc"
+#include "coop/story_inbox.inc"
+
+static void test_contacts(void) {
+    float me[3] = {0}, a[3] = {-0.95f, 0, 0}, b[3] = {0.95f, 0, 0}, v[3];
+    assert(contact_sweep(a, b, me, 0.93f, 1.9f, 12, 0.016));
+    float uphill[3] = {0, 2.6f, 0}, downhill[3] = {1.5f, 1.7f, 0};
+    assert(!contact_sweep(uphill, downhill, me, 0.93f, 1.9f, 12, 0.016));
+    assert(!contact_sweep(downhill, uphill, me, 0.93f, 1.9f, 12, 0.016));
+    downhill[0] = 0;
+    assert(contact_sweep(uphill, downhill, me, 0.93f, 1.9f, 12, 0.016));
+    me[1] = 4;
+    assert(!contact_sweep(a, b, me, 0.93f, 1.9f, 12, 0.016));
+    me[1] = 0;
+    me[2] = 1.5f;
+    assert(!contact_sweep(a, b, me, 0.93f, 1.9f, 12, 0.016));
+    assert(contact_sweep(a, b, me, 2.2f, 2.5f, 25, 0.016));
+    me[2] = 0;
+    for (int fps = 30; fps <= 120; fps += 30) {
+        double dt = 1.0 / fps;
+        b[0] = a[0] + 6.0f / fps;
+        assert(!contact_sweep(a, b, me, 0.93f, 1.9f, 12, dt));
+        contact_velocity(true, a, b, dt, 0.05, 12, v);
+        assert(fabsf(v[0] - 6) < 0.001f);
+        contact_velocity(false, a, b, dt, 0, 12, v);
+        assert(!v[0]);
+        contact_velocity(true, a, b, dt, 0.175, 12, v);
+        assert(fabsf(v[0] - 3) < 0.001f);
+        contact_velocity(true, a, b, dt, 0.26, 12, v);
+        assert(!v[0]);
+    }
+    assert(contact_sweep(a, b, me, 0.93f, 1.9f, 12, 0.25));
+    contact_velocity(true, a, b, 0.25, 0, 12, v);
+    assert(!v[0]);
+    puts("PASS contacts: swept correction, height separation, horse, stale data, reactivation, 30/60/90/120 FPS");
+}
+
+static void test_reward_routes(void) {
+    reward_reset();
+    world_ev_origin = 1;
+    reward_begin();
+    reward_route()->taken = reward_route()->map = reward_route()->chest = true;
+    world_pend_cur = 7;
+    world_ev_origin = 2;
+    reward_begin();
+    reward_route()->held = 2;
+    world_ev_origin = 3;
+    reward_begin();
+    reward_route()->held = 3;
+    world_ev_origin = -1;
+    reward_begin();
+    reward_release(1);
+    world_ev_origin = 1;
+    assert(reward_route()->taken && reward_route()->map && reward_route()->chest && world_pend_cur == 7);
+    world_ev_origin = 2;
+    assert(!reward_route()->held && !reward_route()->map && !reward_route()->taken);
+    world_ev_origin = 3;
+    assert(reward_route()->held == 3);
+    reward_reset();
+    for (int i = -1; i < COOP_MAX_PLAYERS; i++) {
+        world_ev_origin = i;
+        assert(!reward_route()->held && !reward_route()->taken && !reward_route()->map &&
+               !reward_route()->chest && world_pend_cur == -1);
+    }
+    world_ev_origin = -1;
+    puts("PASS reward routes: chest, simultaneous held scenes, local replay, slot release, new session");
+}
+
+static void test_damage_sources(void) {
+    running = host_mode = have_peer = true;
+    my_id = 0;
+    local_session = 70;
+    partner_pid = 1;
+    peer_session = 71;
+    for (int i = 1; i <= 3; i++) {
+        conn[i].session = 70 + i;
+        conn[i].used = true;
+    }
+    const uint32_t hash = 456;
+    const uint32_t kind = COOP_ENEMY_HITKIND | (6u << COOP_ENEMY_HIT_KIND_SHIFT) | (2u << COOP_ENEMY_HIT_POW_SHIFT);
+    CoopEnemyPacket p = {.count = 1, .seq = 1};
+    p.e[0] = (CoopEnemyDamage){.hash = hash, .damage = 9, .flags = COOP_ENEMY_LOADED};
+    take_remote_enemies(1, &p);
+
+    p.e[0].flags |= kind;
+    p.e[0].damage = 4;
+    take_remote_enemies(2, &p);
+    float player[3];
+    uint64_t sample, tick = plat_now_ns();
+    views[1].at_ns = views[2].at_ns = tick;
+    views[1].st.flags = views[2].st.flags = COOP_FLAG_IN_WORLD;
+    views[1].st.area = views[2].st.area = 7;
+    assert(coop_net_enemy_candidate(2, hash, 7, player, &sample));
+    assert(!coop_net_enemy_candidate(2, hash, 8, player, &sample));
+    views[2].st.anim = COOP_ANIM_DIE;
+    assert(!coop_net_enemy_candidate(2, hash, 7, player, &sample));
+    assert(relay_owner(hash, tick) == 1);
+    views[1].st.anim = COOP_ANIM_SWIM_DIE;
+    views[2].st.anim = 0;
+    assert(relay_owner(hash, tick) == 2);
+    views[1].st.anim = 0;
+    wl[2].pos_at[0] = tick;
+    strcpy(wl[2].en[0].as, "DieNormal");
+    assert(!coop_net_enemy_candidate(2, hash, 7, player, &sample));
+    wl[2].pos_at[0] = 0;
+    assert(coop_net_enemy_candidate(2, hash, 7, player, &sample));
+    puts("PASS candidates: wrong area, dead player, dying copy, guest-only relay takeover");
+    CoopDamageSample s = coop_net_damage_sample(hash);
+    assert(s.total == 13 && s.pid == 2 && s.hit_flags == kind);
+    p.seq++;
+    p.e[0].flags = COOP_ENEMY_LOADED;
+    take_remote_enemies(2, &p);
+    assert(coop_net_damage_sample(hash).hit_ns == s.hit_ns && coop_net_damage_sample(hash).hit_flags == kind);
+    p.seq--;
+    p.e[0].damage = 1;
+    take_remote_enemies(2, &p);
+    assert(coop_net_remote_damage(hash) == 13);
+    CoopEnemyDamage own = {.hash = hash, .flags = COOP_ENEMY_LOADED | (1u << COOP_ENEMY_OWNER_SHIFT)};
+    coop_net_set_enemies(&own, 1);
+    for (int g = 1; g <= 3; g++) {
+        CoopEnemyPacket q = {0};
+        build_enemies_for(g, &q, plat_now_ns());
+        assert(q.count == 1 && q.e[0].damage == (g == 1 ? 4 : g == 2 ? 9 : 13));
+        assert((q.e[0].flags & DAMAGE_HIT_MASK) == (g == 2 ? 0 : kind));
+    }
+    CoopEnemyDamage expired = {.hash = hash};
+    merge_damage(&expired, 3, s.hit_ns + 700000000ull);
+    assert(expired.damage == 13 && !(expired.flags & DAMAGE_HIT_MASK));
+    damage_depart(1, plat_now_ns());
+    link_reset(1);
+    conn[1].used = false;
+    assert(coop_net_remote_damage(hash) == 13);
+    p.seq = 3;
+    p.e[0].damage = 6;
+    take_remote_enemies(2, &p);
+    assert(coop_net_remote_damage(hash) == 15 && damage_sample(hash, 3).total == 15);
+    conn[1].used = true;
+    assert(damage_sample(hash, 1).total == 6);
+    p.e[0].damage = 9;
+    take_remote_enemies(1, &p);
+    assert(coop_net_remote_damage(hash) == 15 && !wl[1].hit_ns[0]);
+    damage_depart(1, plat_now_ns());
+    link_reset(1);
+    coop_net_damage_forget();
+    assert(!coop_net_remote_damage(hash) && damage_sample(hash, 3).total == 15);
+    p.seq++;
+    p.e[0].damage = 11;
+    take_remote_enemies(1, &p);
+    assert(coop_net_remote_damage(hash) == 2);
+    damage_depart(1, plat_now_ns());
+    link_reset(1);
+    conn[1].session = 91;
+    p.e[0].damage = 3;
+    take_remote_enemies(1, &p);
+    assert(coop_net_remote_damage(hash) == 5 && damage_sample(hash, 3).total == 20);
+    assert(coop_net_set_enemy_generation(1) && !coop_net_remote_damage(hash));
+    puts("PASS combat: source vs runner, duplicates, reordering, exclusion, departure, resume, load, replacement, generation");
+}
+static void test_scene_delivery(void) {
+    world_reset();
+    EvStory a = {.flow = "SceneA", .entry = "Start", .area = 7};
+    EvStory b = {.flow = "SceneB", .entry = "Start", .area = 7};
+    CoopStoryReq req = {.flow = "SceneA"};
+    req.m[3] = 12;
+    story_matrix[1] = (StoryMatrix){req, 100};
+    req.m[3] = 56;
+    story_matrix[2] = (StoryMatrix){req, 200};
+    assert(story_offer(&a, story_take_matrix(1), 300));
+    assert(!story_take_matrix(1).at && story_in.matrix.q.m[3] == 12);
+    story_in.spot = true;
+    assert(story_offer(&a, story_take_matrix(2), 400));
+    assert(story_in.spot && story_in.at == 300 && story_in.matrix.q.m[3] == 12);
+    assert(!story_offer(&b, (StoryMatrix){0}, 500));
+    assert(!strcmp(story_in.e.flow, "SceneA"));
+    story_in.pending = false;
+    assert(story_offer(&b, (StoryMatrix){0}, 600) && !story_in.spot && !story_in.matrix.at);
+    wl[1].out_count = EVENT_QUEUE;
+    wl[2].out_count = EVENT_QUEUE - 1;
+    uint32_t mask = coop_net_send_story(&a, &req);
+    assert(mask == ((1u << 2) | (1u << 3)));
+    assert(wl[1].out_count == EVENT_QUEUE && wl[2].out_count == EVENT_QUEUE);
+    assert(wl[2].out[EVENT_QUEUE-1].type == COOP_EV_STORY);
+    assert(wl[3].out_count == 2 && wl[3].out[0].type == COOP_EV_STORYREQ && wl[3].out[1].type == COOP_EV_STORY);
+    assert(wl[3].out[1].id == wl[3].out[0].id + 1);
+    host_mode = false;
+    guest_partner = true;
+    wl[0].out_count = EVENT_QUEUE;
+    assert(!coop_net_send_story(&a, NULL));
+    wl[0].out_count = 0;
+    assert(coop_net_send_story(&a, &req) == 255 && wl[0].out_count == 2);
+    puts("PASS scenes: sender-bound matrix, simultaneous starts, conflict, full queue, recipient mask, guest relay");
+}
+
+static int contact_main(void) {
+    test_contacts();
+    test_reward_routes();
+    test_damage_sources();
+    test_scene_delivery();
+    return 0;
+}

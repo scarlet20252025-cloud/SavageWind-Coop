@@ -89,7 +89,6 @@ static uint32_t chest_early_sent_crc;
 static uint64_t chest_early_sent_ns;
 static struct { uint32_t crc; uint64_t at_ns; } applied[64];  // flags we set for the peer (not ours to send back)
 static int applied_next;
-static bool peer_world_taken;  // the last EV_WORLD from the peer was taken here (its EV_ITEMs follow it)
 static uint64_t world_mem;     // guest scratch: SafeString + text (reset on reboot)
 
 static bool share_on(void) {

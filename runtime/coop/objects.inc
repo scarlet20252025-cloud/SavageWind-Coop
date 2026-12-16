@@ -1569,6 +1569,7 @@ static void objects_frame(Cpu *c) {
 // jumped more than 2 m in a frame (1 s off: a teleport, a respawn), the partner climbs / swims / glides / rides /
 // lies dead (states with a body shape far from a standing capsule), and while it overlaps our Link (never switched on
 // inside him: the controller would be shoved out, maybe through a wall).
+#include "contact.inc"
 #define COL_PARK_DROP 60.0f
 #define COL_LIFT_M 0.25f
 static struct {
@@ -1640,7 +1641,7 @@ static void collide_frame(Cpu *c) {
     if (!have_body) {
         if (!col.said && !body_pack)
             col.said = true, LOG("[coop] collide: no %s in the overlay (re-run the setup): no collision\n", BODY_ACTOR);
-        col.rb = 0, col.on = false;
+        col.rb = col.last_ns = 0, col.on = col.parked = col.rs_have = false;
         return;
     }
     if (col.rb && col.bactor != body_pup.actor) col.rb = 0;  // (a new body actor)
@@ -1660,7 +1661,11 @@ static void collide_frame(Cpu *c) {
         else if (!col.said)
             col.said = true, LOG("[coop] collide: %s has no body yet\n", BODY_ACTOR);
     }
-    if (!col.rb || LD64(col.rb + 0x78) != col.body) { col.rb = 0; return; }
+    if (!col.rb || LD64(col.rb + 0x78) != col.body) {
+        col.rb = col.last_ns = 0;
+        col.on = col.parked = col.rs_have = false;
+        return;
+    }
     const float *am = (const float *)(uintptr_t)(col.actor + ACTOR_MTX);
     float pos[3] = {am[3], am[7], am[11]}, me[3];
     memcpy(me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
@@ -1681,8 +1686,11 @@ static void collide_frame(Cpu *c) {
     float step = col.last_ns ? dist3(pos, col.last) : 0;
     if (have && col.rs_have && dist3(rs.pos, col.rs_last) > 2.0f) step = 99;
     if (have) memcpy(col.rs_last, rs.pos, 12), col.rs_have = true;
+    double dt = col.last_ns && now > col.last_ns ? (now - col.last_ns) / 1e9 : 0;
     if (step > 2.0f) col.off_until_ns = now + 1000000000ull;
-    const char *why = !collide_on() ? "switched off" : !have || age > 0.5 ? "stale" : collide_state_off(rs.anim) ? "state"
+    else if (col.on && now >= col.off_until_ns && contact_sweep(col.last, pos, me, 0.93f, 1.9f, 12, dt))
+        col.off_until_ns = now + 180000000ull;
+    const char *why = !collide_on() ? "switched off" : !have || age > 0.5 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != avatar.area ? "stale" : collide_state_off(rs.anim) ? "state"
                     : now < col.off_until_ns ? "jump" : NULL;
     float dx = me[0] - pos[0], dz = me[2] - pos[2], dyy = me[1] - pos[1];
     bool overlap = sqrtf(dx * dx + dz * dz) < 0.85f && dyy > -1.9f && dyy < 1.9f;
@@ -1693,13 +1701,9 @@ static void collide_frame(Cpu *c) {
     // (2026-11-18, DEMOCALM: coop/evcalm.inc) an event walks our Link along its marks: nobody pushes or is pushed
     if (!why && evcalm_held()) why = "an event holds our Link";
     if (!why && (snd_mute_dev & 1)) why = "dev mute";
-    double dt = col.last_ns && now > col.last_ns ? (double)(now - col.last_ns) / 1e9 : 0;
     if (!why) {
-        float vel[3] = {0, 0, 0}, m[12];
-        if (dt > 0.001 && dt < 0.2)
-            for (int k = 0; k < 3; k++) vel[k] = (float)((pos[k] - col.last[k]) / dt);
-        float sp = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
-        if (sp > 12.0f) for (int k = 0; k < 3; k++) vel[k] *= 12.0f / sp;
+        float vel[3], m[12];
+        contact_velocity(col.on, col.last, pos, dt, age, 12, vel);
         // The body gets the avatar's own matrix, rotation included (no model follows it any more, see above; when it
         // was the avatar's own body, an identity rotation here turned the drawn avatar to face +z).
         memcpy(m, am, sizeof m);
@@ -1768,7 +1772,8 @@ static void horse_body_frame(Cpu *c) {
     pup_spawn_drop = 0;
     if (!have) {
         if (!hcol.said && !pack) hcol.said = true, LOG("[coop] horse collide: no %s in the overlay\n", HORSE_BODY_ACTOR);
-        hcol.rb = 0;
+        hcol.rb = hcol.last_ns = 0;
+        hcol.on = hcol.parked = false;
         return;
     }
     if (hcol.rb && hcol.bactor != hbody_pup.actor) hcol.rb = 0, hcol.on = hcol.parked = false;
@@ -1784,17 +1789,24 @@ static void horse_body_frame(Cpu *c) {
         objects_fast_only = false;
         if (hcol.rb) LOG("[coop] horse collide: body %llx (rb %llx)\n", (unsigned long long)hcol.body, (unsigned long long)hcol.rb);
     }
-    if (!hcol.rb || LD64(hcol.rb + 0x78) != hcol.body) { hcol.rb = 0; return; }
+    if (!hcol.rb || LD64(hcol.rb + 0x78) != hcol.body) {
+        hcol.rb = hcol.last_ns = 0;
+        hcol.on = hcol.parked = false;
+        return;
+    }
     float m[12];
     memcpy(m, (const void *)(uintptr_t)(horse + ACTOR_MTX), sizeof m);
     float pos[3] = {m[3], m[7], m[11]}, me[3];
     memcpy(me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
     double age = 99;
     CoopState rs;
-    bool fresh = coop_net_get_remote(&rs, &age) && age <= 0.5;
+    bool fresh = coop_net_get_remote(&rs, &age) && age <= 0.5 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == avatar.area;
+    double dt = hcol.last_ns && now > hcol.last_ns ? (now - hcol.last_ns) / 1e9 : 0;
     float step = hcol.last_ns ? dist3(pos, hcol.last) : 0;
     if (step > 3.0f) hcol.off_until_ns = now + 1000000000ull;
-    const char *why = !fresh ? "stale" : now < hcol.off_until_ns ? "jump" : NULL;
+    else if (hcol.on && now >= hcol.off_until_ns && contact_sweep(hcol.last, pos, me, 2.2f, 2.5f, 25, dt))
+        hcol.off_until_ns = now + 180000000ull;
+    const char *why = !fresh ? "stale" : evcalm_held() ? "event" : now < hcol.off_until_ns ? "jump" : NULL;
     if (!why && !hcol.on) {
         float dy = me[1] - pos[1];
         if (hcol_axis_dist(m, me) < 1.1f && dy > -1.5f && dy < 2.5f) why = "overlaps us";
@@ -1805,13 +1817,9 @@ static void horse_body_frame(Cpu *c) {
             if (hcol_axis_dist(m, op) < 1.6f && fabsf(op[1] - pos[1]) < 2.0f) why = "overlaps our horse";
         }
     }
-    double dt = hcol.last_ns && now > hcol.last_ns ? (double)(now - hcol.last_ns) / 1e9 : 0;
     if (!why) {
-        float vel[3] = {0, 0, 0};
-        if (dt > 0.001 && dt < 0.2)
-            for (int k = 0; k < 3; k++) vel[k] = (float)((pos[k] - hcol.last[k]) / dt);
-        float sp = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
-        if (sp > 25.0f) for (int k = 0; k < 3; k++) vel[k] *= 25.0f / sp;
+        float vel[3];
+        contact_velocity(hcol.on, hcol.last, pos, dt, age, 25, vel);
         if (LD32(hcol.rb + 0x68) & 0x80000) rb_fix(c, hcol.rb, false);
         rb_set_transform(c, hcol.rb, m);
         rb_set_linvel(c, hcol.rb, vel);

@@ -220,6 +220,7 @@ static struct Enemy {
     uint64_t body;         // guest: the copy's physics body found by enemy_follow this frame (used by enemy_reapply)
     uint64_t seen_ns;      // last frame it was loaded here (eviction: the table forgets the longest-unseen first)
     uint64_t hurt_ns;      // when our player last hurt it (sent first for a while: see enemies_frame)
+    int8_t peer_hit_pid;  // host: actual damage contributor, independent of pose authority
     uint64_t peer_hit_ns;  // (2026-11-14, aggro) when the other player's damage total last rose
     uint64_t swap_ns;      // (0.1.1, FIGHTSWAP, host) since when the other player is clearly the nearer one in a fight
     uint32_t own_base, remote_base;  // (0.1.1, REVIVE) both damage totals when it last came back to life (Stalkoblin)
@@ -3447,15 +3448,25 @@ static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now) {
     int best = -1, cur = e->guest_runs ? e->owner_pid : e->cand_pid;
     float bd = 1e30f, cd = 1e30f;
     uint64_t best_sample = 0;
+    int hitter = -1;
     for (int g = 1; g < COOP_MAX_PLAYERS; g++) {
         if (!(worlds & (1u << g)) || enemy_load_hold(g, now)) continue;
         if (hand_failed(e, g, now) && !(e->guest_runs && g == e->owner_pid)) continue;
         float player[3], p[3];
         uint64_t sample;
-        if (!coop_net_enemy_candidate(g, e->hash, player, &sample)) continue;
+        if (!coop_net_enemy_candidate(g, e->hash, enemy_area, player, &sample)) continue;
         float d = actor_dist(e->actor, player, p);
+        if (g == e->peer_hit_pid && d < AGGRO_RANGE && e->peer_hit_ns > e->hurt_ns &&
+            now - e->peer_hit_ns < AGGRO_NS && aggro_on()) hitter = g;
         if (d < bd) bd = d, best = g, best_sample = sample;
         if (g == cur) cd = d;
+    }
+    // Select the actual hitter when the host still runs it. A running guest
+    // stays in place until the combat locks below have been checked.
+    if (!e->guest_runs && hitter > 0) {
+        e->vote = (OwnerVote){0};
+        e->cand_pid = (int8_t)hitter;
+        return hitter;
     }
     bool cur_ok = cur > 0 && cd < 1e29f;
     bool fighting = e->guest_runs && e->fight_ns && now - e->fight_ns < FIGHT_NS && cd < OWNER_FAR;
@@ -3541,7 +3552,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         coop_net_view(-1);
     }
     if (enemy_load_hold(gid, now) || !handoff_on() || !got || rage > 1.0 ||
-        !(rs.flags & COOP_FLAG_IN_WORLD) || !(heard_long && (flags & COOP_ENEMY_LOADED))) {
+        !coop_enemy_player_ready(&rs) || rs.area != enemy_area || !(heard_long && (flags & COOP_ENEMY_LOADED))) {
         e->guest_runs = false;  // (the guest is not there, or does not have it loaded; LOADHOLD: or not loaded yet)
     } else if (hand_failed(e, gid, now) && !e->guest_runs) {
         // (HANDFAIL: this guest's copy could not run it last time: the host keeps it)
@@ -3588,7 +3599,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         int want = -1;  // aggro: -1 no recent hit, 0 host, 1 guest
         // (NOTICE) the following side's copy noticed its Link while the running side's is not fighting: theirs now.
         // (want set: no distance / fight rule moves it back this frame; then BATTLE_HOLD keeps it while it fights)
-        if (notice_on() && body && !e->animal && now - e->owner_ns > AGGRO_HOLD_NS &&
+        if (!stal_lock && notice_on() && body && !e->animal && now - e->owner_ns > AGGRO_HOLD_NS &&
             (e->guest_runs ? enemy_noticed(e, now) : (flags & COOP_ENEMY_NOTICED) != 0)) {
             char oas[64] = "";
             float q[3], r[4];
@@ -3607,14 +3618,32 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
             // AGGRO_RANGE); otherwise the distance rule. The game's enemy AI only knows its own game's Link, so
             // "who runs it" IS "whom it attacks": before this, a camp fought by both players was run by the host
             // (the guest had to be 6 m nearer) and every enemy chased the host.
-            uint64_t gh = e->peer_hit_ns, hh = e->hurt_ns;  // (host side: peer = the guest)
+            uint64_t gh = e->peer_hit_pid == gid ? e->peer_hit_ns : 0, hh = e->hurt_ns;
+            // A third player hit the enemy. Do not credit a nearby bystander.
+            int hit = e->peer_hit_pid;
+            if (multi && e->guest_runs && hit > 0 && hit != gid && (worlds & (1u << hit)) &&
+                e->peer_hit_ns > hh && now - e->peer_hit_ns < AGGRO_NS && now - e->owner_ns > AGGRO_HOLD_NS &&
+                !hand_failed(e, hit, now) && !enemy_load_hold(hit, now) && !e->erag_wait_ns &&
+                !erag_sending(e->hash) && !(e->erag_killed_ns && now - e->erag_killed_ns < 6000000000ull)) {
+                float player[3], at[3];
+                uint64_t sample;
+                if (coop_net_enemy_candidate(hit, e->hash, enemy_area, player, &sample) &&
+                    actor_dist(e->actor, player, at) < AGGRO_RANGE) {
+                    e->owner_pid = e->cand_pid = (int8_t)hit;
+                    e->owner_ns = e->cand_ns = now;
+                    e->vote = (OwnerVote){0};
+                    e->aggro_handoff = true;
+                    e->mine = false;
+                    return;
+                }
+            }
             bool g_recent = gh && now - gh < AGGRO_NS && dg < AGGRO_RANGE;
             bool h_recent = hh && now - hh < AGGRO_NS && dh < AGGRO_RANGE;
             if (g_recent && (!h_recent || gh > hh)) want = 1;
             else if (h_recent) want = 0;
             if (want >= 0 && now - e->owner_ns > AGGRO_HOLD_NS && (bool)want != e->guest_runs && (!want || body))
                 e->guest_runs = want, e->aggro_handoff = want;
-        } else if (want < 0 && alertswap_on() && !e->animal && now - e->owner_ns > AGGRO_HOLD_NS) {
+        } else if (!stal_lock && want < 0 && alertswap_on() && !e->animal && now - e->owner_ns > AGGRO_HOLD_NS) {
             // (ALERTSWAP) the other player hit it just now, the runner's player not for AGGRO_NS: the other's now
             uint64_t run_hit = e->guest_runs ? e->peer_hit_ns : e->hurt_ns;
             uint64_t oth_hit = e->guest_runs ? e->hurt_ns : e->peer_hit_ns;
@@ -3731,7 +3760,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         // 13:10: two camp lookouts dead in the host's save - dormant here, life 1, no body - changed hands ~30 times a
         // second for 4 s once the guest came: DORMANTHAND above gave them to the guest, this rule took them back in
         // the same frame. A copy with no body here cannot run anything, and a change made above this frame stands.)
-        if (want < 0 && !fighting && !alarmed && !e->alert_ns && !e->animal && campmates_on() && body && e->guest_runs == was &&
+        if (!stal_lock && want < 0 && !fighting && !alarmed && !e->alert_ns && !e->animal && campmates_on() && body && e->guest_runs == was &&
             now - e->owner_ns > OWNER_HOLD_NS) {
             const struct Enemy *l = camp_leader(e);
             if (l && l->guest_runs != e->guest_runs) {

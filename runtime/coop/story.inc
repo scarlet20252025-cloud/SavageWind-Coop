@@ -168,12 +168,11 @@ static void event_dev_frame(Cpu *c) {
 // never sent back, and one that ran here in the last STORY_DEDUP_NS is not started again (both games may trigger a
 // map's event tag on their own). Verified first on the plateau: Npc_King_Parasail004/Appear started by name plays the
 // old man's appearance (then his conversation, answered by each player). SAVAGEWIND_COOP_STORY=0 turns this off.
-#define EV_STORY 7
+#define EV_STORY COOP_EV_STORY
 #define STORY_RADIUS 50.0f
 #define STORY_WAIT_NS 150000000000ull  // (2026-11-13: longer than the partner waits for us, STORY_HOLD_NS)
 #define STORY_DEDUP_NS 60000000000ull
 #define STORY_GIVEUP_NS 10000000000ull  // (STORYGIVEUP: refused this long while free: "not started")
-typedef struct EvStory { char flow[48], entry[48]; float pos[3]; uint32_t area; } EvStory;
 static bool story_on(void) {
     static int on = -1;
     // (2026-11-08: an event that seemed endless was the old man's conversation waiting for an answer; with the player
@@ -316,12 +315,19 @@ static float story_range(const char *flow, const char *entry) {
     return castle_story_range(flow, entry, beast_enter ? 400.0f : STORY_RADIUS);
 }
 static uint64_t story_busy_until;  // (dev `coop storybusy <s>`, FAKE: we act as if an event (a talk) ran until then)
-static struct { EvStory e; bool pending, spot, ride; uint64_t at, idle_since; } story_in;  // the other player's event, to start here
+#include "story_inbox.inc"
 static struct { char flow[48], entry[48]; uint64_t at; } story_done[8];  // events that ran here (dedup)
 static struct { char flow[48], entry[48]; uint64_t at; } story_mine;  // the event we started for them (not sent back)
 static void story_ack(const char *flow, const char *entry, bool started);
 static bool beast_join_quiet(void);  // (coop/beast.inc)
+static void story_reset_room(void) {
+    memset(story_matrix, 0, sizeof story_matrix);
+    memset(&story_in, 0, sizeof story_in);
+    memset(story_done, 0, sizeof story_done);
+    story_mine.at = 0;
+}
 static void story_ev(const uint8_t *data, int len) {
+    StoryMatrix matrix = story_take_matrix(world_ev_origin);
     if (len != (int)sizeof(EvStory)) return;
     EvStory e;
     memcpy(&e, data, sizeof e);
@@ -332,16 +338,19 @@ static void story_ev(const uint8_t *data, int len) {
         story_ack(e.flow, e.entry, false);
         return;
     }
-    story_in.e = e, story_in.pending = true, story_in.spot = story_in.ride = false, story_in.at = plat_now_ns(), story_in.idle_since = 0;
+    if (!story_offer(&e, matrix, plat_now_ns())) {
+        story_ack(e.flow, e.entry, false);
+        return;
+    }
     LOG("[coop] story: the other player's cutscene %s / %s\n", e.flow, e.entry);
 }
-static struct { CoopStoryReq q; uint64_t at; } story_req_in;  // (STORYSPOT) the other game's latest scene start matrix
 static void storyreq_ev(const uint8_t *data, int len) {
     if (len != (int)sizeof(CoopStoryReq)) return;
     CoopStoryReq q;
     memcpy(&q, data, sizeof q);
     if (!coop_storyreq_ok(&q)) return;
-    story_req_in.q = q, story_req_in.at = plat_now_ns();
+    if ((unsigned)world_ev_origin < COOP_MAX_PLAYERS)
+        story_matrix[world_ev_origin] = (StoryMatrix){q, plat_now_ns()};
 }
 // ---- waiting for the partner (2026-11-13: if one finishes first, the game should wait for the other one to
 // finish talking to play the cutscene, so everyone always sees the same thing). When a shared cutscene starts here
@@ -422,6 +431,7 @@ static void story_hold(Cpu *c, const char *flow, const char *entry, uint32_t wai
                     done = true;
                 }
             } else if (type == EV_STORY && len == (int)sizeof(EvStory)) {
+                story_take_matrix(origin);
                 EvStory e;
                 memcpy(&e, data, sizeof e);
                 e.flow[sizeof e.flow - 1] = e.entry[sizeof e.entry - 1] = 0;
@@ -509,7 +519,7 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
     snprintf(story_done[k].flow, sizeof story_done[k].flow, "%s", flow);
     snprintf(story_done[k].entry, sizeof story_done[k].entry, "%s", entry);
     story_done[k].at = now;
-    CoopState rs;
+    CoopState rs = {0};
     double rage = 99;
     bool peer = coop_net_get_remote(&rs, &rage) && rage < 5.0;
     // (multi) any other world player in the world counts for sharing a cutscene (not only the world partner)
@@ -524,6 +534,7 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
             bool ok = coop_net_get_remote(&r2, &a2);
             coop_net_view(-1);
             peer = ok && a2 < 5.0 && (r2.flags & COOP_FLAG_IN_WORLD);
+            if (peer) rs = r2;
         }
     }
     if (!replayed && beast_join_quiet()) {  // (BEASTCATCHUP, beast.inc: our late start of the partner's boss fight)
@@ -541,17 +552,15 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
         snprintf(q.flow, sizeof q.flow, "%s", flow);
         if (in_guest(ev) && in_guest(ev + 0x1a4 + 0x30)) memcpy(q.m, (void *)(uintptr_t)(ev + 0x1a4), sizeof q.m);
         bool qok = in_guest(ev) && coop_storyreq_ok(&q) && dist3(e.pos, (float[3]){q.m[3], q.m[7], q.m[11]}) < 40.0f;
-        if (qok) qok = coop_net_send_event(COOP_EV_STORYREQ, &q, sizeof q);
-        if (qok) LOG("[coop] story: sent the scene's start place %.2f %.2f %.2f (turn %.2f %.2f)\n", q.m[3], q.m[7], q.m[11],
-                     q.m[0], q.m[2]);
-        bool sent = coop_net_send_event(EV_STORY, &e, sizeof e);
+        uint32_t recipients = coop_net_send_story(&e, qok ? &q : NULL);
+        bool sent = recipients != 0;
         LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full");
         // (STORYMULTI) wait for every other world player who will get the cutscene (same area, in range, in the
         // world), not only the world partner: wait_mask has one bit per such player.
         uint32_t wait_mask = 0;
         {
             float srange = story_range(flow, entry);
-            uint32_t w = coop_net_world_players(5.0);
+            uint32_t w = coop_net_world_players(5.0) & recipients;
             int meid = coop_net_my_id();
             for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
                 if (!(w >> p & 1) || p == meid) continue;
@@ -730,8 +739,8 @@ static void story_frame(Cpu *c) {
     // ... and with the request the other game's scene started from (COOP_EV_STORYREQ, sent before EV_STORY): with it
     // the camera matched the other game's frame for frame (probe_storycam, 2026-12-08); without it (an older event
     // order, a called cutscene) only our Link's place and facing change.
-    const CoopStoryReq *sq = &story_req_in.q;
-    if (spot && story_req_in.at && now - story_req_in.at < 60000000000ull && !strcmp(sq->flow, e->flow) &&
+    const CoopStoryReq *sq = &story_in.matrix.q;
+    if (spot && story_in.matrix.at && now - story_in.matrix.at < 60000000000ull && !strcmp(sq->flow, e->flow) &&
         dist3(e->pos, (float[3]){sq->m[3], sq->m[7], sq->m[11]}) < 40.0f) {
         evt_req.on = true;
         memcpy(evt_req.m, sq->m, sizeof evt_req.m);

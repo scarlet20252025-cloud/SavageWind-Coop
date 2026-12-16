@@ -476,6 +476,9 @@ typedef struct {
 } CoopEnemyDamage;
 void coop_net_set_enemies(const CoopEnemyDamage *e, int n);  // this side's totals (sent with every state packet;
                                                              // n <= COOP_ENEMY_MAX, the host up to COOP_ENEMY_LOCAL_MAX)
+// One coherent damage read. pid is the last contributing link (-1 when unknown).
+typedef struct { uint32_t total, hit_flags; int pid; uint64_t hit_ns; } CoopDamageSample;
+CoopDamageSample coop_net_damage_sample(uint32_t hash);
 uint32_t coop_net_remote_damage(uint32_t hash);               // the peer's total for that enemy (0: none known)
 int coop_net_damage_forget(void);                         // (#80) we loaded a save: the others' damage so far no longer counts
 // The peer's newest position for that enemy and its age; false when the peer never sent one.
@@ -539,7 +542,11 @@ uint32_t coop_net_remote_enemy_elem(uint32_t hash);
 #define COOP_ENEMY_COPY 0x800u
 // (58) One player's own data (the merged calls above: damage summed over every player, position / flags from the
 // player that runs it). pid: a guest: 0 = the host; the host: a guest's id.
-bool coop_net_enemy_candidate(int pid, uint32_t hash, float player[3], uint64_t *sample_ns);
+static inline bool coop_enemy_player_ready(const CoopState *s) {
+    return (s->flags & COOP_FLAG_IN_WORLD) && s->anim != COOP_ANIM_DIE && s->anim != COOP_ANIM_SWIM_DIE &&
+           s->anim != COOP_ANIM_HORSE_DEAD && s->anim != COOP_ANIM_MASTER_DEAD;
+}
+bool coop_net_enemy_candidate(int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns);
 bool coop_net_enemy_runner(int pid, uint32_t hash, uint64_t since_ns, double *age, char *as, size_t cap);
 bool coop_net_enemy_pos_of(int pid, uint32_t hash, float pos[3], float rot[4], double *age_s);
 bool coop_net_enemy_flags_of(int pid, uint32_t hash, uint32_t *flags, double *age_s);
@@ -990,6 +997,10 @@ typedef struct {
     char flow[48];  // the cutscene's flow name, terminated
     float m[12];    // row-major 3x4: rotation (unit rows) and translation m[3], m[7], m[11]
 } CoopStoryReq;
+#define COOP_EV_STORY 7
+typedef struct EvStory { char flow[48], entry[48]; float pos[3]; uint32_t area; } EvStory;
+// Host: successful recipients. Guest: all world recipients via the host, or none.
+uint32_t coop_net_send_story(const EvStory *story, const CoopStoryReq *req);
 bool coop_storyreq_ok(const CoopStoryReq *e);  // (the receiver's validation; tests)
 // (120, PING, GitHub #87) A player pointed at a spot (the scope + ZL, runtime/coop/ping.inc): ADD shows it to the
 // other players in the same area for `secs` seconds (a marker in the world and on the map; one per player, a new one

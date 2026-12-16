@@ -523,10 +523,14 @@ static void korok_later_frame(uint64_t now) {
 // finder's share, arriving during that scene while our flag was still off, gave a second one. Now that share is held
 // while our Link is within 8 m of our own copy that is out (found / scene pending): our flag turning on (our scene)
 // drops it; else it is taken as it came after 2 s calm (30 s at most). SAVAGEWIND_COOP_KOROKOWN=0: off.
-#define KOR_HOLD_MAX 4
+#define KOR_HOLD_MAX COOP_MAX_PLAYERS
 #define KOR_HOLD_NS 30000000000ull
 static struct { EvWorld w; EvItem it[ACQ_ITEMS]; int n; uint64_t at_ns, calm_ns; } kor_hold[KOR_HOLD_MAX];
 static bool kor_hold_replay;
+static void korok_hold_reset(void) {
+    memset(kor_hold, 0, sizeof kor_hold);
+    kor_hold_replay = false;
+}
 static bool korok_own_scene(Cpu *c, uint32_t hash) {
     uint64_t a = korok_actor_here(c, hash), r = a ? wp_find_ai(a, KOR_ROOT_VT) : 0;
     if (!r || !player_info_ptr()) return false;
@@ -546,11 +550,12 @@ static bool korok_share_hold(Cpu *c, const EvWorld *w) {
         if (!kor_hold[i].at_ns) s = i;
     if (s < 0) return false;
     kor_hold[s].w = *w, kor_hold[s].n = 0, kor_hold[s].at_ns = plat_now_ns(), kor_hold[s].calm_ns = 0;
-    kor_hold_last = s;
+    reward_route()->held = s + 1;
     LOG("[coop] korok: %s from the partner held: our own Korok's scene gives our seed (KOROKOWN)\n", w->flag);
     return true;
 }
 static bool korok_hold_item(const EvItem *it) {
+    int kor_hold_last = reward_route()->held - 1;
     if (kor_hold_last < 0 || !kor_hold[kor_hold_last].at_ns) return false;
     if (kor_hold[kor_hold_last].n < ACQ_ITEMS) kor_hold[kor_hold_last].it[kor_hold[kor_hold_last].n++] = *it;
     return true;
@@ -561,18 +566,19 @@ static void korok_hold_frame(Cpu *c, uint64_t now) {
         if (gdt_get_bool(kor_hold[s].w.flag) == 1) {
             LOG("[coop] korok: %s: our own found scene gave our seed: the partner's not added (KOROKOWN)\n",
                 kor_hold[s].w.flag);
+            reward_release(s);
             kor_hold[s].at_ns = 0;
             continue;
         }
         bool late = now - kor_hold[s].at_ns > KOR_HOLD_NS;
         bool busy = event_running() || local_paused() || !local_in_world() || korok_own_scene(c, kor_hold[s].w.hashid);
-        if (busy && !late) { kor_hold[s].calm_ns = 0; continue; }
+        if (!local_in_world() || (busy && !late)) { kor_hold[s].calm_ns = 0; continue; }
         if (!kor_hold[s].calm_ns) { kor_hold[s].calm_ns = now; continue; }
         if (now - kor_hold[s].calm_ns < 2000000000ull && !late) continue;
         LOG("[coop] korok: %s: no scene of ours set it: the partner's share taken as it came (KOROKOWN)\n",
             kor_hold[s].w.flag);
         kor_hold_replay = true;
-        kor_hold_last = -1;
+        reward_release(s);
         world_event(c, EV_WORLD, (const uint8_t *)&kor_hold[s].w, (int)sizeof kor_hold[s].w);
         for (int i = 0; i < kor_hold[s].n; i++)
             world_event(c, EV_ITEM, (const uint8_t *)&kor_hold[s].it[i], (int)sizeof kor_hold[s].it[i]);
