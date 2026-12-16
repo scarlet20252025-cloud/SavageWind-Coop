@@ -8,7 +8,7 @@ typedef struct {
 } KillProbe;
 static bool kill_probe_valid(const KillProbe *q) {
     if (!q->hash || !q->ticket || q->name[47] || strncmp(q->name, "Enemy_", 6) ||
-        !q->name[6] || strstr(q->name, "Stal")) return false;
+        !q->name[6] || strstr(q->name, "Stal") || strstr(q->name, "_Bone")) return false;
     for (int i = 6; q->name[i]; i++) {
         char c = q->name[i];
         if (!(c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) return false;

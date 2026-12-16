@@ -268,7 +268,36 @@ static void test_beam_motion(void) {
     }
     puts("PASS beam replicas: flight, pause, stall gap, jitter, expiry, scout firing at 30/60/90/120 FPS");
 }
+#include "coop/skull_sync.inc"
+static void test_skull_motion(void) {
+    assert(!skull_follow_ready(0.1, true, 0.03, "Wait"));
+    assert(!skull_follow_ready(0.3, true, 0.31, "Wait"));
+    assert(!skull_follow_ready(0.3, true, 0.06, "Carried"));
+    assert(!skull_follow_ready(2.1, false, 0.06, "Wait"));
+    assert(skull_follow_ready(0.3, true, 0.06, "Wait"));
+    assert(skull_rejoin(true, 7.9, "Search", true, 0.06, "CatchArm"));
+    assert(skull_rejoin(true, 12.9, "Walk", true, 0.06, "PreUnite"));
+    assert(!skull_rejoin(true, 5.7, "Unite", true, 0.06, "Unite"));
+    assert(!skull_rejoin(true, 12.9, "Walk", true, 0.5, "PreUnite"));
+    for (int fps = 30; fps <= 120; fps += 30) {
+        float d = 6.05f, dt = 1.0f / fps;
+        float k = 1 - powf(0.7f, 60 * dt);
+        int n = 0;
+        while (d >= 0.2f && n < fps) {
+            float step = skull_step(d, k, dt);
+            assert(step > 0 && step <= d && step <= 12 * dt);
+            d -= step;
+            n++;
+        }
+        assert(d < 0.2f);
+        printf("Skull 6.05 m fixed target, %d FPS: %.3f seconds to <0.2 m\n", fps, n * dt);
+    }
+    KillProbe q = {.hash = 1, .ticket = 2, .name = "Enemy_Bokoblin_Bone_Junior"};
+    assert(!kill_probe_valid(&q));
+    puts("PASS skull: post-throw samples, assembly divergence, stale pose, frame-rate cap, save exclusion");
+}
 static int contact_main(void) {
+    test_skull_motion();
     test_beam_motion();
     test_contacts();
     test_reward_routes();

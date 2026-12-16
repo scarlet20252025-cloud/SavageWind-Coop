@@ -1761,6 +1761,7 @@ static bool skullglide_on(void) {
 }
 // (FPSFAIR) Frame time of the enemies' per-frame work, set once in enemies_frame: the smoothing below was tuned
 // at 60 fps (a share of the gap each frame), so at 120 fps copies caught up twice as fast and at 30 fps half as fast.
+#include "skull_sync.inc"
 static float enemy_frame_dt = 1.0f / 60.0f;
 // one smoothing step of shown toward p: k of the gap a frame (snap past snap_d2); gliding: capped as above
 static void follow_step(struct Enemy *e, const float p[3], float k, float snap_d2, bool snap) {
@@ -1772,6 +1773,7 @@ static void follow_step(struct Enemy *e, const float p[3], float k, float snap_d
         k = 1.0f - powf(1.0f - k, f);
         if (k > 1.0f) k = 1.0f;
     }
+    if (!snap && d2 < 0.000625f && stal_head_name(e->name) && !e->glide_ns) return;
     if (e->glide_ns) {
         const float *am = (const float *)(uintptr_t)(e->actor + ACTOR_MTX);
         if (e->glide_frames > 0) {
@@ -1785,7 +1787,7 @@ static void follow_step(struct Enemy *e, const float p[3], float k, float snap_d
                 e->name, e->hash, (plat_now_ns() - e->glide_ns) / 1e9, e->glide_frames, sqrtf(d2), e->glide_max);
             e->glide_ns = 0;
         } else {
-            float d = sqrtf(d2), step = fminf(d * k, 0.12f * (enemy_frame_dt * 60.0f));
+            float d = sqrtf(d2), step = skull_step(d, k, enemy_frame_dt);
             for (int i = 0; i < 3; i++) e->shown[i] += (p[i] - e->shown[i]) * (step / d);
             return;
         }
@@ -2066,7 +2068,15 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
     if (!fresh && life > 0 && e->spawned) return;  // (a copy has no AI of its own: it waits, or spawned_frame removes it)
     if (e->stalhit_ns && plat_now_ns() - e->stalhit_ns < 4000000000ull) return;  // (STALHIT: the game breaks it here)
     if (e->apart_ns && stal_head_name(e->name)) {  // (STALAPART: a skull its body's real collapse threw here)
-        if (plat_now_ns() - e->apart_ns < 2000000000ull) return;  // (the game's throw first, then it follows theirs)
+        double elapsed = (plat_now_ns() - e->apart_ns) / 1e9;
+        if (!skull_follow_ready(elapsed, fresh, age, as)) {
+            if (elapsed < 2.0) return;
+            // An absent pose leaves p undefined. Fall through to the ordinary
+            // missing-pose handler without starting a glide.
+            e->apart_ns = e->glide_ns = 0;
+        }
+    }
+    if (e->apart_ns && stal_head_name(e->name)) {
         e->apart_ns = 0;
         {   // how far ours landed from theirs (SKULLGLIDE: 3.4-8.4 m in test_stalapart)
             const float *hm = (const float *)(uintptr_t)(e->actor + ACTOR_MTX);
@@ -3445,7 +3455,7 @@ static bool handfail_on(void) {
 static bool hand_failed(const struct Enemy *e, int g, uint64_t now) {
     return handfail_on() && g > 0 && e->fail_pid == g && now < e->fail_until;
 }
-static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now, bool firing) {
+static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now, bool locked) {
     int best = -1, cur = e->guest_runs ? e->owner_pid : e->cand_pid;
     float bd = 1e30f, cd = 1e30f;
     uint64_t best_sample = 0;
@@ -3471,7 +3481,7 @@ static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now, bool
     }
     bool cur_ok = cur > 0 && cd < 1e29f;
     bool fighting = e->guest_runs && e->fight_ns && now - e->fight_ns < FIGHT_NS && cd < OWNER_FAR;
-    bool challenge = !firing && cur_ok && best > 0 && best != cur && !fighting &&
+    bool challenge = !locked && cur_ok && best > 0 && best != cur && !fighting &&
                      now - e->cand_ns > OWNER_HOLD_NS && bd + OWNER_MARGIN < cd;
     bool confirmed = owner_confirm(&e->vote, challenge ? best : 0, best_sample);
     if (best < 0) return -1;
@@ -3528,7 +3538,16 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
                  age_s > 0.45) as[0] = 0;
         firing = beam_firing(as) || beam_guardian_aiming(e->hash);
     }
-    if (multi) gid = enemy_pick_guest(e, worlds, now, firing);
+    // The distance vote runs before the combat locks. Keep a healthy
+    // runner through collapse and assembly, including guest-to-guest votes.
+    bool locked = firing;
+    if (multi && e->guest_runs && stalsync2_on() && stal_body_name(e->name)) {
+        char runner_as[32] = "";
+        double sample_age = 99;
+        locked = coop_net_enemy_runner(e->owner_pid, e->hash, e->owner_ns, &sample_age, runner_as, sizeof runner_as) &&
+                 sample_age <= 0.45 && stal_busy_as(runner_as);
+    }
+    if (multi) gid = enemy_pick_guest(e, worlds, now, locked);
     else e->vote = (OwnerVote){0};
     bool known = multi ? gid > 0 && coop_net_enemy_flags_of(gid, e->hash, &flags, &age)
                        : coop_net_remote_enemy_flags(e->hash, &flags, &age);

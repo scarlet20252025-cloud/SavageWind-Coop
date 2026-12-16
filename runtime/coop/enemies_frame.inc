@@ -1381,7 +1381,12 @@ static void enemies_frame(Cpu *c) {
                         end = "no damage receiver for the knock-apart hit";
                     else if (!e->apart_took && t > 1.5)
                         end = "the knock-apart hit did not take";
-                    else if (t > 25.0)
+                    else if (skull_rejoin(e->apart_took, t, las, afresh, aage, aas)) {
+                        // Our AI is roaming while the runner is still assembling.
+                        // Resume following without knocking the same pile twice.
+                        e->apart_skip_ns = now;
+                        end = "local movement during remote assembly";
+                    } else if (t > 25.0)
                         end = "25 s";
                     else if (e->apart_took && t > 4.0 && !stal_busy_as(las) && !(afresh && stal_busy_as(aas)))
                         end = "back together";
@@ -1429,7 +1434,7 @@ static void enemies_frame(Cpu *c) {
                                 enemy_ai(hd, true);
                                 hd->following = false;
                             }
-                            hd->apart_ns = now;  // (enemy_follow leaves the thrown skull to the game for 2 s)
+                            hd->apart_ns = now;  // (enemy_follow waits for a fresh loose-head sample)
                         }
                         enemy_ai(e, true);  // (STALPAD: its real life back first)
                         e->following = false;
