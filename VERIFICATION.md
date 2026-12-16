@@ -1,5 +1,17 @@
 # SavageWind-Coop 修复校验记录（VERIFICATION）
 
+## 〇·四、Motion：GPT 审查后的优化与整合（build 16，2026-12-16 21:28）
+
+- **来源**：外部 GPT/Codex 审查优化产出在 `E:\作业\交付\SavageWind-0.6.6-Motion\`（`Motion.patch`、`审查与验证.md`、`SavageWind-Coop-0.6.6-Motion.zip`）；在本地分支 `codex/coop-motion-replay` 上已提交为 `ef7d917`（基于 `fa93a29`）。本分支把它 cherry-pick 为 `06bf1aa`（基于 `02ca5ed` 中文 README 提交）。
+- **改动摘要**：
+  - RECON 快照从“广播给全房”改为**只发给请求者**：`recon_transfer.inc` 为每个 guest 记录 `{session, next_ns, cursor, end}`，按 50ms 节拍、每次预算 8 个事件（单条 8 物品 = 9 个事件也允许一次）；`coop_net_queue_replay(pid, session, &w, items, n)` 在同一把锁内连续入队标记+物品，总深度超过 32/128 时推迟；只接受 host 来源的强制回放；待处理物品按 origin 隔离。
+  - **远端 avatar 运动预测**（`avatar_motion.inc`）：用收包时间估速 + 指数平滑，连续同向采样才外推（水平 ≤0.75m、时间 ≤100ms，包龄 80–180ms 逐步撤回；反向、急停、过密采样、大跨度位移清预测）；`SAVAGEWIND_COOP_AVLEAD_XZ=0` 关水平、`SAVAGEWIND_COOP_AVLEAD=0` 关垂直。
+  - 动画紧急发送跳过无用的世界数据组装并保留待发送的动物状态；`build_coop.sh` 从 `runtime/coop_net.c` 的 `#define COOP_VERSION` 读取协议号，修正 manifest 之前硬编码的 `protocol: 107` → 现在 `protocol: 126`。
+  - 新增 `tests/test_coop_sync.inc`（sync 模式）与 co-op 测试模式扩展（20 个模式）。
+- **本次复核**：cherry-pick 干净；`test_recon` PASS；`test_coop_net` 20 模式（默认/guest/sim/events/upnp/rejoin/names/multi-dish/multi-dish-guest/utf8/sync/multi-world/multi-target/multi-handover/multi/multi-objects/multi-guest/multi-target-guest/multi-objects-guest/multi-world-guest）全部 PASS；`build-20261216s-motion.log` exit 0；部署整包 Co-op 到游戏目录（保留 play/local/mods，Linkle 保持启用），备份 `savagewind.exe.fix-0.6.6-build15.bak`；启动器冒烟 4s 起游戏、无 FATAL、`manifest.json` `protocol: 126`；最终 `savagewind.exe` SHA-256 `2da5c8fb1d6c09928d786786622931ca14a7e93978a24d9ff040518b11476a8a`。
+- **未实测**：Motion 的 avatar 预测/急停手感、RECON 按请求者发送在真实 3 人联机下的行为；GPT 报告也标注了同样的未验证项（见 `E:\作业\交付\SavageWind-0.6.6-Motion\审查与验证.md`）。
+
+
 ## 〇·三、RECON：host 权威会话日志 + 反熵快照（build 15，2026-12-16 20:35）
 
 - **目标**：把散落在各处的“事件重传/缓存/重放”收敛为一套**权威状态日志 + 拉取式快照重放**：host 维护会话内所有共享世界事件（flag + 随后的物品奖励）的日志；新玩家加入 / 重连 / 重新进入世界时向 host 请求快照，host 通过可靠事件通道分片重放，接收端对缺失项执行**无视距离/区域的强制应用**，已置位的 flag 直接跳过（幂等、不重复给物品）。

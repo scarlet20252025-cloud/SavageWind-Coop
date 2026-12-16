@@ -10,7 +10,7 @@
 - 用户与朋友 3 人通过 Steam 联机玩 Savage Wind（BOTW 的 PC 重编译版 Native）上的 Savage Wind Co-op mod，原版 0.6.4（协议 126）。
 - 起始问题：3 人联机约 15–20 分钟定时闪退（0xC0000409，Linkle 环境下更频繁）；怪物位置/物理不同步；存档/地图可交互物状态不同步；物理对象不同步；物品拾取不同步；角色头发被拉成长条飞出。
 - 工作方式：分支工作在用户 fork 上，不改上游 `main`；每次改动后编译、单测、启动器冒烟，部署到本机游戏目录，并产出给用户和朋友的交付包；所有改动有中文注释/台账。
-- 后续扩展：0.6.5、0.6.6 上游更新合入；第 6 轮同步优化；第 7 轮 RECON 权威会话日志/反熵快照。
+- 后续扩展：0.6.5、0.6.6 上游更新合入；第 6 轮同步优化；第 7 轮 RECON 权威会话日志/反熵快照；第 8 轮（GPT 审查后）Motion：RECON 按请求者发送 + 远端 avatar 预测 + 构建协议号修正 + 中文 README。
 
 ---
 
@@ -21,7 +21,7 @@
 | `main` | 用户 fork 原始 main（= 上游 v0.6.4 `f4a4e06`），未动 | `f4a4e06` |
 | `fix/coop-sync-0.6.4` | 0.6.4 上 28 项修复 + V1–V7 校验修正 | `f435ba1` |
 | `fix/coop-sync-0.6.5` | 合入上游 0.6.5（含 `build_coop.sh` 补 `launcher_common.ps1` 等 4 个文件） | `55fc5bf` |
-| **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮优化（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON；含 `recon_journal.inc` 与 `tests/test_recon.c` | `44186d2`（后续文档提交见 git log） |
+| **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON + 第 8 轮 Motion（GPT 审查优化）+ 中文 README；含 `recon_journal.inc`、`recon_transfer.inc`、`avatar_motion.inc`、`pending_routes.inc`、`tests/test_recon.c`、`tests/test_coop_sync.inc` | `06bf1aa`（+ `02ca5ed` README 等文档提交） |
 
 `fix/coop-sync-0.6.6` 相对 `v0.6.6`（`e8d7cc6`）的提交：
 - `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）
@@ -34,8 +34,8 @@
 
 ## 3. 最终构建与部署状态
 
-- **build 15（最终）**：`build-20261216r-recon.log`，exit 0。
-  - `savagewind.exe` SHA-256：`a7409e7a41b19fe0da224444981cdf87899b8bace3cde6c13e285eac31bd7a81`
+- **build 16（当前最终，含 Motion）**：`build-20261216s-motion.log`，exit 0；`manifest.json` `protocol: 126`。
+  - `savagewind.exe` SHA-256：`2da5c8fb1d6c09928d786786622931ca14a7e93978a24d9ff040518b11476a8a`
   - `Co-op/VERSION` = `0.6.6`；manifest `version: 0.6.6`、`protocol: 107`（线协议仍 **126**）。
   - 部署：整包 `build/coop-dist/Co-op/.` 覆盖到 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op\`（保留 `play`/`local`/`mods`）。
   - 备份（同在 `Co-op\`）：`savagewind.exe.official-0.6.4.bak`（官方 0.6.4）、`savagewind.exe.fix-0.6.4-build10.bak`、`savagewind.exe.fix-0.6.5-build11.bak`、`savagewind.exe.fix-0.6.6-build14.bak`。
@@ -83,8 +83,9 @@
 
 | 项 | 结果 |
 |---|---|
-| 构建（build 15） | `Co-op/build_coop.sh` exit 0；仅 1 条上游原有 warning（`relay_skipped`） |
+| 构建（build 16，Motion） | `Co-op/build_coop.sh` exit 0；manifest `protocol: 126` |
 | `tests/test_recon.c` | PASS（512 entries 容量上限） |
+| `tests/test_coop_net.c`（20 模式，含 sync） | 20 模式全 PASS（Motion 后复核） |
 | `tests/test_coop_net.c` | 5 模式（默认/guest/sim/events/upnp）全 PASS |
 | 启动器冒烟 | 4s 起游戏，`application version 0.7.101`，无 FATAL，120fps，`multi: 20920 bytes/avatar` |
 | 真实 2 人联机（12-16 12:46–13:03，build 14，guest=player 1，Steam relay，Linkle look） | 日志 3371 行 coop，无 FATAL/error/failed；ping 27–42ms；state packets sent 6830 / received 6683；wrong room 0；relay drops 0；退出码 0。观察到 `enemyrag no pose` 兜底 ~10 次（约 0.40s 后判死）、退出前 `host lost`(GUESTLOST) 正常触发；Linkle 外观/`hairneck 5/5` 正常 |
