@@ -1,5 +1,29 @@
 # SavageWind-Coop 修复校验记录（VERIFICATION）
 
+## 〇·三、RECON：host 权威会话日志 + 反熵快照（build 15，2026-12-16 20:35）
+
+- **目标**：把散落在各处的“事件重传/缓存/重放”收敛为一套**权威状态日志 + 拉取式快照重放**：host 维护会话内所有共享世界事件（flag + 随后的物品奖励）的日志；新玩家加入 / 重连 / 重新进入世界时向 host 请求快照，host 通过可靠事件通道分片重放，接收端对缺失项执行**无视距离/区域的强制应用**，已置位的 flag 直接跳过（幂等、不重复给物品）。
+- **数据与协议**：
+  - `world.inc`：新增可靠事件类型 `COOP_EV_WORLD_REPLAY 56`（payload = `EvWorld`，其后跟随普通 `EV_ITEM`）与 `COOP_EV_WORLD_REQ 57`（请求快照，len 0）。**协议号仍 126**；旧版遇到未知事件类型会忽略（`world_event_from` 无分支即丢），新事件不破坏旧客户端。
+  - `runtime/coop/recon_journal.inc`（新文件，纯数据逻辑、可单测）：`ReconEntry`（crc/area/hashid/pos/flag[80]/最多 8 个 `{name[64], count}`）+ `recon_upsert`/`recon_note_world`/`recon_note_item_o`/`recon_note_local`/`recon_on`（`SAVAGEWIND_COOP_RECON=0` 关）；按 origin 槽记录“当前 EV_WORLD 之后跟随的 EV_ITEM 属于哪个日志条目”；过滤 `Location_*`/`Open_Dungeon`/`Enter_Dungeon`（它们走特殊早退分支，重放会出错/刷副作用）；容量 512 条，满则忽略新条目。
+  - `gate.inc`：host 在 `world_event` 的 EV_WORLD（正常路径计算 `peer_world_taken` 之后，含距离不满足而进 WORLDPEND 的）+ EV_ITEM（EV_ITEMs 归属通过 `world_ev_origin` 分槽）以及本地 `acq_send` 三个入口写入日志；`session_flag_record` 不再入日志（避免把 Open_Dungeon/Location/ownplayed 等特殊 flag 带进重放）。
+  - `recon_frame`（在 `world_frame` 每帧调用）：guest 检测到世界玩家位图新增（加入/重连）→ 发 `COOP_EV_WORLD_REQ`（发送失败每 2 s 重试一次）；host 收 REQ → 开始快照发送；若发送中又收到别的 guest 的 REQ → 置 `recon_req_again`，当前快照发完后再发一遍（3 人房两人同时/先后请求不丢）。
+  - host 快照发送：按 50 ms 节拍每拍最多 8 个可靠事件；每条日志先发 `COOP_EV_WORLD_REPLAY`（EvWorld），再发其 EV_ITEMs；队列满时保留进度（`recon_world_sent`/`recon_send_item`）下一拍续发，不重复发 world replay。
+  - 接收：`recon_replay_ev`（在 `world_event_from` 分派）：世界中且 flag 未置 → 立即以 `world_force_apply=true, world_pend_replay=true` 调用 `world_event(EV_WORLD)`（`peer_world_taken = world_force_apply || ...`，绕过区域/距离）；随后到来的 EV_ITEM 按正常路径发放物品（`taken[o]` 已经由 wrapper 保存为 true）。不在世界（加载中）→ 以 `force` 入 `WORLDPEND`（容量 160→? 现 **512**），EV_ITEMs 随 `world_pend_cur` 归入该条；`world_pend_frame` 中 force 条目不再检查区域、加载回来即应用（0.8 s 等待物品到齐），若被处理函数拒绝则重试最多 8 次后丢弃。flag 已置 → 直接跳过（不重复给物品）。
+  - 幂等性论证：flag 只会由 0→1（`gdt_get_bool==1` 即跳过），`EV_ITEM` 只在 EV_WORLD 被接受后发放；重复的 WORLD_REPLAY/EV_ITEM 不会重复给物品；日志条目对同一 flag 去重（按 crc+flag），重复物品按 name 更新 count 不追加。
+- **校验中发现并修掉的问题（在提交前）**：
+  1. 初版把 `session_flag_record` 也作为日志入口 → 会把 Open_Dungeon / MapTower / Location_* 等特殊 flag 收入日志，重放到接收端会反复被早退分支拒绝甚至重复调用 `sinv_loc_peer` → 撤销该入口，仅从正常 EV_WORLD 路径 + host 本地 `acq_send` 记录，并在 `recon_upsert` 过滤这三类前缀。
+  2. 初版 `recon_note_local` 依赖全局 `world_ev_origin` 来定位日志条目 → 调用时若 `world_ev_origin` 不是 -1 会写错条目；改为显式 slot 参数（`recon_note_item_o`），并加单测覆盖。
+  3. 初版 host 在发送快照期间忽略后续 REQ（且 1 s 限流）→ 3 人房后请求的 guest 收不到；改为 `recon_req_again` 在当前快照结束后重发。
+  4. force 重放被拒（如 korok 共享暂存、QUESTBUSY 等）时原 pending 会保留 5 min 反复尝试 → force 条目改为最多 8 次尝试后丢弃；立即应用被拒时若 flag 仍未置则转 pending 重试。
+  5. `world_pend_add_ex` 同名条目复用时 `force` 取 OR，且清空旧 items；`recon_replay_ev` 在 flag 已置时显式重置 `peer_world_taken=false` 防后续 EV_ITEM 误发。
+- **测试**：
+  - 新增 `tests/test_recon.c`（不依赖游戏）：覆盖 upsert/查找、物品按 origin 归属、重复物品更新 count、本地 acq 记录、特殊前缀过滤、空/超长 flag、容量上限。编译命令 `clang -O1 -I runtime tests/test_recon.c -o build/test_recon.exe && ./build/test_recon.exe` → **PASS recon**（512 entries）。
+  - `tests/test_coop_net.c` 5 模式（默认/guest/sim/events/upnp）仍全 PASS。
+  - 构建 `build-20261216r-recon.log` exit 0（0 error；仅 1 条上游原有 warning）；部署整包 Co-op 到游戏目录（保留 play/local/mods；Linkle 模组保持启用，overlay 未变无需重建）；启动器冒烟 4 s 起游戏、`application version 0.7.101`、无 FATAL、120 fps、multi ctx 20920B。
+  - 最终 `savagewind.exe` SHA-256 `a7409e7a41b19fe0…`；备份前版为 `savagewind.exe.fix-0.6.6-build14.bak`。
+- **未实测**：REQ→快照→force 应用这条链路**尚未在真实 2–3 人联机中运行过**（单测只覆盖日志数据结构；冒烟是单人启动）。下次联机时应在日志中看到 `recon: asked the host for the session's shared world state` / `recon: player N asked for the shared state: sending M journal entries` / `recon: snapshot sent (M journal entries)` / `recon: applied <flag>`。若出现异常可 `SAVAGEWIND_COOP_RECON=0` 关闭验证。
+
 ## 〇·二、0.6.6 整合 + 新一轮同步优化（2026-12-16 12:06–12:16）
 
 - **分支/提交**：`fix/coop-sync-0.6.6`，从上游 `v0.6.6`（`e8d7cc6`，2026-12-16 01:33 UTC 发布）rebase 我们在 0.6.5 上的 3 个提交（`c1f3187` 修复、`e1a4e34` 校验文档、`76aeacf` 构建 ps1 补齐）；**无冲突**（语义复核：`multi.inc` 的 `MULTI_SWAP` 现在同时包含上游 0.6.6 的 `pouch` + 0.6.5 的 `wbinds`/`fik` 与我们的 `hn`/`chemfx` 等 8 项；`coop.c` 的 `reloadsync_due`、`avatar.inc` 的 HAIRNECK/HAIRJUMP/HLEKEEP、`enemies.inc` 的 FPSFAIR/ROTSMOOTH 等均完整）。

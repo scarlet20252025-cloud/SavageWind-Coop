@@ -64,6 +64,9 @@ static void time_frame(void) {
 #define A_POUCH_ADD 0x7000e81250ull
 #define EV_WORLD 1
 #define EV_ITEM 2
+// (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol 126 unchanged)
+#define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
+#define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
 #define FLAG_MAX 65536
 #define NAMED_MAX 2048
 #define POUCH_MAX 512

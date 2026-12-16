@@ -165,6 +165,7 @@ static struct {
 } session_world_flags[SESSION_FLAGS_MAX];
 static int session_world_flag_n;
 static int32_t session_korok_max = -1;
+#include "recon_journal.inc"  // (RECON) host session journal of shared world state (flags + item grants), pure data helpers
 static bool reloadsync_on(void) {
     static int on = -1;
     if (on < 0) on = !(getenv("SAVAGEWIND_COOP_RELOADSYNC") && !strcmp(getenv("SAVAGEWIND_COOP_RELOADSYNC"), "0"));
@@ -193,6 +194,7 @@ static void acq_send(void) {
     if (!acq.open) return;
     acq.open = false;
     session_flag_record(acq.w.flag, acq.w.hashid, acq.w.area);
+    if (coop_net_is_host()) recon_note_local(&acq.w, acq.items, acq.n);  // (RECON) our own share enters the journal
     bool ok = coop_net_send_event(EV_WORLD, &acq.w, sizeof acq.w);
     for (int i = 0; i < acq.n && ok; i++) ok = coop_net_send_event(EV_ITEM, &acq.items[i], sizeof acq.items[i]);
     char list[256] = "";
@@ -723,18 +725,21 @@ static void sk_frame(Cpu *c) {
 // the partner had the chest open / the item taken, ours stayed closed (or the item still lay there) and nothing ever
 // corrected it. Keep the event and the EV_ITEM events that follow it, and apply them once we are back in its area
 // and within its radius (the same rules are re-run through world_event; a 5 min TTL, 16 entries).
-#define WORLDPEND_MAX 16
+#define WORLDPEND_MAX 512
 #define WORLDPEND_TTL_NS 300000000000ull
 static struct {
     EvWorld w;
     EvItem items[ACQ_ITEMS];
     int n;
     uint64_t at_ns, last_ns;
+    bool force;             // (RECON) a journal replay: applies once the world is loaded, in any area / distance
+    uint8_t tries;          // (RECON) force replay attempts rejected so far (e.g. a quest minigame runs here)
 } world_pend[WORLDPEND_MAX];
 static int world_pend_n;
 static int world_pend_cur = -1;  // the pending entry the following EV_ITEM events belong to
 static bool world_pend_replay;
-static bool world_pend_add(const EvWorld *w, uint64_t now) {
+static bool world_force_apply;   // (RECON) applying a journal replay: bypass the area / distance rule
+static bool world_pend_add_ex(const EvWorld *w, uint64_t now, bool force) {
     int k = -1;
     for (int i = 0; i < world_pend_n; i++)
         if (world_pend[i].w.hashid == w->hashid && world_pend[i].w.area == w->area && !strcmp(world_pend[i].w.flag, w->flag)) {
@@ -745,6 +750,7 @@ static bool world_pend_add(const EvWorld *w, uint64_t now) {
         world_pend[k].w = *w;
         world_pend[k].n = 0;
         world_pend[k].at_ns = now;
+        world_pend[k].force = world_pend[k].force || force;
     }
     if (k < 0) {
         if (world_pend_n == WORLDPEND_MAX) {
@@ -755,12 +761,13 @@ static bool world_pend_add(const EvWorld *w, uint64_t now) {
             k = world_pend_n++;
         }
         memset(&world_pend[k], 0, sizeof world_pend[k]);
-        world_pend[k].w = *w, world_pend[k].at_ns = now;
+        world_pend[k].w = *w, world_pend[k].at_ns = now, world_pend[k].force = force;
     }
     world_pend[k].last_ns = now;
     world_pend_cur = k;
     return true;
 }
+static bool world_pend_add(const EvWorld *w, uint64_t now) { return world_pend_add_ex(w, now, false); }
 // A peer's event (game thread).
 static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
     float me[3];
@@ -770,6 +777,7 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         memcpy(&w, data, sizeof w);
         w.flag[sizeof w.flag - 1] = 0;
         world_pend_cur = -1;  // (WORLDPEND) a new world event: later EV_ITEMs belong to it
+        recon_cur_o[(world_ev_origin >= 0 ? world_ev_origin : 0) & 7] = -1;  // (RECON) items belong to this world event
         peer_world_chest = false, peer_world_map = false;
         kor_hold_last = -1;
         // (BEASTCATCHUP, beast.inc) the partner's boss fight is on: never set raw here, our own start is played
@@ -878,8 +886,11 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         static int kr_c = -1;
         bool korok = strstr(w.flag, "_Npc_HiddenKorok") != NULL && env_on("SAVAGEWIND_COOP_KOROKRADIUS", &kr_c);
         float eff_radius = (enemy_chest || korok) && share_radius() < 120.0f ? 120.0f : share_radius();
-        peer_world_taken = local_in_world() &&
-                           (global_prog || (same_area && (dist_check < eff_radius || whole_shrine || whole_beast || whole_castle)));
+        peer_world_taken = world_force_apply ||
+                           (local_in_world() &&
+                            (global_prog || (same_area && (dist_check < eff_radius || whole_shrine || whole_beast || whole_castle))));
+        // (RECON) host: every shared world event the host sees enters its journal (own pickups are noted in acq_send)
+        if (coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_world(&w);
         if (!peer_world_taken) {
             // Leave far chests closed here when items are not given so the partner can still open them upon arrival.
             // (2026-11-17, play report: "the other players must not be able to open the chest once one player opened
@@ -1108,6 +1119,7 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         EvItem it;
         memcpy(&it, data, sizeof it);
         it.name[sizeof it.name - 1] = 0;
+        if (coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_item(&it);  // (RECON) host journal
         if (world_pend_cur >= 0 && world_pend_cur < world_pend_n) {  // (WORLDPEND) belongs to a kept EV_WORLD
             if (world_pend[world_pend_cur].n < ACQ_ITEMS)
                 world_pend[world_pend_cur].items[world_pend[world_pend_cur].n++] = it;
@@ -1159,10 +1171,116 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
 // relays them with the sender's id). The handlers read "the other player" (coop_net_get_remote...) and the last
 // share they took (peer_world_taken / _chest) as that player's, so the distance rules apply to the player that sent
 // it. With two players origin is always the partner: as before.
-static int world_ev_origin = -1;  // (59) while an event is handled: the player it comes from (objects.inc)
 static void wildlife_event(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin);
 static void fauna_event(Cpu *c, const uint8_t *data, int len, int origin);  // (coop/fauna.inc)
 static void dish_event(uint16_t type, const uint8_t *data, int len, int origin);
+// (RECON) receive half: the host's journal entry (EvWorld); applied now when in the world & flag off, otherwise
+// queued (world_pend force) for when the world is back.
+static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
+    if (!recon_on() || len != (int)sizeof(EvWorld)) return;
+    EvWorld w;
+    memcpy(&w, data, sizeof w);
+    w.flag[sizeof w.flag - 1] = 0;
+    if (!w.flag[0]) return;
+    world_pend_cur = -1;
+    peer_world_taken = false;
+    if (local_in_world() && gdt_get_bool(w.flag) != 1) {
+        world_force_apply = true, world_pend_replay = true;
+        world_event(c, EV_WORLD, data, len);
+        world_force_apply = false, world_pend_replay = false;
+        if (peer_world_taken) LOG("[coop] recon: applied %s\n", w.flag);
+        if (!peer_world_taken && gdt_get_bool(w.flag) != 1) {
+            // rejected transiently (e.g. our own quest minigame is running): retry as a queued force entry
+            world_pend_add_ex(&w, plat_now_ns(), true);
+            peer_world_taken = false;
+        }
+        return;  // peer_world_taken true: the EV_ITEMs that follow are given now
+    }
+    if (!local_in_world()) {  // loading: keep it (and the EV_ITEMs that follow) until back in the world
+        world_pend_add_ex(&w, plat_now_ns(), true);
+        peer_world_taken = false;
+    }
+    // flag already set, or queued: the following EV_ITEMs are dropped / go into the pending entry
+}
+static bool recon_sending, recon_req_again;
+static int recon_send_i, recon_send_item;
+static bool recon_world_sent;
+static uint64_t recon_next_ns;
+static void recon_req_ev(int origin) {  // host: a guest asked for the journal snapshot
+    if (!recon_on() || !coop_net_is_host()) return;
+    if (recon_sending) {  // (VERIFY) another guest asked while a snapshot is going out: repeat it after this one
+        recon_req_again = true;
+        LOG("[coop] recon: player %d asked for the shared state: will resend after the current snapshot\n", origin);
+        return;
+    }
+    recon_sending = true, recon_send_i = 0, recon_send_item = 0, recon_world_sent = false, recon_next_ns = 0;
+    LOG("[coop] recon: player %d asked for the shared state: sending %d journal entries\n", origin, recon_n);
+}
+static void recon_frame(Cpu *c, uint64_t now) {
+    (void)c;
+    if (!recon_on() || !coop_net_on()) return;
+    uint32_t m = coop_net_world_players(5.0);
+    static uint32_t players_was;
+    if (!coop_net_is_host()) {
+        static bool due;
+        static uint64_t next_ns;
+        if ((m & ~players_was) && m) due = true;  // a new player (or the host after a (re)join): ask for the snapshot
+        players_was = m;
+        if (due && now >= next_ns) {
+            static const uint8_t empty = 0;
+            if (coop_net_send_event(COOP_EV_WORLD_REQ, &empty, 0)) {
+                due = false;
+                LOG("[coop] recon: asked the host for the session's shared world state\n");
+            }
+            next_ns = now + 2000000000ull;
+        }
+        return;
+    }
+    players_was = m;
+    if (!recon_sending || now < recon_next_ns) return;
+    int sent = 0;
+    while (recon_send_i < recon_n && sent < 8) {
+        ReconEntry *e = &recon_entries[recon_send_i];
+        if (recon_send_item == 0 && !recon_world_sent) {
+            EvWorld w;
+            memset(&w, 0, sizeof w);
+            w.hashid = e->hashid, w.area = e->area;
+            memcpy(w.pos, e->pos, sizeof w.pos);
+            snprintf(w.flag, sizeof w.flag, "%s", e->flag);
+            if (!coop_net_send_event(COOP_EV_WORLD_REPLAY, &w, sizeof w)) break;
+            recon_world_sent = true;
+            sent++;
+        }
+        bool queue_full = false;
+        while (recon_send_item < e->n_items) {
+            EvItem it;
+            memset(&it, 0, sizeof it);
+            it.count = e->items[recon_send_item].count;
+            snprintf(it.name, sizeof it.name, "%s", e->items[recon_send_item].name);
+            if (!coop_net_send_event(EV_ITEM, &it, sizeof it)) {
+                queue_full = true;
+                break;
+            }
+            recon_send_item++;
+            if (++sent >= 8) break;
+        }
+        if (queue_full) break;
+        if (recon_send_item >= e->n_items) recon_send_i++, recon_send_item = 0, recon_world_sent = false;
+        else break;
+    }
+    recon_next_ns = now + 50000000ull;  // paced: at most 8 events per 50 ms
+    if (recon_send_i >= recon_n) {
+        if (recon_req_again) {  // (VERIFY) a request arrived while sending: send again for the other guest
+            recon_req_again = false;
+            recon_send_i = 0, recon_send_item = 0, recon_world_sent = false;
+            recon_next_ns = now + 50000000ull;
+            LOG("[coop] recon: snapshot sent (%d entries); sending it again for another player\n", recon_n);
+        } else {
+            recon_sending = false;
+            LOG("[coop] recon: snapshot sent (%d journal entries)\n", recon_n);
+        }
+    }
+}
 static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
     if (type == COOP_EV_PING) {
         ping_ev(c, data, len, origin);
@@ -1230,7 +1348,9 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
     peer_world_taken = taken[o], peer_world_chest = chest[o];
     if (other) coop_net_view(origin);
     world_ev_origin = origin;
-    world_event(c, type, data, len);
+    if (type == COOP_EV_WORLD_REPLAY) recon_replay_ev(c, data, len);
+    else if (type == COOP_EV_WORLD_REQ) recon_req_ev(origin);
+    else world_event(c, type, data, len);
     world_ev_origin = -1;
     if (other) coop_net_view(-1);
     taken[o] = peer_world_taken, chest[o] = peer_world_chest;
@@ -1552,8 +1672,9 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
             world_pend_drop(i), i--;
             continue;
         }
-        if (now - world_pend[i].at_ns < 1500000000ull) continue;  // let the item events of the flag arrive first
-        if (!inw || world_pend[i].w.area != here) continue;
+        if (now - world_pend[i].at_ns < (world_pend[i].force ? 800000000ull : 1500000000ull)) continue;  // let the item events arrive first
+        if (!inw) continue;
+        if (!world_pend[i].force && world_pend[i].w.area != here) continue;  // (RECON force replays: any area)
         EvWorld w = world_pend[i].w;
         // (VERIFY FIX) The flag may have been set here meanwhile by another path (or by our own pickup): replaying it
         // would just hit the "already taken here too" branch every 0.5 s until the 5 min TTL. Drop it instead.
@@ -1567,10 +1688,23 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
         memcpy(its, world_pend[i].items, sizeof its);
         world_pend_replay = true;
         peer_world_taken = false;
+        world_force_apply = world_pend[i].force;
         world_event(c, EV_WORLD, (const uint8_t *)&w, (int)sizeof w);
+        world_force_apply = false;
         world_pend_replay = false;
-        if (!peer_world_taken) continue;  // still outside the radius: keep waiting
-        LOG("[coop] world pend: %s applied now we are back in its area, %d item(s)\n", w.flag, its_n);
+        if (!peer_world_taken) {  // still outside the radius: keep waiting
+            if (world_pend[i].force) {  // (RECON) a force replay rejected by its handler: retry a few times, then drop
+                if (++world_pend[i].tries >= 8) {
+                    LOG("[coop] recon: %s not applied here after 8 tries: dropped\n", w.flag);
+                    world_pend_drop(i), i--;
+                }
+            }
+            continue;
+        }
+        if (world_pend[i].force)
+            LOG("[coop] recon: applied %s after loading (%d item(s))\n", w.flag, its_n);
+        else
+            LOG("[coop] world pend: %s applied now we are back in its area, %d item(s)\n", w.flag, its_n);
         world_pend_drop(i), i--;
         for (int k = 0; k < its_n; k++) world_event(c, EV_ITEM, (const uint8_t *)&its[k], (int)sizeof its[k]);
     }
@@ -1581,6 +1715,7 @@ static void world_frame(Cpu *c) {
     chest_lid_frame(c);
     getdemo_frame(c);
     world_pend_frame(c, plat_now_ns());  // (WORLDPEND) retry shared flags kept while we were out of range/area
+    recon_frame(c, plat_now_ns());  // (RECON) host: send journal snapshots / guest: ask for one on (re)join
     if ((orb_wait.count || orb_wait.other) && local_in_world() && !(menushare_on() && (local_paused() || spawn_hold()))) {  // (a shared spirit orb held while we were in the shrine)
         char area[96];
         local_area(area, sizeof area);
