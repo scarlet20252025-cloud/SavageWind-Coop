@@ -123,6 +123,8 @@ static bool hostsave_guest(void) {
     return !coop_net_is_host() && hostsave_on() && (coop_net_players(10.0) & 1u);
 }
 
+static bool hostsave_owns_lock(void) { return hsv.we_set && hostsave_guest(); }
+
 static void hs_file_path(char *out, size_t cap) { snprintf(out, cap, "%s/%s", sp_session_save_dir(), HS_FILE); }
 static int64_t hs_save_time(int slot) {  // the slot's game_data.sav time (0: none)
     char p[1024];

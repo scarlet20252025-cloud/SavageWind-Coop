@@ -123,6 +123,15 @@ static int32_t pouch_count_of(const char *name) {  // (as pouch_read counts it; 
     return 0;
 }
 
+// A key item can have a zero value. Check membership, not stack size.
+static int plateau_has_glider(void) {
+    static struct PouchCount entries[POUCH_MAX];
+    int n = pouch_read(entries);
+    if (n <= 0 || n == POUCH_MAX) return -1;
+    for (int i = 0; i < n; i++) if (!strcmp(entries[i].name, "PlayerStole2")) return 1;
+    return 0;
+}
+
 static uint64_t world_safestring(const char *text) {
     if (!world_mem) world_mem = (uint64_t)(uintptr_t)hle_alloc(0x100);
     if (!world_mem || strlen(text) >= 0xe0) return 0;
@@ -260,6 +269,10 @@ static bool shared_prog_on(void);  // (106, Issue #9: sharedinv.inc)
 static void sinv_loc_peer(const char *flag);  // (SHARELOC: sharedinv.inc)
 static bool sinv_travel_peer(const char *flag, const float pos[3], const float me[3]);  // (FARTRAVEL: sharedinv.inc)
 static bool ownplayed_hold(const char *flag);  // (OWNPLAYED: below)
+#include "plateau_reward.inc"
+static bool hostsave_owns_lock(void);
+static void plateau_reset(void);
+static struct { uint64_t host, calm, next; uint8_t flags; int attempts; } plateau;
 static bool questbusy_hold(const char *flag);  // (QUESTBUSY: below)
 static bool korok_share_hold(Cpu *c, const EvWorld *w);
 static void korok_hold_reset(void);
@@ -1132,6 +1145,10 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         }
         if (korok_hold_item(&it)) return;  // (KOROKOWN: kept with its held flag)
         if (!reward_route()->taken || it.count <= 0 || it.count > 999) return;
+        if (!strcmp(it.name, "PlayerStole2")) {
+            if (plateau_has_glider() != 0) return;
+            it.count = 1;
+        }
         if (shared_inv_on() && sharedinv_handles_name(it.name)) return;  // (Issue #9: sharedinv syncs all pouch deltas)
         // (2026-11-15, play: "I have 2 spirit orbs, she has 1, she did the shrine's closing scene".) The orb came from
         // her clear, then the same closing scene, shared, ran here too and its own orb came on top. A shared orb that
@@ -1208,6 +1225,15 @@ static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
 }
 #include "recon_transfer.inc"
 static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
+    if (type == COOP_EV_PLATEAU) {
+        if (!coop_net_is_host() && shared_prog_on() && len == 1 && plateau_proof(origin, len, data[0])) {
+            uint64_t host = coop_net_player_session(0);
+            if (plateau.host && plateau.host != host) plateau_reset();
+            plateau.host = host;
+            plateau.flags = data[0];
+        }
+        return;
+    }
     if (type == COOP_EV_KILL_QUERY || type == COOP_EV_KILL_CONFIRM) {
         kill_probe_event(c, type, data, len, origin);
         return;
@@ -1647,6 +1673,7 @@ static void world_frame(Cpu *c) {
     coop_net_dish_session(0, &ours, &host);
     if (ours && (ours != reward_local || (host && reward_host && host != reward_host))) {
         reward_reset();
+        plateau_reset();
         world_pend_n = menu_share_n = 0;
         menu_share_calm_ns = 0;
         orb_wait.count = orb_wait.other = 0;
@@ -2385,6 +2412,11 @@ static void towerterm_frame(Cpu *c, uint64_t now) {
 #define QUESTBUSY_MAX 8
 #define QUESTBUSY_MAX_NS 600000000000ull
 static struct { char flag[64]; uint64_t at_ns, calm_ns; } questbusy[QUESTBUSY_MAX];
+static void plateau_reset(void) {
+    memset(&plateau, 0, sizeof plateau);
+    memset(questbusy, 0, sizeof questbusy);
+}
+#include "plateau_frame.inc"
 static bool questbusy_hold(const char *flag) {
     static int on = -1;
     if (!env_on("SAVAGEWIND_COOP_QUESTBUSY", &on) || gdt_get_bool(flag) != 0 || gdt_get_bool("SaveProhibition") != 1)
@@ -2397,7 +2429,7 @@ static bool questbusy_hold(const char *flag) {
     if (free_i < 0) return false;
     snprintf(questbusy[free_i].flag, sizeof questbusy[free_i].flag, "%s", flag);
     questbusy[free_i].at_ns = plat_now_ns(), questbusy[free_i].calm_ns = 0;
-    LOG("[coop] share from the other player: %s held: a timed challenge runs here (saving off): set when it ends "
+    LOG("[coop] share from the other player: %s held while saving is disabled "
         "(QUESTBUSY)\n", flag);
     return true;
 }
@@ -2410,12 +2442,18 @@ static void questbusy_frame(Cpu *c, uint64_t now) {
             flag[0] = 0;
             continue;
         }
-        bool busy = gdt_get_bool("SaveProhibition") == 1 || !local_in_world() || local_paused() || event_running();
+        bool busy = plateau_busy(flag, gdt_get_bool("SaveProhibition") == 1, hostsave_owns_lock());
+        if (!local_in_world() || reload_guard() || local_paused() || event_running() || spawn_hold()) {
+            questbusy[i].calm_ns = 0;
+            continue;
+        }
         bool late = now - questbusy[i].at_ns > QUESTBUSY_MAX_NS;
+        if (plateau_index(flag) >= 0 && !shared_prog_on()) { flag[0] = 0; continue; }
         if (busy && !late) { questbusy[i].calm_ns = 0; continue; }
         if (!questbusy[i].calm_ns) { questbusy[i].calm_ns = now; continue; }
-        if (now - questbusy[i].calm_ns < 2000000000ull && !late) continue;
+        if (now - questbusy[i].calm_ns < 2000000000ull) continue;
         bool ok = gdt_set_bool(c, flag, true);
+        if (!ok) { questbusy[i].calm_ns = now; questbusy[i].at_ns = now; continue; }
         session_flag_record(flag, 0, 0);
         applied[applied_next].crc = crc_of(flag), applied[applied_next].at_ns = now;
         applied_next = (applied_next + 1) % 64;
@@ -2429,6 +2467,7 @@ static void gate_frame(Cpu *c, uint64_t now) {
     tower_late_frame(c);
     towerterm_frame(c, now);
     ownplayed_frame(c, now);
+    plateau_frame(c, now);
     questbusy_frame(c, now);
     if (!gate_on()) return;
     CoopState rs = {0};
