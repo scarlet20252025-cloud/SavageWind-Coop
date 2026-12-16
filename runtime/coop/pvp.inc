@@ -507,10 +507,14 @@ static void hit_spot(uint64_t enemy, const float from[3], float at[3]) {
     }
 }
 static bool hit_spark_fx(Cpu *c, uint64_t enemy, const float from[3]) {
-    static unsigned said, said_snd;
     if (!in_guest(enemy)) return false;
     float at[3];
     hit_spot(enemy, from, at);
+    return impact_at(c, at);
+}
+
+static bool impact_at(Cpu *c, const float at[3]) {
+    static unsigned said, said_snd;
     if (hitsnd_on()) {
         bool snd = reaction_sound(c, "EnemyHit", at);
         if (said_snd++ < 40)

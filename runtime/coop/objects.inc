@@ -231,8 +231,11 @@ static bool cratefix_on(void) {
     static int on = -1;
     return env_on("SAVAGEWIND_COOP_CRATEFIX", &on);
 }
-static bool obj_is_crate(const char *n) {
-    return !strncmp(n, "Kibako", 6) || !strncmp(n, "DgnObj_KibakoDungeon", 20) || !strncmp(n, "Obj_BreakBox", 12);
+#include "crate_sync.inc"
+static bool impact_at(Cpu *c, const float at[3]);
+static bool crate_sync_on(void) {
+    static int on = -1;
+    return env_on("SAVAGEWIND_COOP_CRATE_SYNC", &on);
 }
 // The rigid body / actor currently held by our local Magnesis rune, or 0.
 static uint64_t obj_magnesis_held(void) {
@@ -553,7 +556,7 @@ static bool brk_delete_only(const char *n) {
     if (!strcmp(n, "IceBlock") || !strcmp(n, "IceWall")) return true;
     // (2026-11-30, CRATEFIX) Kibako* has profile MapDynamicPassive: writing life=0 leaves it sitting indestructible
     // for 1.5 s until BRK_KILL_NS removes it. Delete immediately so crates break right away on both screens.
-    if (cratefix_on() && (!strncmp(n, "Kibako", 6) || !strncmp(n, "DgnObj_KibakoDungeon", 20))) return true;
+    if (cratefix_on() && wood_crate(n)) return true;
     return false;
 }
 static bool brk_only_name(const char *n) {
@@ -581,6 +584,7 @@ static bool brk_ow, fb_together;  // (set by objects_frame: we are in the overwo
 static void fb_add(uint32_t hash, const char *name, const char *why);
 static bool farbrk_on(void);
 static void fb_quiet(uint32_t hash);
+static void fb_removed(uint32_t hash);
 static bool brk_alive(const struct Brk *b) {
     return in_guest(b->actor) && in_guest(b->unit) && LD32(b->unit + UNIT_ID) == b->unit_id &&
            LD64(b->unit + UNIT_ACTOR) == b->actor && LD8(b->actor + PROC_STATE) != 3;
@@ -685,10 +689,20 @@ static bool brk_apply(Cpu *c, uint32_t hash, const float at[3], bool silent) {
             float p[3] = {m[3], m[7], m[11]};
             loot_break(o->name, hash, p, false);  // (ENEMYLOOT: our break's loot waits for theirs)
         } else {
+            // Live event only. A replay from farbrk_frame has no position.
+            if (at && wood_crate(o->name) && crate_sync_on() && !reload_guard()) {
+                float pos[3], me[3];
+                memcpy(me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
+                if (actor_dist(o->actor, me, pos) < BRK_NEAR_M) {
+                    pos[1] += 0.55f;
+                    bool fx = impact_at(c, pos);
+                    LOG("[coop] crate: %u remote impact %s\n", hash, fx ? "played" : "unavailable");
+                }
+            }
             LOG("[coop] break: %s %u broke in the other game: removed here\n", o->name, hash);
             uint64_t a = o->actor;
             *o = objs[--obj_n];
-            despawn_now(c, a, ACTOR_DELETE_REASON);
+            if (despawn_now(c, a, ACTOR_DELETE_REASON) && at) fb_removed(hash);
         }
         return true;
     }
@@ -806,6 +820,10 @@ static int fbw_n;
 static bool fbw_alive(const struct FbW *w) {
     return in_guest(w->actor) && in_guest(w->unit) && LD32(w->unit + UNIT_ID) == w->unit_id &&
            LD64(w->unit + UNIT_ACTOR) == w->actor && LD8(w->actor + PROC_STATE) != 3;
+}
+static void fb_removed(uint32_t hash) {
+    for (int i = 0; i < fbw_n; i++)
+        if (fbw[i].hash == hash && fbw[i].quiet) fbw[i].gave_up = true;
 }
 static void fb_quiet(uint32_t hash) {
     for (int i = 0; i < fbw_n; i++)

@@ -136,6 +136,7 @@ static void loot_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     for (int k = 0; k < LOOT_WATCH; k++) {
         struct LootWatch *w = &loot_watch[k];
         if (!w->used) continue;
+        if (wood_crate(w->name) && !crate_item(name, drop_arrow_name(name))) continue;
         bool held = weapon && w->weapons &&
                     ((a == w->gear[0] && id == w->gear_id[0]) || (a == w->gear[1] && id == w->gear_id[1]));
         bool as_weapon = held || (weapon && w->weapons && id > w->id && id - w->id <= LOOT_GEAR_IDS);
@@ -203,7 +204,8 @@ static struct LootWatch *loot_watch_open(const char *what, uint32_t hash, const 
 }
 // (objects.inc) A breakable broke: here and sent (share), or here by the other player's event.
 static void loot_break(const char *name, uint32_t hash, const float pos[3], bool share) {
-    if (!enemyloot_on() || !drops_on() || !loot_pair()) return;
+    bool crate = crate_source(name, share, cratefix_on(), crate_sync_on());
+    if (!drops_on() || (!crate && !(enemyloot_on() && loot_pair()))) return;
     unsigned back = drop_wm_i < LOOT_WM_AGO ? drop_wm_i : LOOT_WM_AGO;
     uint32_t id_max = drop_wm_i ? drop_wm[(drop_wm_i - back) % 128] : proc_id_max();
     struct LootWatch *w = loot_watch_open(name, hash, pos, share, id_max, loot_t);
@@ -214,7 +216,7 @@ static void enemyloot_frame(Cpu *c) {
     static uint32_t last_area;
     char area[96];
     uint32_t here = local_in_world() ? local_area(area, sizeof area) : 0;
-    if (!enemyloot_on() || !drops_on() || !here || here != last_area) {  // (a load: no deaths, no loot)
+    if ((!enemyloot_on() && !crate_sync_on()) || !drops_on() || !here || here != last_area) {  // (a load: no deaths, no loot)
         last_area = here, loot_role_n = 0, loot_own_n = 0;
         memset(loot_watch, 0, sizeof loot_watch);
         return;
@@ -225,7 +227,7 @@ static void enemyloot_frame(Cpu *c) {
     if (last_ns && !local_paused()) loot_t += now - last_ns < 250000000ull ? now - last_ns : 250000000ull;
     last_ns = now;
     // Roles and deaths of the shared enemies.
-    for (int i = 0; i < enemy_count; i++) {
+    for (int i = 0; enemyloot_on() && i < enemy_count; i++) {
         struct Enemy *e = &enemies[i];
         if (!e->actor || !e->unit_id || strstr(e->name, "_Bone")) continue;  // (Stal bodies: STALBODY, each game's own)
         int r = 0;

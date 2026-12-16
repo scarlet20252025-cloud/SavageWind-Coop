@@ -192,10 +192,36 @@ static void test_scene_delivery(void) {
     puts("PASS scenes: sender-bound matrix, simultaneous starts, conflict, full queue, recipient mask, guest relay");
 }
 
+#include "coop/crate_sync.inc"
+static void test_crates(void) {
+    const char *box = "Kibako_Contain_01";
+    assert(obj_is_crate(box) && crate_source(box, true, true, true));
+    assert(crate_source("DgnObj_KibakoDungeon", true, true, true));
+    assert(!crate_source(box, false, true, true));
+    assert(!crate_source(box, true, false, true));
+    assert(!crate_source(box, true, true, false));
+    assert(!crate_source("Obj_BreakBoxIron", true, true, true));
+    assert(!crate_source("Barrel", true, true, true));
+    assert(!crate_item("Obj_BreakBoxIron", false));
+    const char *items[] = {"Item_Fruit_A", "Obj_ArrowBundle_A_01", "Obj_Rupee_R"};
+    for (int i = 0; i < 3; i++) {
+        CoopDrop d = {.id = COOP_DROP_ID | (i + 1)};
+        strcpy(d.name, items[i]);
+        assert(crate_item(d.name, i == 1) && coop_drop_ok(&d));
+        assert(coop_net_send_event(COOP_EV_DROP, &d, sizeof d));
+        for (int g = 1; g <= 3; g++) {
+            assert(wl[g].out_count == i + 1);
+            assert(!memcmp(wl[g].out[i].data, &d, sizeof d));
+        }
+    }
+    world_reset();
+    puts("PASS crates: wooden boxes, sender only, opt out, fruit, arrows and rupee packets to three guests");
+}
 static int contact_main(void) {
     test_contacts();
     test_reward_routes();
     test_damage_sources();
+    test_crates();
     test_scene_delivery();
     return 0;
 }
