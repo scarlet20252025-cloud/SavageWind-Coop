@@ -18,7 +18,7 @@
 
 | 分支 | 内容 | 末提交 |
 |---|---|---|
-| `main` | 用户 fork 原始 main（= 上游 v0.6.4 `f4a4e06`），未动 | `f4a4e06` |
+| `main` | 已同步到修复分支并推送（2026-12-16 21:39；fork 创建时为上游 v0.6.4 `f4a4e06`） | `5b011ee` |
 | `fix/coop-sync-0.6.4` | 0.6.4 上 28 项修复 + V1–V7 校验修正 | `f435ba1` |
 | `fix/coop-sync-0.6.5` | 合入上游 0.6.5（含 `build_coop.sh` 补 `launcher_common.ps1` 等 4 个文件） | `55fc5bf` |
 | **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON + 第 8 轮 Motion（GPT 审查优化）+ 中文 README；含 `recon_journal.inc`、`recon_transfer.inc`、`avatar_motion.inc`、`pending_routes.inc`、`tests/test_recon.c`、`tests/test_coop_sync.inc` | `7193ed2`（含 `06bf1aa` Motion、`02ca5ed` README 等） |
