@@ -539,6 +539,8 @@ uint32_t coop_net_remote_enemy_elem(uint32_t hash);
 #define COOP_ENEMY_COPY 0x800u
 // (58) One player's own data (the merged calls above: damage summed over every player, position / flags from the
 // player that runs it). pid: a guest: 0 = the host; the host: a guest's id.
+bool coop_net_enemy_candidate(int pid, uint32_t hash, float player[3], uint64_t *sample_ns);
+bool coop_net_enemy_runner(int pid, uint32_t hash, uint64_t since_ns, double *age, char *as, size_t cap);
 bool coop_net_enemy_pos_of(int pid, uint32_t hash, float pos[3], float rot[4], double *age_s);
 bool coop_net_enemy_flags_of(int pid, uint32_t hash, uint32_t *flags, double *age_s);
 uint32_t coop_net_enemy_damage_of(int pid, uint32_t hash);
@@ -570,7 +572,7 @@ int coop_net_remote_spawned(CoopEnemyDamage *out, double *heard_age_s, int max);
 typedef struct {
     uint32_t hash;
     uint16_t gen;
-    uint8_t flags;
+    uint8_t flags; // high nibble on host relays only: residence in 25 ms ticks, saturating at 15
     uint8_t pid;   // (59, was padding) the owner's player id (< COOP_MAX_PLAYERS); the host overwrites a guest's own
     float pos[3];  // its main rigid body: havok transform translation (body + 0x1a0)
     float rot[4];  // quaternion x y z w (body + 0x1d0)
@@ -579,6 +581,8 @@ typedef struct {
 void coop_net_set_objects(const CoopObject *o, int n);  // sent with the next packets (20 Hz)
 // The peer's newest entry for that object and its age; false when the peer never sent it.
 bool coop_net_remote_object(uint32_t hash, CoopObject *out, double *age_s);
+// Arrival time minus relay residence, and a bounded one-way link delay estimate.
+bool coop_net_object_sample(uint32_t hash, CoopObject *out, double *age_s, uint64_t *sample_ns, float *delay_s);
 // The peer's objects heard of in the last max_age_s seconds (to learn new claims). Returns count.
 int coop_net_remote_objects(CoopObject *out, int max, double max_age_s);
 bool coop_object_ok(const CoopObject *o);  // (the receiver's validation; tests)
@@ -1164,13 +1168,18 @@ bool coop_enemy_pose_ok(const CoopEnemyPose *p);               // (the receiver'
 // (protocol 12) Reliable events (items, chests, flags): delivered once, in order, while both sessions live.
 // Resent every packet until the peer acknowledges them.
 #define COOP_EVENT_DATA 116
+#define COOP_EV_WORLD 1
 #define COOP_EV_ITEM 2
+#define COOP_GRANT_MAX 8
 // (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol 126 unchanged)
 #define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
 #define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
 typedef struct { float pos[3]; uint32_t hashid; char flag[96]; uint32_t area; } EvWorld;  // area: local_area() crc
 typedef struct { int32_t count; char name[64]; } EvItem;
 _Static_assert(sizeof(EvWorld) <= COOP_EVENT_DATA && sizeof(EvItem) <= COOP_EVENT_DATA, "event sizes");
+// Returns true when every connected world recipient accepted the complete grant.
+// missed, when supplied, receives the session of each saturated recipient.
+bool coop_net_send_grant(const EvWorld *world, const EvItem *items, int count, uint64_t *missed);
 bool coop_net_queue_replay(int pid, uint64_t session, const EvWorld *world, const EvItem *items, int count);
 
 // Protocol 99: addressed shrine events.

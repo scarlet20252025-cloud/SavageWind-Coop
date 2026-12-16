@@ -1,3 +1,4 @@
+#include "owner_vote.h"
 // Part of runtime/coop.c (included there, same translation unit): shared enemies: actor list, one health bar, run-time enemies, thaw, hit reaction.
 // ---- shared world, Phase 0 list the live actors with a stable key.
 // Every process (actor or not) has a pooled proc unit (actor+0x68) in one ring list: the node is at unit+0x10
@@ -160,6 +161,7 @@ static struct Enemy {
     bool guest_runs;          // host's decision: the guest's player is nearer, the guest runs it
     uint64_t owner_ns;        // host: when guest_runs last changed (hysteresis)
     int8_t owner_pid;         // (58, host) which guest runs it while guest_runs (the partner with two players)
+    OwnerVote vote;
     int8_t cand_pid;          // (58, host) the guest the distance rule weighs against us (nearest world guest)
     uint64_t cand_ns;         // (58, host) when cand_pid / owner_pid last changed
     uint64_t no_handoff_until;  // host: a hand-over to the guest failed (no position came back): not before this
@@ -3444,30 +3446,28 @@ static bool hand_failed(const struct Enemy *e, int g, uint64_t now) {
 static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now) {
     int best = -1, cur = e->guest_runs ? e->owner_pid : e->cand_pid;
     float bd = 1e30f, cd = 1e30f;
-    for (int g = 1; g < 8; g++) {
-        if (!(worlds & (1u << g))) continue;
+    uint64_t best_sample = 0;
+    for (int g = 1; g < COOP_MAX_PLAYERS; g++) {
+        if (!(worlds & (1u << g)) || enemy_load_hold(g, now)) continue;
         if (hand_failed(e, g, now) && !(e->guest_runs && g == e->owner_pid)) continue;
-        uint32_t fl = 0;
-        double fage = 99, rage = 99;
-        if (!coop_net_enemy_flags_of(g, e->hash, &fl, &fage) || fage >= 3.0 || !(fl & COOP_ENEMY_LOADED)) continue;
-        CoopState rs;
-        coop_net_view(g);
-        bool ok = coop_net_get_remote(&rs, &rage) && rage <= 1.0 && (rs.flags & COOP_FLAG_IN_WORLD);
-        coop_net_view(-1);
-        if (!ok) continue;
-        float p[3], d = actor_dist(e->actor, rs.pos, p);
-        if (d < bd) bd = d, best = g;
+        float player[3], p[3];
+        uint64_t sample;
+        if (!coop_net_enemy_candidate(g, e->hash, player, &sample)) continue;
+        float d = actor_dist(e->actor, player, p);
+        if (d < bd) bd = d, best = g, best_sample = sample;
         if (g == cur) cd = d;
     }
-    if (best < 0) return -1;
-    int want = cur;
     bool cur_ok = cur > 0 && cd < 1e29f;
     bool fighting = e->guest_runs && e->fight_ns && now - e->fight_ns < FIGHT_NS && cd < OWNER_FAR;
-    if (!cur_ok) want = best;
-    else if (best != cur && !fighting && now - e->cand_ns > OWNER_HOLD_NS && bd + OWNER_MARGIN < cd) want = best;
+    bool challenge = cur_ok && best > 0 && best != cur && !fighting &&
+                     now - e->cand_ns > OWNER_HOLD_NS && bd + OWNER_MARGIN < cd;
+    bool confirmed = owner_confirm(&e->vote, challenge ? best : 0, best_sample);
+    if (best < 0) return -1;
+    int want = !cur_ok || confirmed ? best : cur;
     if (want != cur) {
         e->cand_ns = now;
         if (e->guest_runs) {
+            e->aggro_handoff = false;
             LOG("[coop] enemy %s %u: player %d runs it now (was player %d)\n", e->name, e->hash, want, cur);
             e->owner_pid = (int8_t)want, e->owner_ns = now;
         }
@@ -3500,7 +3500,11 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     int gid = coop_net_is_host() ? coop_net_partner_id() : 0;
     uint32_t worlds = coop_net_is_host() ? coop_net_world_players(1.0) & ~1u : 0;
     bool multi = gid > 0 ? (worlds & ~(1u << gid)) != 0 : worlds != 0;
+    // A room shrinking to one guest must not leave a departed second
+    // guest's id attached to the enemy.
+    if (gid > 0 && e->guest_runs && e->owner_pid > 0 && e->owner_pid != gid) multi = true;
     if (multi) gid = enemy_pick_guest(e, worlds, now);
+    else e->vote = (OwnerVote){0};
     bool known = multi ? gid > 0 && coop_net_enemy_flags_of(gid, e->hash, &flags, &age)
                        : coop_net_remote_enemy_flags(e->hash, &flags, &age);
     bool heard = known && age < ENEMY_FOLLOW_MAX_AGE;
@@ -3739,13 +3743,14 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     }
     // The guest took it but sends no position: it does not run it (yet, or any more). After a grace period, back,
     // and no new try for 30 s.
-    float gp[3], gr[4];
     double gage = 99;
+    int runner = e->owner_pid > 0 ? e->owner_pid : gid;
     if (was && e->guest_runs && now - e->owner_ns > 2000000000ull &&  // (was: owner_ns is this hand-over's time)
-        !(coop_net_remote_enemy_pos(e->hash, gp, gr, &gage, NULL, 0) && gage < ENEMY_FOLLOW_MAX_AGE)) {
-        int failed = multi ? e->owner_pid : gid;
+        !(coop_net_enemy_runner(runner, e->hash, e->owner_ns, &gage, NULL, 0) && gage < ENEMY_FOLLOW_MAX_AGE)) {
+        int failed = runner;
         e->guest_runs = false;
-        e->no_handoff_until = now + 30000000000ull;
+        // Quarantine only the failed runner. A healthy third player can take over after the hold.
+        e->no_handoff_until = now + (multi && handfail_on() ? OWNER_HOLD_NS : 30000000000ull);
         if (handfail_on() && failed > 0) {
             e->fail_pid = (int8_t)failed, e->fail_until = now + HANDFAIL_NS;
             LOG("[coop] enemy %s %u: player %d sent no position after the hand-over: not handed to it again for %d s\n",
@@ -3759,7 +3764,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     // enemy takes the guest's hits as received hits).
     char gas[32] = "";
     if (was && e->guest_runs && e->aggro_handoff && now - e->owner_ns > 1500000000ull &&
-        now - e->owner_ns < 3000000000ull && coop_net_remote_enemy_pos(e->hash, gp, gr, &gage, gas, sizeof gas) &&
+        now - e->owner_ns < 3000000000ull && coop_net_enemy_runner(runner, e->hash, e->owner_ns, &gage, gas, sizeof gas) &&
         asleep_as(gas)) {
         e->guest_runs = false;
         e->no_handoff_until = now + 30000000000ull;

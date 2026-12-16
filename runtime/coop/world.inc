@@ -62,12 +62,12 @@ static void time_frame(void) {
 #define A_GDT_SET_BOOL 0x7000d39ba0ull
 #define A_POUCH_MGR 0x7001e18570ull
 #define A_POUCH_ADD 0x7000e81250ull
-#define EV_WORLD 1
+#define EV_WORLD COOP_EV_WORLD
 #define EV_ITEM COOP_EV_ITEM
 #define FLAG_MAX 65536
 #define NAMED_MAX 2048
 #define POUCH_MAX 512
-#define ACQ_ITEMS 8
+#define ACQ_ITEMS COOP_GRANT_MAX
 #define ACQ_WAIT_NS 6000000000ull    // items may come seconds after the flag (a chest's opening scene)
 #define ACQ_SETTLE_NS 1000000000ull  // after the last item: send
 static struct Named { uint32_t crc, hashid; uint64_t seen_ns; char name[96]; } named[NAMED_MAX];

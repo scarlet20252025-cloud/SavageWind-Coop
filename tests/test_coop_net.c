@@ -1575,8 +1575,10 @@ static int rejoin_main(void) {
 }
 
 #include "test_coop_sync.inc"
+#include "test_coop_flow.inc"
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "flow")) return flow_main();
     if (argc > 1 && !strcmp(argv[1], "sync")) return sync_main();
     _putenv("SAVAGEWIND_COOP_BIND=127.0.0.1");
     if (argc > 1 && !strcmp(argv[1], "rejoin")) return rejoin_main();

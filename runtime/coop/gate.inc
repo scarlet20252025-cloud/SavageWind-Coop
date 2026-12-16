@@ -190,18 +190,20 @@ static void session_flag_record(const char *flag, uint32_t hashid, uint32_t area
 }
 
 static void korok_found(const char *flag, uint32_t hid, const float me[3]);  // (korok.inc, KOROKSTAND)
+static void recon_repair(const EvWorld *w, const uint64_t *missed);
 static void acq_send(void) {
     if (!acq.open) return;
     acq.open = false;
     session_flag_record(acq.w.flag, acq.w.hashid, acq.w.area);
     if (coop_net_is_host()) recon_note_local(&acq.w, acq.items, acq.n);  // (RECON) our own share enters the journal
-    bool ok = coop_net_send_event(EV_WORLD, &acq.w, sizeof acq.w);
-    for (int i = 0; i < acq.n && ok; i++) ok = coop_net_send_event(EV_ITEM, &acq.items[i], sizeof acq.items[i]);
+    uint64_t missed[COOP_MAX_PLAYERS];
+    bool ok = coop_net_send_grant(&acq.w, acq.items, acq.n, missed);
+    if (!ok && coop_net_is_host()) recon_repair(&acq.w, missed);
     char list[256] = "";
     for (int i = 0; i < acq.n; i++)
         snprintf(list + strlen(list), sizeof list - strlen(list), " %s x%d", acq.items[i].name, acq.items[i].count);
     LOG("[coop] share: %s at %.1f %.1f %.1f, items:%s%s\n", acq.w.flag, acq.w.pos[0], acq.w.pos[1], acq.w.pos[2],
-        acq.n ? list : " none", ok ? "" : " (NOT sent: no peer or queue full)");
+        acq.n ? list : " none", ok ? "" : " (no peer or at least one recipient saturated)");
     korok_found(acq.w.flag, acq.w.hashid, acq.w.pos);
 }
 

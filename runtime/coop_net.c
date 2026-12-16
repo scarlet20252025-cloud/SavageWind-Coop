@@ -545,6 +545,7 @@ static uint32_t voice_rx_r, voice_rx_w;
 _Static_assert(MAX_DATAGRAM >= sizeof(CoopPacket), "the receive buffer holds a state packet");
 _Static_assert(MAX_DATAGRAM >= sizeof(CoopFaunaPacket), "the receive buffer holds a fauna packet");
 #define EVENT_QUEUE 128
+#define GRANT_BACKLOG 512  // per destination, in events; unnumbered until admitted to the wire queue
 
 static uint64_t local_session, peer_session;
 static uint64_t challenge_key[2], guest_challenge;
@@ -1098,6 +1099,8 @@ typedef struct {
     int n;
     CoopEvent out[EVENT_QUEUE];  // unacknowledged, oldest first
     int out_count;
+    CoopEvent pending[GRANT_BACKLOG];  // id on the first event holds the group length
+    int head, queued;
     uint32_t out_next_id;        // restarts at 1 for every new session of the link
     uint32_t in_last;            // the last event id taken in order from the link
     uint64_t ack_until_ns;       // keep sending event packets (with our ack) until then
@@ -1112,6 +1115,7 @@ static void ol_reset(int L);
 static void link_reset(int L) {  // (lock held) a new session of the link: its world data starts again
     if (L < 0 || L >= COOP_MAX_PLAYERS) return;
     WorldLink *w = &wl[L];
+    w->head = w->queued = 0;
     w->n = 0, w->out_count = 0, w->out_next_id = 1, w->in_last = 0, w->ack_until_ns = 0;
     ol_reset(L);
 }
@@ -1284,12 +1288,14 @@ static bool dish_recv_ok(int origin, uint16_t type, const void *data, int len) {
     return to == local_session && to_pid == my_id && from_pid == origin && (!from_s || from == from_s);
 }
 
+#include "coop/grant_queue.inc"
+
 // Reserve a complete record under one lock, leaving room for live events.
 bool coop_net_queue_replay(int pid, uint64_t session, const EvWorld *world, const EvItem *items, int count) {
-    if (!world || count < 0 || count > 8 || (count && !items)) return false;
+    if (!world || count < 0 || count > COOP_GRANT_MAX || (count && !items)) return false;
     pthread_mutex_lock(&lock);
     bool ok = host_mode && link_world(pid) && conn[pid].session == session &&
-              wl[pid].out_count + 1 + count <= EVENT_QUEUE / 4;
+              !wl[pid].queued && wl[pid].out_count + 1 + count <= EVENT_QUEUE / 4;
     if (ok) {
         link_push(pid, COOP_EV_WORLD_REPLAY, world, sizeof *world, 0);
         for (int i = 0; i < count; i++) link_push(pid, COOP_EV_ITEM, &items[i], sizeof *items, 0);
@@ -1299,6 +1305,7 @@ bool coop_net_queue_replay(int pid, uint64_t session, const EvWorld *world, cons
 }
 
 bool coop_net_send_event(uint16_t type, const void *data, int len) {
+    if (type == COOP_EV_WORLD && len == sizeof(EvWorld)) return coop_net_send_grant(data, NULL, 0, NULL);
     if (len < 0 || len > COOP_EVENT_DATA || type > 0xff) return false;
     if (dish_type(type) || shrine_type(type)) return false;  // addressed to one player
     pthread_mutex_lock(&lock);
@@ -1365,6 +1372,7 @@ static void take_events(int L, const CoopEventPacket *p) {
     int drop = 0;
     while (drop < w->out_count && (int32_t)(p->ack - w->out[drop].id) >= 0) drop++;
     if (drop) memmove(w->out, w->out + drop, sizeof *w->out * (size_t)(w->out_count -= drop));
+    if (drop) grant_drain(L);
     for (int i = 0; i < p->count && i < EVENTS_PER_PACKET; i++) {
         const CoopEvent *e = &p->e[i];
         if (e->id != w->in_last + 1 || e->len > COOP_EVENT_DATA) continue;  // (old resend, or a gap)
@@ -1410,7 +1418,7 @@ static void take_events(int L, const CoopEventPacket *p) {
             // queue would otherwise drop the copy for that guest although the event was acknowledged here.
             bool relay_full = false;
             for (int g = 1; g < COOP_MAX_PLAYERS && !relay_full; g++)
-                if (g != L && link_world(g) && wl[g].out_count >= EVENT_QUEUE) relay_full = true;
+                if (g != L && link_world(g) && !relay_room(g, type)) relay_full = true;
             if (relay_full) {
                 w->in_last = e->id - 1;  // not taken: the sender sends it again
                 break;
@@ -1420,7 +1428,7 @@ static void take_events(int L, const CoopEventPacket *p) {
         in_events[in_count++].type = (uint16_t)(type | (origin << 8));
         if (broadcast)
             for (int g = 1; g < COOP_MAX_PLAYERS; g++)
-                if (g != L && link_world(g) && !link_push(g, type, e->data, e->len, L) && !(relay_dropped++ % 64))
+                if (g != L && link_world(g) && !relay_enqueue(g, type, e->data, e->len, L) && !(relay_dropped++ % 64))
                     LOG("[coop] player %d's event queue is full: an event of player %d not passed on (%u so far)\n", g, L,
                         relay_dropped);
     }
@@ -1541,6 +1549,7 @@ bool coop_object_ok(const CoopObject *o) {
 // host's merged view; an entry naming us as its owner is dropped (ours is ours).
 static void take_remote_objects(int L, const CoopObjPacket *p) {
     ObjLink *t = &ol[L];
+    uint64_t now = plat_now_ns();
     for (int i = 0; i < p->count && i < COOP_OBJ_MAX; i++) {
         CoopObject o = p->o[i];
         if (host_mode) o.pid = (uint8_t)L;
@@ -1564,9 +1573,20 @@ static void take_remote_objects(int L, const CoopObjPacket *p) {
             t->at[k] = 0;
         }
         if (t->at[k] && (int32_t)(p->seq - t->seq[k]) <= 0) continue;  // (an older packet)
+        // The host uses the previously masked high nibble for residence time
+        // in 25 ms units. Never accept this hint from an upstream guest.
+        uint64_t held = !host_mode && o.pid ? (o.flags >> 4) * 25000000ull : 0;
+        uint64_t at = now > held ? now - held : now;
+        if (t->at[k] && t->o[k].pid == o.pid && t->o[k].gen == o.gen && held &&
+            at <= t->at[k] + 12000000ull && (o.flags & 15) == t->o[k].flags &&
+            !memcmp(t->o[k].pos, o.pos, sizeof o.pos) && !memcmp(t->o[k].rot, o.rot, sizeof o.rot) &&
+            !memcmp(t->o[k].vel, o.vel, sizeof o.vel)) {
+            t->seq[k] = p->seq;  // same cached sample, not a fresh owner report
+            continue;
+        }
         t->o[k] = o;
         t->o[k].flags &= COOP_OBJ_OWNED | COOP_OBJ_CARRIED | COOP_OBJ_STASIS | COOP_OBJ_RAIL;
-        t->seq[k] = p->seq, t->at[k] = plat_now_ns();
+        t->seq[k] = p->seq, t->at[k] = at;
     }
 }
 // Does claim a beat claim b? A newer generation wins; a tie: the lower player id (the host, 0, first).
@@ -1603,10 +1623,22 @@ static bool obj_pick(uint32_t hash, bool with_local, uint64_t fresh_ns, bool sta
     return false;
 }
 bool coop_net_remote_object(uint32_t hash, CoopObject *out, double *age_s) {
+    return coop_net_object_sample(hash, out, age_s, NULL, NULL);
+}
+bool coop_net_object_sample(uint32_t hash, CoopObject *out, double *age_s, uint64_t *sample_ns, float *delay_s) {
     pthread_mutex_lock(&lock);
     uint64_t now = plat_now_ns(), at = 0;
     bool ok = obj_pick(hash, false, OBJ_FRESH_NS, true, now, out, &at);
-    if (ok) *age_s = (double)(now - at) / 1e9;
+    if (ok) {
+        *age_s = (double)(now - at) / 1e9;
+        if (sample_ns) *sample_ns = at;
+        if (delay_s) {
+            int direct = pings[host_mode ? out->pid : 0];
+            int upstream = !host_mode && out->pid ? pings[out->pid] : 0;
+            float ms = (direct > 0 ? (float)direct : 0) + (upstream > 0 ? (float)upstream : 0);
+            *delay_s = fminf(ms * 0.0005f, 0.10f);
+        }
+    }
     pthread_mutex_unlock(&lock);
     return ok;
 }
@@ -1627,6 +1659,13 @@ int coop_net_remote_objects(CoopObject *out, int max, double max_age_s) {
     pthread_mutex_unlock(&lock);
     return n;
 }
+static CoopObject relay_object(CoopObject w, uint64_t at, uint64_t now) {
+    if (w.pid && now > at) {
+        uint64_t ticks = (now - at + 12500000ull) / 25000000ull;
+        w.flags = (uint8_t)((w.flags & 15) | ((ticks > 15 ? 15 : ticks) << 4));
+    }
+    return w;
+}
 // (59, host, lock held) The objects guest G gets: ours and every other world guest's fresh entries, one per object:
 // the winning claim (obj_claim_beats). An object whose winning claim is G's own is left out (G owns it). Returns the
 // count (at most max; ours first, then the others' from a turning start, so more than fit all come in turns).
@@ -1636,11 +1675,14 @@ static int build_objects_for(int G, CoopObject *out, int max, uint64_t now) {
     for (int i = 0; i < local_object_count && n < max; i++) {
         CoopObject w;
         if (!obj_pick(local_objects[i].hash, true, OBJ_RELAY_NS, false, now, &w, &at) || w.pid == G) continue;
-        out[n++] = w;
+        out[n++] = relay_object(w, at, now);
     }
-    static unsigned turn;
-    turn++;
-    for (int L = 1; L < COOP_MAX_PLAYERS && n < max; L++) {
+    // Each destination advances independently. Rotate peers as well as
+    // their objects, or the first busy guest can starve every later guest.
+    static unsigned turns[COOP_MAX_PLAYERS];
+    unsigned turn = turns[G]++;
+    for (int jlink = 0; jlink < COOP_MAX_PLAYERS - 1 && n < max; jlink++) {
+        int L = 1 + (int)((turn + jlink) % (COOP_MAX_PLAYERS - 1));
         if (L == G || !link_world(L) || !ol[L].n) continue;
         const ObjLink *t = &ol[L];
         for (int c = 0; c < t->n && n < max; c++) {
@@ -1651,7 +1693,7 @@ static int build_objects_for(int G, CoopObject *out, int max, uint64_t now) {
             if (j < n) continue;
             CoopObject w;
             if (!obj_pick(t->o[k].hash, true, OBJ_RELAY_NS, false, now, &w, &at) || w.pid == G) continue;
-            out[n++] = w;
+            out[n++] = relay_object(w, at, now);
         }
     }
     return n;
@@ -2415,6 +2457,38 @@ uint32_t coop_net_remote_enemy_elem(uint32_t hash) {
     pthread_mutex_unlock(&lock);
     return elem;
 }
+// Read the guest and its enemy report in the same lock epoch. No temporary
+// game-thread view switch and no second copy of the full player state.
+bool coop_net_enemy_candidate(int pid, uint32_t hash, float player[3], uint64_t *sample_ns) {
+    pthread_mutex_lock(&lock);
+    int L = pid_link(pid);
+    int k = L > 0 ? link_find(&wl[L], hash) : -1;
+    uint64_t now = plat_now_ns();
+    bool ok = k >= 0 && views[L].at_ns && now - views[L].at_ns <= 1000000000ull &&
+              (views[L].st.flags & COOP_FLAG_IN_WORLD) && (wl[L].en[k].flags & COOP_ENEMY_LOADED) &&
+              wl[L].heard[k] && now - wl[L].heard[k] < 3000000000ull;
+    if (ok) {
+        memcpy(player, views[L].st.pos, 3 * sizeof(float));
+        *sample_ns = views[L].at_ns;
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
+// An old runner's cached pose must never acknowledge a new handover.
+bool coop_net_enemy_runner(int pid, uint32_t hash, uint64_t since_ns, double *age, char *as, size_t cap) {
+    pthread_mutex_lock(&lock);
+    int L = pid_link(pid);
+    int k = L > 0 ? link_find(&wl[L], hash) : -1;
+    bool ok = k >= 0 && wl[L].pos_at[k] && wl[L].pos_at[k] >= since_ns &&
+              (wl[L].en[k].flags & COOP_ENEMY_LOADED);
+    if (ok) {
+        *age = age_of(wl[L].pos_at[k]);
+        if (as && cap) snprintf(as, cap, "%s", wl[L].en[k].as);
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
 bool coop_net_enemy_pos_of(int pid, uint32_t hash, float pos[3], float rot[4], double *age_s) {
     pthread_mutex_lock(&lock);
     bool ok = enemy_pos_in(pid_link(pid), hash, pos, rot, age_s, NULL, 0);
@@ -2549,7 +2623,9 @@ static void take_remote_enemies(int L, const CoopEnemyPacket *p) {
 #define RELAY_HOLD_NS 3000000000ull
 #define RELAY_FRESH_NS 3000000000ull  // an entry heard this recently counts (the guest has it loaded now)
 #define RELAY_POS_NS 2500000000ull    // a position this recent is passed on (was 1 s: the follower keeps it for 3 s, so the relay dropped it before the follower gave up)
-static struct { uint32_t hash; int8_t pid; uint64_t since_ns, used_ns; } relay_own[256];
+#include "coop/owner_vote.h"
+typedef struct { uint32_t hash; int8_t pid; uint64_t since_ns, used_ns; OwnerVote vote; } RelayOwner;
+static RelayOwner relay_own[256];
 bool coop_net_set_enemy_generation(uint16_t generation) {
     pthread_mutex_lock(&lock);
     bool changed = enemy_generation != generation;
@@ -2593,7 +2669,9 @@ static int relay_owner(uint32_t hash, uint64_t now) {
         if (relay_own[i].hash == hash && relay_own[i].used_ns) { slot = i; break; }
         if (relay_own[i].used_ns < relay_own[old].used_ns) old = i;
     }
-    if (slot < 0) slot = old, relay_own[slot].hash = hash, relay_own[slot].pid = -1, relay_own[slot].since_ns = now;
+    if (slot < 0) slot = old;
+    if (relay_own[slot].hash != hash || !relay_own[slot].used_ns || now - relay_own[slot].used_ns > RELAY_FRESH_NS)
+        relay_own[slot] = (RelayOwner){.hash = hash, .pid = -1, .since_ns = now};
     relay_own[slot].used_ns = now;
     int cur = relay_own[slot].pid;
     // where it is: the current owner's position, else any guest's
@@ -2607,16 +2685,17 @@ static int relay_owner(uint32_t hash, uint64_t now) {
     int best = -1;
     float bd = 1e30f, cd = 1e30f;
     for (int L = 1; L < COOP_MAX_PLAYERS; L++) {
-        if (!link_on(L) || !link_loaded(L, hash, now)) continue;
-        float d = have_at && views[L].at_ns ? dist2_pos(at, views[L].st.pos) : 1e20f;
+        if (!link_on(L) || !link_loaded(L, hash, now) || !views[L].at_ns ||
+            now - views[L].at_ns > RELAY_FRESH_NS || !(views[L].st.flags & COOP_FLAG_IN_WORLD)) continue;
+        float d = have_at ? dist2_pos(at, views[L].st.pos) : 1e20f;
         if (d < bd) bd = d, best = L;
         if (L == cur) cd = d;
     }
-    bool cur_ok = cur > 0 && link_on(cur) && link_loaded(cur, hash, now);
-    int want = cur;
-    if (!cur_ok) want = best;
-    else if (best != cur && best > 0 && now - relay_own[slot].since_ns > RELAY_HOLD_NS && sqrtf(bd) + RELAY_MARGIN < sqrtf(cd))
-        want = best;
+    bool cur_ok = cd < 1e29f;
+    bool challenge = cur_ok && best != cur && best > 0 && now - relay_own[slot].since_ns > RELAY_HOLD_NS &&
+                     sqrtf(bd) + RELAY_MARGIN < sqrtf(cd);
+    bool confirmed = owner_confirm(&relay_own[slot].vote, challenge ? best : 0, challenge ? views[best].at_ns : 0);
+    int want = !cur_ok || confirmed ? best : cur;
     if (want != cur) relay_own[slot].pid = (int8_t)want, relay_own[slot].since_ns = now;
     return want;
 }
@@ -2645,42 +2724,51 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
     q->count = 0;
     bool pick = enemypick_on() && other_world_guest(g);
     int n_local = pick ? local_enemy_count : (local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
-    for (int pass = pick ? 0 : 1; pass < 2; pass++)
-    for (int i = 0; i < n_local && q->count < COOP_ENEMY_MAX; i++) {
-        CoopEnemyDamage o = local_enemies[i];
-        if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
-            int ow = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-            bool g_has = ow == g || link_loaded(g, o.hash, now);
-            if ((pass == 0) != g_has) continue;
-        }
-        int owner = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-        bool copy = (o.flags & COOP_ENEMY_COPY) != 0;
-        if (!owner && !copy && (o.flags & COOP_ENEMY_GUEST_RUNS)) owner = partner_pid;  // (no owner named: the partner)
-        o.flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY | COOP_ENEMY_GUEST_RUNS);
-        uint64_t sum = (uint64_t)o.damage + damage_sum(o.hash, g);
-        o.damage = sum > 1000000 ? 1000000 : (uint32_t)sum;
-        if (copy) {
-            // our copy of a guest's run-time enemy: to that guest as before; to the others as that guest's spawn
-            if (owner != g && owner > 0) {
-                int k = link_find(&wl[owner], o.hash);
-                o.flags |= COOP_ENEMY_SPAWNED;
-                if (k < 0 || !(wl[owner].en[k].flags & COOP_ENEMY_LOADED)) o.flags &= ~COOP_ENEMY_LOADED;
-                relay_pos(&o, owner, now);
+    // Include shared guest-only enemies before unrelated local entries.
+    // Otherwise a busy host can fill all 16 slots before naming their runner.
+    // In legacy mode keep local entries ahead of all relays.
+    for (int stage = 0; stage < 5 && q->count < COOP_ENEMY_MAX; stage++) {
+        int phase = !pick && (stage == 1 || stage == 2) ? 3 - stage : stage;
+        if (phase == 0 || phase == 2) {
+            if (!pick && phase == 0) continue;
+            int pass = phase == 0 ? 0 : 1;
+            for (int i = 0; i < n_local && q->count < COOP_ENEMY_MAX; i++) {
+                CoopEnemyDamage o = local_enemies[i];
+                if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
+                    int ow = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+                    bool g_has = ow == g || link_loaded(g, o.hash, now);
+                    if ((pass == 0) != g_has) continue;
+                }
+                int owner = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+                bool copy = (o.flags & COOP_ENEMY_COPY) != 0;
+                if (!owner && !copy && (o.flags & COOP_ENEMY_GUEST_RUNS)) owner = partner_pid;  // (no owner named: the partner)
+                o.flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY | COOP_ENEMY_GUEST_RUNS);
+                uint64_t sum = (uint64_t)o.damage + damage_sum(o.hash, g);
+                o.damage = sum > 1000000 ? 1000000 : (uint32_t)sum;
+                if (copy) {
+                    // our copy of a guest's run-time enemy: to that guest as before; to the others as that guest's spawn
+                    if (owner != g && owner > 0) {
+                        int k = link_find(&wl[owner], o.hash);
+                        o.flags |= COOP_ENEMY_SPAWNED;
+                        if (k < 0 || !(wl[owner].en[k].flags & COOP_ENEMY_LOADED)) o.flags &= ~COOP_ENEMY_LOADED;
+                        relay_pos(&o, owner, now);
+                    }
+                } else if (owner == g) {
+                    o.flags |= COOP_ENEMY_GUEST_RUNS;
+                } else if (owner > 0) {
+                    relay_pos(&o, owner, now);  // (another guest runs it: g's copy follows that one)
+                } else if (g != partner_pid && (o.flags & COOP_ENEMY_LOOK_PARTNER)) {
+                    if (o.flags & COOP_ENEMY_LOOK_PID) o.flags &= ~COOP_ENEMY_LOOK_PARTNER;  // (61: the id says who)
+                    else o.flags &= ~(COOP_ENEMY_LOOK | COOP_ENEMY_LOOK_PARTNER | COOP_ENEMY_LOOK_BATTLE);  // (it looks at our partner)
+                }
+                o.flags |= enemy_elem(o.hash, g, now);
+                q->e[q->count++] = o;
             }
-        } else if (owner == g) {
-            o.flags |= COOP_ENEMY_GUEST_RUNS;
-        } else if (owner > 0) {
-            relay_pos(&o, owner, now);  // (another guest runs it: g's copy follows that one)
-        } else if (g != partner_pid && (o.flags & COOP_ENEMY_LOOK_PARTNER)) {
-            if (o.flags & COOP_ENEMY_LOOK_PID) o.flags &= ~COOP_ENEMY_LOOK_PARTNER;  // (61: the id says who)
-            else o.flags &= ~(COOP_ENEMY_LOOK | COOP_ENEMY_LOOK_PARTNER | COOP_ENEMY_LOOK_BATTLE);  // (it looks at our partner)
+            continue;
         }
-        o.flags |= enemy_elem(o.hash, g, now);
-        q->e[q->count++] = o;
-    }
-    // Enemies only other guests report: those g has loaded first (whom to follow), then run-time enemies of another
-    // guest (g makes a copy), then damage totals.
-    for (int pass = 0; pass < 3; pass++)
+        int pass = phase == 1 ? 0 : phase - 2;
+        // Enemies only other guests report: those g has loaded first (whom to follow), then run-time enemies of another
+        // guest (g makes a copy), then damage totals.
         for (int L = 1; L < COOP_MAX_PLAYERS && q->count < COOP_ENEMY_MAX; L++) {
             if (L == g || !link_on(L)) continue;
             const WorldLink *w = &wl[L];
@@ -2706,6 +2794,7 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
                 q->e[q->count++] = o;
             }
         }
+    }
     // run-time enemies' names: every other packet, names of other guests' ones (from the ring) when there are any
     static int name_turn[COOP_MAX_PLAYERS];
     if (q->seq & 1) {
@@ -2999,6 +3088,7 @@ static void names_forget(int pid) {
 static void world_reset(void) {
     for (int L = 0; L < COOP_MAX_PLAYERS; L++) link_reset(L);  // (a restarted peer starts its totals from 0)
     for (int L = 0; L < COOP_MAX_PLAYERS; L++) ol[L].n = 0;
+    memset(relay_own, 0, sizeof relay_own);
     names_forget(-1);
     in_count = 0;  // (event ids start again at 1 for each pair of sessions)
 }
@@ -3008,6 +3098,8 @@ static void link_new_session(int pid) {
     for (int g = 1; g < COOP_MAX_PLAYERS; g++) others |= g != pid && link_world(g);
     if (!others) { world_reset(); return; }
     link_reset(pid);
+    for (int i = 0; i < 256; i++)
+        if (relay_own[i].pid == pid || relay_own[i].vote.pid == pid) relay_own[i] = (RelayOwner){0};
     names_forget(pid);
     ol[pid].n = 0;  // (59: every world guest's objects, its own table)
 }

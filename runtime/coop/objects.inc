@@ -90,49 +90,7 @@ static void rb_set_angvel(Cpu *c, uint64_t rb, const float v[3]) {
     guest_call(c, A_RB_SET_ANGVEL_D);
     *c = saved;
 }
-// (OBJANG) Angular velocity (world frame, rad/s) that turns quaternion a into b over dt seconds (x y z w): the
-// relative rotation dq = b * conj(a) gives axis and angle 2 atan2(|v|, w); clamped at 30 rad/s to ignore jumps.
-static void obj_angvel_from(const float a[4], const float b[4], double dt, float w[3]) {
-    w[0] = w[1] = w[2] = 0.0f;
-    if (!(dt > 0.001) || !isfinite(dt)) return;
-    float ax = a[0], ay = a[1], az = a[2], aw = a[3], bx = b[0], by = b[1], bz = b[2], bw = b[3];
-    float x = bw * (-ax) + bx * aw + by * (-az) - bz * (-ay);
-    float y = bw * (-ay) - bx * (-az) + by * aw + bz * (-ax);
-    float z = bw * (-az) + bx * (-ay) - by * (-ax) + bz * aw;
-    float ww = bw * aw + bx * ax + by * ay + bz * az;
-    if (ww < 0.0f) x = -x, y = -y, z = -z, ww = -ww;
-    float s = sqrtf(x * x + y * y + z * z);
-    if (!(s > 1e-6f) || !isfinite(s)) return;
-    float ang = 2.0f * atan2f(s, ww);
-    float k = ang / (s * (float)dt);
-    if (!(k > 0.0f) || !isfinite(k)) return;
-    if (ang / (float)dt > 30.0f) k = 30.0f / s;
-    w[0] = x * k, w[1] = y * k, w[2] = z * k;
-}
-// (OBJANG) Rotate q0 forward by the axis-angle w * lead (shortest arc) into out (normalised).
-static void obj_rot_lead(const float q0[4], const float w[3], float lead, float out[4]) {
-    float wm = sqrtf(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
-    float ang = wm * lead;
-    if (!(ang > 1e-5f) || !isfinite(ang)) {
-        memcpy(out, q0, 4 * sizeof(float));
-        return;
-    }
-    float ax = w[0] / wm, ay = w[1] / wm, az = w[2] / wm;
-    float s = sinf(ang * 0.5f), c = cosf(ang * 0.5f);
-    float dx = ax * s, dy = ay * s, dz = az * s, dw = c;
-    float qx = q0[0], qy = q0[1], qz = q0[2], qw = q0[3];
-    float x = dw * qx + dx * qw + dy * qz - dz * qy;
-    float y = dw * qy - dx * qz + dy * qw + dz * qx;
-    float z = dw * qz + dx * qy - dy * qx + dz * qw;
-    float ww = dw * qw - dx * qx - dy * qy - dz * qz;
-    float n2 = x * x + y * y + z * z + ww * ww;
-    if (!(n2 > 1e-8f) || !isfinite(n2)) {
-        memcpy(out, q0, 4 * sizeof(float));
-        return;
-    }
-    float inv = 1.0f / sqrtf(n2);
-    out[0] = x * inv, out[1] = y * inv, out[2] = z * inv, out[3] = ww * inv;
-}
+#include "object_motion.inc"
 // (2026-11-28, THROWFIX) Read the body's real linear velocity through MotionAccessor vtable +0x58 (verified in
 // FUN_71012d4c7c, the twin of A_RB_GET_ANGVEL 0x70012d4cc8).
 static bool rb_get_linvel(Cpu *c, uint64_t rb, float out[3]) {
@@ -184,11 +142,7 @@ static struct Obj {
     uint64_t last_ns, found_ns, moved_ns, changed_ns;
     float put[3];           // where we put it last frame (following)
     bool have_put;
-    // (OBJANG) the orientation of the last two received samples and the angular velocity estimated from them
-    float ro_prev_rot[4], ro_w[3];
-    uint64_t ro_rot_ns;
-    double ro_rot_age;
-    bool ro_rot_have;
+    ObjectMotion motion;
     bool matched;           // following: resting where they have it, and let go of
     // carried objects (protocol 30)
     bool carried;           // our player holds it overhead
@@ -1094,6 +1048,7 @@ static void objects_frame(Cpu *c) {
         }
     }
     bool host = coop_net_is_host();
+    int local_pid = coop_net_my_id();
     uint64_t frozen_actor = stasis_target(c);  // (what our Stasis holds now, 0: nothing)
     uint64_t mag_held = shrine_calm_on() ? obj_magnesis_held() : 0;  // (what our Magnesis holds now, 0: nothing)
     CoopObject out[COOP_OBJ_MAX];
@@ -1166,9 +1121,11 @@ static void objects_frame(Cpu *c) {
             objs[i--] = objs[--obj_n];
             continue;
         }
-        CoopObject ro;
+        CoopObject ro = {0};
         double age = 99;
-        bool have_ro = coop_net_remote_object(o->hash, &ro, &age);
+        uint64_t sample_ns = 0;
+        float delay = 0;
+        bool have_ro = coop_net_object_sample(o->hash, &ro, &age, &sample_ns, &delay);
         bool theirs = have_ro && age < OBJ_STALE_S && (ro.flags & COOP_OBJ_OWNED);
         objtrace_line(o, &ro, have_ro, age, now);
         bool settled = now - o->found_ns > OBJ_SETTLE_NS;
@@ -1243,14 +1200,15 @@ static void objects_frame(Cpu *c) {
             o->have_put = o->matched = false;
             LOG("[coop] objects: %s %u follows our maze tilt (claim %u)\n", o->name, o->hash, o->gen);
         }
-        // A newer claim of theirs wins (a tie: the host's) - not while our player holds it or our Stasis/Magnesis does.
+        // A newer claim of theirs wins (a tie: the lower player id) - not while our player holds it or our Stasis/Magnesis does.
         if (theirs && !holding && !frozen && !mag_holding && o->owner != 2 &&
-            (o->owner == 0 || ro.gen > o->gen || (ro.gen == o->gen && !host))) {
+            (o->owner == 0 || (int16_t)(ro.gen - o->gen) > 0 || (ro.gen == o->gen && ro.pid < local_pid))) {
             LOG("[coop] objects: %s %u is the other player's now (claim %u, player %u)\n", o->name, o->hash, ro.gen,
                 ro.pid);
             o->owner = 2, o->gen = ro.gen, o->opid = (int8_t)ro.pid, o->have_put = false, o->matched = false;
             o->changed_ns = now;
-        } else if (theirs && o->owner == 2 && ro.pid != (uint8_t)o->opid && (int16_t)(ro.gen - o->gen) >= 0) {
+        } else if (theirs && o->owner == 2 && (ro.pid != (uint8_t)o->opid || ro.gen != o->gen) &&
+                   (int16_t)(ro.gen - o->gen) >= 0) {
             // (59) More than two players: the copy we follow changed hands between two other players (a newer claim
             // of a third one): the same fresh start and calm period as any change of hands.
             LOG("[coop] objects: %s %u: player %d's -> player %u's now (claim %u)\n", o->name, o->hash, o->opid,
@@ -1429,7 +1387,7 @@ static void objects_frame(Cpu *c) {
             }
             if (want != o->river_held) o->river_held = want, o->have_put = o->matched = false;
             if (want) {
-                float lead = (float)(age < 0.1 ? age : 0.1), to[3], m[12];
+                float lead = object_lead((float)age, delay, ro.vel), to[3], m[12];
                 for (int k = 0; k < 3; k++) to[k] = ro.pos[k] + ro.vel[k] * lead;
                 if (LD32(o->rb + 0x68) & 0x80000) rb_fix(c, o->rb, false);  // (a fixed body ignores the move)
                 quat_mtx(ro.rot, to, m);
@@ -1439,6 +1397,8 @@ static void objects_frame(Cpu *c) {
                 o->driven_ns = now;
             }
         }
+        if (o->owner != 2 || !theirs || !o->have_put || o->parked || o->free_until_ns || o->frozen_there || o->river_held)
+            o->motion.sample = 0;
         if (o->parked || o->free_until_ns || o->frozen_there || o->river_held) {
             // (handled above)
         } else if (o->owner == 2) {
@@ -1510,41 +1470,20 @@ static void objects_frame(Cpu *c) {
                     *c = saved;
                 }
                 float to[3], m[12];
-                float lead = (float)(age < 0.1 ? age : 0.1);  // (a little ahead along its velocity)
                 float dvel[3] = {ro.vel[0], ro.vel[1], ro.vel[2]};
                 if (icechest_on() && !strncmp(o->name, "TBox_", 5)) {  // (ICECHEST) never drive a chest fast
                     float sp = dist3(dvel, zero);
                     if (now < o->ice_until_ns) memset(dvel, 0, sizeof dvel);
                     else if (sp > ICECHEST_VEL_MAX) for (int k = 0; k < 3; k++) dvel[k] *= ICECHEST_VEL_MAX / sp;
                 }
-                for (int k = 0; k < 3; k++) to[k] = ro.pos[k] + dvel[k] * lead;
-                // (OBJANG) estimate the angular velocity from the last two received orientations, lead the rotation
-                // by the packet age and give the body that angular velocity: a rolling / tumbling object spins
-                // smoothly between the 20 Hz poses instead of stepping. SAVAGEWIND_COOP_OBJANG=0: off.
-                float qlead[4];
+                float qlead[4], spin[3];
                 static int objang_c = -1;
                 bool objang = env_on("SAVAGEWIND_COOP_OBJANG", &objang_c);
-                if (objang) {
-                    bool newpkt = !o->ro_rot_have || age + 0.002 < o->ro_rot_age;
-                    if (newpkt) {
-                        o->ro_w[0] = o->ro_w[1] = o->ro_w[2] = 0.0f;
-                        if (o->ro_rot_have && o->ro_rot_ns && now > o->ro_rot_ns) {
-                            double rdt = (now - o->ro_rot_ns) / 1e9;
-                            if (rdt > 0.01 && rdt < 0.5) obj_angvel_from(o->ro_prev_rot, ro.rot, rdt, o->ro_w);
-                        }
-                        memcpy(o->ro_prev_rot, ro.rot, 16);
-                        o->ro_rot_ns = now;
-                        o->ro_rot_have = true;
-                    }
-                    o->ro_rot_age = age;
-                    obj_rot_lead(ro.rot, o->ro_w, (float)(age < 0.06 ? age : 0.06), qlead);
-                } else {
-                    memcpy(qlead, ro.rot, 16);
-                }
-                quat_mtx(qlead, to, m);
+                object_follow(&o->motion, &ro, sample_ns, now, (float)age, delay, dvel, to, qlead, spin);
+                quat_mtx(objang ? qlead : ro.rot, to, m);
                 rb_set_transform(c, o->rb, m);
                 rb_set_linvel(c, o->rb, dvel);
-                if (objang) rb_set_angvel(c, o->rb, o->ro_w);
+                if (objang) rb_set_angvel(c, o->rb, spin);
                 // (FPSFAIR) where it should be at our next frame: it moves along that velocity until then. The
                 // old fixed 1/30 assumed 30 fps (at 60 fps o->put was always one step ahead, at 30 one behind).
                 float fdt = o->driven_ns && now > o->driven_ns ? (float)((now - o->driven_ns) / 1e9) : 1.0f / 60.0f;
@@ -1600,7 +1539,9 @@ static void objects_frame(Cpu *c) {
             int t = owned[b]; owned[b] = owned[b - 1]; owned[b - 1] = t;
         }
     int fresh = 0;
-    while (fresh < on_ && now - objs[owned[fresh]].moved_ns < 2000000000ull && out_n < COOP_OBJ_MAX) {
+    // Keep a few rotating slots even when more than one packet of bodies moves.
+    int priority_limit = on_ > COOP_OBJ_MAX - out_n ? COOP_OBJ_MAX - 4 : COOP_OBJ_MAX;
+    while (fresh < on_ && now - objs[owned[fresh]].moved_ns < 2000000000ull && out_n < priority_limit) {
         struct Obj *o = &objs[owned[fresh++]];
         CoopObject e = {.hash = o->hash, .gen = o->gen, .flags = (uint8_t)(COOP_OBJ_OWNED | (o->carried ? COOP_OBJ_CARRIED : 0) | (o->stasis ? COOP_OBJ_STASIS : 0))};
         memcpy(e.pos, (void *)(uintptr_t)(o->body + 0x1a0), 12);
@@ -1613,6 +1554,7 @@ static void objects_frame(Cpu *c) {
         CoopObject e = {.hash = o->hash, .gen = o->gen, .flags = (uint8_t)(COOP_OBJ_OWNED | (o->carried ? COOP_OBJ_CARRIED : 0) | (o->stasis ? COOP_OBJ_STASIS : 0))};
         memcpy(e.pos, (void *)(uintptr_t)(o->body + 0x1a0), 12);
         memcpy(e.rot, (void *)(uintptr_t)(o->body + 0x1d0), 16);
+        if (now - o->moved_ns < 2000000000ull) memcpy(e.vel, o->vel, sizeof e.vel);
         out[out_n++] = e;
     }
     if (on_ > fresh) rr = (rr + 1) % (on_ - fresh);

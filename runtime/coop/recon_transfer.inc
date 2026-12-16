@@ -4,6 +4,21 @@ typedef struct {
 } ReconTransfer;
 static ReconTransfer recon_tx[COOP_MAX_PLAYERS];
 
+// Merge a missed local grant into this guest's replay range. Queue admission
+// verifies the session again and waits for the live backlog to drain first.
+static void recon_repair(const EvWorld *w, const uint64_t *missed) {
+    if (!recon_on()) return;
+    int i = recon_find(w->flag, crc_of(w->flag));
+    if (i < 0) return;
+    for (int pid = 1; pid < COOP_MAX_PLAYERS; pid++) {
+        if (!missed[pid]) continue;
+        ReconTransfer *t = &recon_tx[pid];
+        if (t->session != missed[pid]) *t = (ReconTransfer){.session = missed[pid], .cursor = i, .end = i + 1};
+        if (i < t->cursor) t->cursor = i;
+        if (i >= t->end) t->end = i + 1;
+    }
+}
+
 static void recon_req_ev(int origin) {
     if (!recon_on() || !coop_net_is_host() || origin <= 0 || origin >= COOP_MAX_PLAYERS) return;
     uint64_t session = coop_net_player_session(origin);
