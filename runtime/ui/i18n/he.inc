@@ -1796,7 +1796,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "ש
 T("Play on this PC: layout, controllers, sound.", "משחק במחשב זה: פריסה, בקרים, שמע.")
 T("Starts co-op with these settings.", "מתחיל קו-אופ עם הגדרות אלה.")
 T("Host address", "כתובת המארח")
-T("Join: the host's IP address or network name, no port. A: type it.", "הצטרפות: כתובת ה-IP או שם הרשת של המארח, בלי פורט. A: הקלדה.")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "הזינו כתובת IPv4 או שם מארח. אפשר להוסיף יציאת UDP.")
 T("Port", "פורט")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "פורט UDP. מארח: הפורט שאחרים משתמשים בו. הצטרפות: הפורט של המארח. A: הקלדה.")
 T("Open router port automatically", "פתיחת פורט בנתב אוטומטית")

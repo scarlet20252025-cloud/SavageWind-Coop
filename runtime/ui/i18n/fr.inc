@@ -1797,7 +1797,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "Pa
 T("Play on this PC: layout, controllers, sound.", "Jouer sur ce PC : disposition, manettes, son.")
 T("Starts co-op with these settings.", "Lance la coop avec ces réglages.")
 T("Host address", "Adresse de l'hôte")
-T("Join: the host's IP address or network name, no port. A: type it.", "Rejoindre : adresse IP ou nom réseau de l'hôte, sans port. A : saisir.")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "Saisissez l’adresse IPv4 ou le nom d’hôte, avec le port UDP si nécessaire.")
 T("Port", "Port")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "Port UDP. Héberger : celui utilisé par les autres. Rejoindre : celui de l'hôte. A : saisir.")
 T("Open router port automatically", "Ouvrir le port du routeur automatiquement")

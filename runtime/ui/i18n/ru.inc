@@ -1801,7 +1801,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "О
 T("Play on this PC: layout, controllers, sound.", "Игра на одном ПК: расположение, геймпады, звук.")
 T("Starts co-op with these settings.", "Запускает кооператив с этими настройками.")
 T("Host address", "Адрес хоста")
-T("Join: the host's IP address or network name, no port. A: type it.", "Войти: IP-адрес или сетевое имя хоста без порта. A: ввести.")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "Введите IPv4-адрес или имя хоста. При необходимости добавьте порт UDP.")
 T("Port", "Порт")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "Порт UDP. Хост: ваш порт для подключения. Войти: порт хоста. A: ввести.")
 T("Open router port automatically", "Автооткрытие порта роутера")

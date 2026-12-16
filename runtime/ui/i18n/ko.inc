@@ -1797,7 +1797,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "�
 T("Play on this PC: layout, controllers, sound.", "이 PC에서 함께 플레이: 화면 배치, 컨트롤러, 소리.")
 T("Starts co-op with these settings.", "이 설정으로 협동 플레이를 시작합니다.")
 T("Host address", "호스트 주소")
-T("Join: the host's IP address or network name, no port. A: type it.", "참가: 호스트의 IP 주소 또는 네트워크 이름(포트 제외). A: 입력.")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "호스트의 IPv4 주소 또는 호스트 이름을 입력하세요. UDP 포트도 지정할 수 있습니다.")
 T("Port", "포트")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "UDP 포트. 호스트: 다른 플레이어가 사용할 포트. 참가: 호스트의 포트. A: 입력.")
 T("Open router port automatically", "공유기 포트 자동 열기")

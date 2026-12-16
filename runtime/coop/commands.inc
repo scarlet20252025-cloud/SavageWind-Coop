@@ -1520,6 +1520,27 @@ RT_ON_RESET(coop_reset) {
     getdemo_dlg_mem = 0;
     world_mem = 0;
     world_reset();
+    // A reboot can reuse a guest address while retaining the room session.
+    // Forget old handles without dereferencing them. Request the host journal
+    // again, but keep the host's own journal for players who reconnect.
+    progress_room_reset();
+    recon_requested = recon_requester = 0;
+    sw_n = sw_area = 0;
+    memset(sw_remote, 0, sizeof sw_remote);
+    memset(sw_hits_in, 0, sizeof sw_hits_in);
+    memset(&col, 0, sizeof col);
+    memset(&hcol, 0, sizeof hcol);
+    beam_keys = aimsrc_scan_ns = 0;
+    beam_seen_n = shot_done_n = 0;
+    memset(beam_seen_ids, 0, sizeof beam_seen_ids);
+    memset(beam_replica, 0, sizeof beam_replica);
+    memset(beam_foe_sent, 0, sizeof beam_foe_sent);
+    memset(bflight, 0, sizeof bflight);
+    memset(aimsrc, 0, sizeof aimsrc);
+    memset(lview, 0, sizeof lview);
+    memset(fshots, 0, sizeof fshots);
+    memset(shot_done_ids, 0, sizeof shot_done_ids);
+    memset(shot_pup, 0, sizeof shot_pup);
     fruit_reset();
     gate_n = 0;
     shrine_boarded.hash = 0;

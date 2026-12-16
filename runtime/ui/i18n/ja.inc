@@ -1797,7 +1797,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "�
 T("Play on this PC: layout, controllers, sound.", "このPCで一緒にプレイ：画面配置、コントローラー、音声。")
 T("Starts co-op with these settings.", "この設定で協力プレイを開始します。")
 T("Host address", "ホストのアドレス")
-T("Join: the host's IP address or network name, no port. A: type it.", "参加：ホストのIPアドレスまたはネットワーク名（ポート不要）。A：入力。")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "ホストのIPv4アドレスまたはホスト名を入力してください。UDPポートも指定できます。")
 T("Port", "ポート")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "UDPポート。ホスト：他の人が使うポート。参加：ホストのポート。A：入力。")
 T("Open router port automatically", "ルーターのポートを自動で開く")

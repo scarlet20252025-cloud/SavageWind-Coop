@@ -1775,3 +1775,5 @@ T("Couldn't finish: %s", "Tamamlanamadı: %s")
 T("Install sets up SWMM+ first, the mod manager that installs the packs; then Configuration opens again and you press Install once more.", "Yükle önce paketleri yükleyen mod yöneticisi SWMM+'ı kurar; ardından Yapılandırma yeniden açılır ve Yükle'ye bir kez daha basarsınız.")
 T("SWMM+'s mods are off on the Mods page, so Play doesn't load the pack.", "SWMM+'ın modları Modlar sayfasında kapalı, bu yüzden Oyna paketi yüklemez.")
 T("Downloaded from the author's GameBanana page and converted on your PC by SWMM+: nothing of them comes with Savage Wind. Licence: CC BY-NC-ND 4.0.", "Yazarın GameBanana sayfasından indirilir ve SWMM+ tarafından bilgisayarınızda dönüştürülür: hiçbiri Savage Wind ile gelmez. Lisans: CC BY-NC-ND 4.0.")
+
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "Sunucunun IPv4 adresini veya ana bilgisayar adını girin. Sonuna UDP bağlantı noktası ekleyebilirsiniz.")

@@ -25,11 +25,11 @@ static void recon_req_ev(int origin) {
     if (session) recon_tx[origin] = (ReconTransfer){.session = session, .end = recon_n};
 }
 
+static uint64_t recon_requested, recon_requester;
 static void recon_frame(Cpu *c, uint64_t now) {
     (void)c;
-    static uint64_t requested, requester;
     if (!recon_on() || !coop_net_on()) {
-        requested = 0;
+        recon_requested = 0;
         memset(recon_tx, 0, sizeof recon_tx);
         return;
     }
@@ -37,15 +37,15 @@ static void recon_frame(Cpu *c, uint64_t now) {
         // Other guests joining do not invalidate our copy.
         uint64_t ours, host;
         if (!(coop_net_world_players(5.0) & 1) || !coop_net_dish_session(0, &ours, &host)) {
-            requested = 0;
+            recon_requested = 0;
             return;
         }
         static const uint8_t empty = 0;
-        if (host && (host != requested || ours != requester) && local_in_world() &&
-            coop_net_send_event(COOP_EV_WORLD_REQ, &empty, 0)) requested = host, requester = ours;
+        if (host && (host != recon_requested || ours != recon_requester) && local_in_world() &&
+            coop_net_send_event(COOP_EV_WORLD_REQ, &empty, 0)) recon_requested = host, recon_requester = ours;
         return;
     }
-    requested = 0;
+    recon_requested = 0;
     for (int pid = 1; pid < COOP_MAX_PLAYERS; pid++) {
         ReconTransfer *t = &recon_tx[pid];
         if (!t->session || now < t->next_ns) continue;

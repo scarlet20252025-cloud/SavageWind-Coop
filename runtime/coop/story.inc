@@ -321,7 +321,12 @@ static struct { char flow[48], entry[48]; uint32_t area; uint64_t at; } story_do
 static struct { char flow[48], entry[48]; uint64_t at; } story_mine;  // the event we started for them (not sent back)
 static void story_ack(const char *flow, const char *entry, bool started);
 static bool beast_join_quiet(void);  // (coop/beast.inc)
+static uint64_t story_last_event, story_call_event;
+static uint32_t story_call_depth;
 static void story_reset_room(void) {
+    story_last_event = story_call_event = story_call_depth = 0;
+    story_busy_until = 0;
+    evt_req.on = false;
     memset(story_matrix, 0, sizeof story_matrix);
     memset(&story_in, 0, sizeof story_in);
     story_count = 0;
@@ -404,12 +409,10 @@ static bool calldemo_current(uint64_t ev, char flow[48], char entry[48]) {
 // (Probe 2026-11-13, a probe: L is the event object itself - Demo344_1 calling Demo120_0 read "depth 1
 // index 1: Demo120_0 / Demo120_0" while it played.) Returns true (with its names) when a called cutscene starts.
 static bool calldemo_watch(uint64_t ev, char flow[48], char entry[48]) {
-    static uint64_t w_ev;
-    static uint32_t w_depth;
-    if (ev != w_ev) w_ev = ev, w_depth = 0;
+    if (ev != story_call_event) story_call_event = ev, story_call_depth = 0;
     if (!calldemo_shape(ev)) return false;
-    uint32_t depth = LD32(ev + 0x1f0), was = w_depth;
-    w_depth = depth;
+    uint32_t depth = LD32(ev + 0x1f0), was = story_call_depth;
+    story_call_depth = depth;
     if (depth <= was) return false;  // (no new call: the same, or one ended)
     uint8_t idx = LD8(ev + 0x1e8 + depth);
     if (idx >= LD32(ev + 8)) return false;
@@ -477,7 +480,6 @@ static void story_frame(Cpu *c) {
     if (!story_on()) return;
     uint64_t now = plat_now_ns();
     uint64_t mgr = g_site.event_mgr ? LD64(g_site.event_mgr) : 0, ev = in_guest(mgr) ? LD64(mgr + 0x1d2b8) : 0;
-    static uint64_t last_ev;
     char area[96];
     uint32_t here = local_area(area, sizeof area);
     {  // (2026-11-13 RE) log every change of the running event or of its names (a talk's Demo_CallDemo: same event?)
@@ -490,8 +492,8 @@ static void story_frame(Cpu *c) {
             w_ev = ev, memcpy(w_f, f, sizeof w_f), memcpy(w_e, en, sizeof w_e);
         }
     }
-    if (ev != last_ev) {  // an event started here
-        last_ev = ev;
+    if (ev != story_last_event) {  // an event started here
+        story_last_event = ev;
         char flow[48], entry[48];
         if (in_guest(ev) && text_at(LD64(ev + 0x68), flow, sizeof flow) && text_at(LD64(ev + 0xc0), entry, sizeof entry))
         {

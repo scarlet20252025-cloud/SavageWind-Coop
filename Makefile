@@ -327,7 +327,9 @@ $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	$(CC) $(RTFLAGS) $(RUNTIME_OPTFLAGS) -c $< -o $@
 
 # runtime/coop.c is one translation unit cut into parts (runtime/coop/*.inc, included in order)
-$(B)/rt/coop.o: $(wildcard runtime/coop/*.inc)
+$(B)/rt/coop.o: $(wildcard runtime/coop/*.inc runtime/coop/*.h)
+$(B)/rt/coop_net.o: runtime/coop/kill_probe.h runtime/coop/owner_vote.h runtime/coop/direct_address.h
+$(B)/rt/ui/coop_menu.o: runtime/coop/direct_address.h
 
 # SMAA (third_party/smaa, MIT): the reference shader as a C string for runtime/nvn/smaa_data.c (both backends build
 # their passes from it); the non-ASCII bytes in its comments become '?', and its CRLF line ends plain LF (a CR left in

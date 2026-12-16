@@ -1797,7 +1797,7 @@ T("Talk with nearby players: on/off, talk mode, range, volume, microphone.", "�
 T("Play on this PC: layout, controllers, sound.", "เล่นบนพีซีเครื่องนี้: รูปแบบหน้าจอ คอนโทรลเลอร์ เสียง")
 T("Starts co-op with these settings.", "เริ่มโหมดโคออปด้วยการตั้งค่านี้")
 T("Host address", "ที่อยู่โฮสต์")
-T("Join: the host's IP address or network name, no port. A: type it.", "เข้าร่วม: ที่อยู่ IP หรือชื่อเครือข่ายของโฮสต์ ไม่ต้องใส่พอร์ต กด A เพื่อพิมพ์")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "ป้อนที่อยู่ IPv4 หรือชื่อโฮสต์ โดยระบุพอร์ต UDP ต่อท้ายได้")
 T("Port", "พอร์ต")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "พอร์ต UDP โฮสต์: พอร์ตที่คนอื่นใช้เชื่อมต่อ เข้าร่วม: พอร์ตของโฮสต์ กด A เพื่อพิมพ์")
 T("Open router port automatically", "เปิดพอร์ตเราเตอร์อัตโนมัติ")

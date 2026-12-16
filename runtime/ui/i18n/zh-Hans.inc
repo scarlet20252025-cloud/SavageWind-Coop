@@ -1810,7 +1810,7 @@ T("Play on this PC: layout, controllers, sound.", "在同一台电脑上分屏�
 T("Starts co-op with these settings.", "使用这些设置开始联机。")
 T("Start", "开始")
 T("Host address", "房主地址")
-T("Join: the host's IP address or network name, no port. A: type it.", "加入房间时，按 A 输入房主的 IP 地址或主机名，不要填写端口号。")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "输入房主的 IPv4 地址或主机名，可在末尾加上 UDP 端口。")
 T("Port", "端口")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "按 A 输入 UDP 端口号。创建房间时设置供其他玩家连接的端口，加入房间时填写房主提供的端口。")
 T("Open router port automatically", "自动打开路由器端口")

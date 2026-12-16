@@ -1679,6 +1679,16 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
         for (int k = 0; k < its_n; k++) world_event(c, EV_ITEM, (const uint8_t *)&its[k], (int)sizeof its[k]);
     }
 }
+static void progress_room_reset(void) {
+    reward_reset();
+    plateau_reset();
+    world_pend_n = menu_share_n = 0;
+    menu_share_calm_ns = 0;
+    memset(&orb_wait, 0, sizeof orb_wait);
+    memset(&orb_enter, 0, sizeof orb_enter);
+    korok_hold_reset();
+    story_reset_room();
+}
 static void world_frame(Cpu *c) {
     static uint64_t next_ns, named_ns;
     // The game thread survives leaving and joining another room. Never
@@ -1687,14 +1697,7 @@ static void world_frame(Cpu *c) {
     uint64_t ours = 0, host = 0;
     coop_net_dish_session(0, &ours, &host);
     if (ours && (ours != reward_local || (host && reward_host && host != reward_host))) {
-        reward_reset();
-        plateau_reset();
-        world_pend_n = menu_share_n = 0;
-        menu_share_calm_ns = 0;
-        memset(&orb_wait, 0, sizeof orb_wait);
-        memset(&orb_enter, 0, sizeof orb_enter);
-        korok_hold_reset();
-        story_reset_room();
+        progress_room_reset();
         reward_local = ours;
         reward_host = host;
     }

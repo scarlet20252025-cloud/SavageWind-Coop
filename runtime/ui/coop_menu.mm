@@ -107,7 +107,7 @@ const CoopMenuRow k_rows[] = {
     {R_STEAM_HOST, COOP_PAGE_ONLINE, COOP_ROW_CHOICE, "Steam host",
      "Join: your Steam friends hosting Savage Wind co-op now. Left / right: pick one."},
     {R_HOST, COOP_PAGE_ONLINE, COOP_ROW_BUTTON, "Host address",
-     "Join: the host's IP address or network name, no port. A: type it."},
+     "Enter the host IPv4 address or hostname, optionally followed by a UDP port."},
     {R_PORT, COOP_PAGE_ONLINE, COOP_ROW_BUTTON, "Port",
      "UDP port. Host: the one others use. Join: the host's. A: type it."},
     {R_UPNP, COOP_PAGE_ONLINE, COOP_ROW_TOGGLE, "Open router port automatically",
@@ -1363,7 +1363,7 @@ extern "C" int coop_menu_press(int id) {
         {
             int p = port();
             if (!direct_address(t, g_settings.coop_host, sizeof g_settings.coop_host, &p)) {
-                snprintf(g_error, sizeof g_error, "Use IPv4 or hostname[:port] (UDP)");
+                snprintf(g_error, sizeof g_error, "%s", tr("Enter the host IPv4 address or hostname, optionally followed by a UDP port."));
                 return COOP_PRESS_REDRAW;
             }
             g_settings.coop_port = p;
@@ -1579,7 +1579,7 @@ static void draw_coop_row(int id, bool &need_setup) {
         if (opt_text(title, direct_buf, sizeof direct_buf, "(not set)", desc)) {
             int p = port();
             if (!direct_address(direct_buf, g_settings.coop_host, sizeof g_settings.coop_host, &p)) {
-                snprintf(g_error, sizeof g_error, "Use IPv4 or hostname[:port] (UDP)");
+                snprintf(g_error, sizeof g_error, "%s", tr("Enter the host IPv4 address or hostname, optionally followed by a UDP port."));
                 ImGui::PopID();
                 return;
             }

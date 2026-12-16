@@ -1810,7 +1810,7 @@ T("Play on this PC: layout, controllers, sound.", "在同一台電腦上分割�
 T("Starts co-op with these settings.", "使用這些設定開始連線。")
 T("Start", "開始")
 T("Host address", "房主位址")
-T("Join: the host's IP address or network name, no port. A: type it.", "加入房間時，按 A 輸入房主的 IP 位址或主機名稱，不要填入連接埠號碼。")
+T("Enter the host IPv4 address or hostname, optionally followed by a UDP port.", "輸入房主的 IPv4 位址或主機名稱，可在末尾加上 UDP 連接埠。")
 T("Port", "連接埠")
 T("UDP port. Host: the one others use. Join: the host's. A: type it.", "按 A 輸入 UDP 連接埠號碼。建立房間時設定供其他玩家連線的連接埠，加入房間時填入房主提供的連接埠。")
 T("Open router port automatically", "自動開啟路由器連接埠")
