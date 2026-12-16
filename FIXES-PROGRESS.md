@@ -1,5 +1,7 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+> **当前状态（2026-12-16 21:40）**：最终版本 = 0.6.6 + 全部修复 + RECON + Motion，build 16（exe SHA-256 `2da5c8fb…`），分支 `fix/coop-sync-0.6.6`（HEAD `7279388`）已推送到 origin 的 `fix/coop-sync-0.6.6` 与 `main`；详细设计与逐项校验以 `VERIFICATION.md` 与 `HANDOVER.md` 为准（下方"待办清单"中多条已在 build 3–16 落实，仅作历史记录）。
+
 > **校验**：28 项修复已逐项校验（见 `VERIFICATION.md`）：发现并修正 7 处问题（V1–V7），最终构建 build 10（SHA `7113c8b9…`）。
 > **上游 0.6.5 已发布**（2026-12-15 17:28 UTC，协议仍 126）：启动器启动时会弹更新询问，**点 Update 会覆盖掉本构建**；请点 Not now / Skip this version，或另行把修复 rebase 到 0.6.5。
 
