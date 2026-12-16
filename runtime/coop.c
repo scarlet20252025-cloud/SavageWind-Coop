@@ -592,11 +592,11 @@ static void local_aim(Cpu *c, uint64_t pa, CoopState *s);  // (coop/aim.inc, cal
 struct RemoteAv { uint64_t actor; int pid; bool partner, fresh; CoopState rs; };
 static struct RemoteAv rav[COOP_MAX_PLAYERS];
 static int rav_n;
+#include "coop/avatar_motion.inc"
 // (coop-multi) Function-local statics of the avatar's receive path that hold per-avatar state, moved here so that
 // coop/multi.inc can swap them with the rest of an avatar's state (one avatar per extra player).
 static struct {
-    uint64_t avatar_last_ns;                                        // avatar_frame
-    float lead_y, lead_vy; uint64_t lead_ns; bool lead_have;        // avatar_frame (vertical lead, 2026-11-21)
+    AvatarMotion motion;
     bool uw_zeroed[1 + COOP_ARMOR_SLOTS]; uint64_t uw_was[1 + COOP_ARMOR_SLOTS];  // astree_upper_weight
     bool ha_set[1 + COOP_ARMOR_SLOTS]; uint64_t ha_was[1 + COOP_ARMOR_SLOTS];     // astree_horse_aim
     float ha_w01_was[1 + COOP_ARMOR_SLOTS];

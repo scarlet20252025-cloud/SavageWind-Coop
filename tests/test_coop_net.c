@@ -1213,12 +1213,46 @@ static int events_main(void) {
 // `test_coop_net multi` (protocol 56): a host with two guests. Player ids, the partner role, relay of a guest's state /
 // tree to the other guest with its id, world data only from the partner, per-player views, the partner hand-over.
 // `test_coop_net multi-guest`: a guest told it is an extra player: no partner, views by origin, no events.
+// Mock peers receive both regular and automatically fragmented UDP packets.
+// Keep partial messages separate across sockets and accept either arrival order.
+static int mock_payload(SOCKET s, unsigned char *wire, int n) {
+    n = tag_check(wire, n);
+    if (n < (int)sizeof(CoopFragHdr)) return n;
+    CoopFragHdr h;
+    memcpy(&h, wire, sizeof h);
+    if (h.magic != COOP_FRAG_MAGIC) return n;
+    assert(h.version == COOP_VERSION && h.part_cnt == 2 && h.part_idx < 2 && h.total_len <= MAX_DATAGRAM);
+    int half = (h.total_len + 1) / 2;
+    assert(h.chunk_len == (h.part_idx ? h.total_len - half : half) && n == (int)sizeof h + h.chunk_len);
+    static struct Partial {
+        SOCKET socket;
+        uint32_t id;
+        int mask, size;
+        unsigned char bytes[MAX_DATAGRAM];
+    } parts[16];
+    static unsigned next;
+    struct Partial *part = NULL;
+    for (int i = 0; i < 16; i++)
+        if (parts[i].mask && parts[i].socket == s && parts[i].id == h.msg_id) part = &parts[i];
+    if (!part) {
+        part = &parts[next++ % 16];
+        *part = (struct Partial){.socket = s, .id = h.msg_id, .size = h.total_len};
+    }
+    assert(part->size == h.total_len);
+    memcpy(part->bytes + h.part_idx * half, wire + sizeof h, h.chunk_len);
+    part->mask |= 1 << h.part_idx;
+    if (part->mask != 3) return 0;
+    memcpy(wire, part->bytes, part->size);
+    part->mask = 0;
+    return part->size;
+}
+
 static int recv_kind(SOCKET s, void *out, int size, uint32_t magic, int (*want)(const void *)) {
     for (int tries = 0; tries < 60; tries++) {
         unsigned char wire[MAX_DATAGRAM + COOP_TAG + 1];
         DWORD tmo = 200; setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char *)&tmo,sizeof tmo);
         int n = recv(s,(char *)wire,sizeof wire,0);
-        if (n > 0) n = tag_check(wire,n);
+        if (n > 0) n = mock_payload(s,wire,n);
         uint32_t m; if (n >= 4) memcpy(&m,wire,4);
         if (n == size && m == magic) { memcpy(out,wire,(size_t)size); if (!want || want(out)) return 1; }
     }
@@ -1259,6 +1293,8 @@ static int multi_main(void) {
            r.pos[0]==1 && (r.players&3)==3);
     assert(recv_kind(gb,&r,sizeof r,COOP_MAGIC,from_host) && r.your_id==2 && r.role==0 && r.echo==202 && r.pos[0]==1);
     // B's state is relayed to A with B's id and seq, as from the host (session) to A (echo); A's to B likewise
+    // Changing area makes this a far relay. Wait out the rate limit for the previous sample.
+    Sleep(120);
     b.seq=2; b.pos[0]=223; b.area=7; b.flags=COOP_FLAG_IN_WORLD | COOP_FLAG_MAGBEAM;
     b.magbeam_tip[0]=229.5f;
     b.stasisfx=(CoopStasisFx){.hash=830217036, .serial=7, .foe_ticks=45, .direction={0,0,-127}, .charge=25,
@@ -1538,7 +1574,10 @@ static int rejoin_main(void) {
     return 0;
 }
 
+#include "test_coop_sync.inc"
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "sync")) return sync_main();
     _putenv("SAVAGEWIND_COOP_BIND=127.0.0.1");
     if (argc > 1 && !strcmp(argv[1], "rejoin")) return rejoin_main();
     if (argc > 1 && !strcmp(argv[1], "upnp")) return upnp_main();

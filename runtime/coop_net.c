@@ -1022,10 +1022,15 @@ bool coop_net_remote_horse(CoopHorse *out, double *age_s) {
 }
 
 bool coop_net_get_remote(CoopState *out, double *age_s) {
+    return coop_net_remote_sample(out, age_s, NULL);
+}
+
+bool coop_net_remote_sample(CoopState *out, double *age_s, uint64_t *received_ns) {
     pthread_mutex_lock(&lock);
     PlayerView *v = view_cur();
     bool ok = v && v->at_ns != 0;
     if (ok) {
+        if (received_ns) *received_ns = v->at_ns;
         *out = v->st;
         if (age_s) *age_s = age_of(v->at_ns);
     }
@@ -1279,6 +1284,20 @@ static bool dish_recv_ok(int origin, uint16_t type, const void *data, int len) {
     return to == local_session && to_pid == my_id && from_pid == origin && (!from_s || from == from_s);
 }
 
+// Reserve a complete record under one lock, leaving room for live events.
+bool coop_net_queue_replay(int pid, uint64_t session, const EvWorld *world, const EvItem *items, int count) {
+    if (!world || count < 0 || count > 8 || (count && !items)) return false;
+    pthread_mutex_lock(&lock);
+    bool ok = host_mode && link_world(pid) && conn[pid].session == session &&
+              wl[pid].out_count + 1 + count <= EVENT_QUEUE / 4;
+    if (ok) {
+        link_push(pid, COOP_EV_WORLD_REPLAY, world, sizeof *world, 0);
+        for (int i = 0; i < count; i++) link_push(pid, COOP_EV_ITEM, &items[i], sizeof *items, 0);
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
 bool coop_net_send_event(uint16_t type, const void *data, int len) {
     if (len < 0 || len > COOP_EVENT_DATA || type > 0xff) return false;
     if (dish_type(type) || shrine_type(type)) return false;  // addressed to one player
@@ -1355,6 +1374,9 @@ static void take_events(int L, const CoopEventPacket *p) {
         int target = host_mode ? e->type >> 8 : 0;  // (60) a guest's event for another player only: passed on
         const uint8_t *payload = e->data;
         uint8_t stamped[COOP_EVENT_DATA];  // (DISHINV) a dish offer passed on, the receiver's session filled in
+        // Requests terminate at the host. Only its own journal can force replay.
+        if (type == COOP_EV_WORLD_REQ && (!host_mode || target || e->len)) continue;
+        if (type == COOP_EV_WORLD_REPLAY && (host_mode || (e->type >> 8) || e->len != sizeof(EvWorld))) continue;
         if (dish_type(type)) {
             if (target) {
                 memcpy(stamped, e->data, COOP_EVENT_DATA);
@@ -1382,7 +1404,7 @@ static void take_events(int L, const CoopEventPacket *p) {
         int origin = host_mode ? L : e->type >> 8;  // (a guest: the host names the player it relays)
         if (origin >= COOP_MAX_PLAYERS || (!host_mode && origin == my_id && my_id > 0)) continue;
         if (host_mode && L != partner_pid && type == EV_NUM_OBJ && !multiworld_on()) continue;  // (objects: the partner's only)
-        bool broadcast = host_mode && !ev_pairwise(type, e->data, e->len);
+        bool broadcast = host_mode && type != COOP_EV_WORLD_REQ && !ev_pairwise(type, e->data, e->len);
         if (broadcast) {
             // (RELAYACK) every world guest that will get a copy must have room before this event is taken: a full
             // queue would otherwise drop the copy for that guest although the event was acknowledged here.
@@ -4053,15 +4075,19 @@ static void send_local(uint32_t *seq) {
     ep.magic = COOP_ENEMY_MAGIC; ep.version = COOP_VERSION; ep.seq = *seq;
     ep.generation = enemy_generation;
     ep.session = local_session; ep.echo = peer_session;
-    ep.count = (uint8_t)(local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
-    ep.hour = local_hour;
-    memcpy(ep.e, local_enemies, sizeof ep.e);
-    memcpy(ep.names, local_names, sizeof ep.names);
-    if (host_mode && partner_pid > 0) build_enemies_for(partner_pid, &ep, now_ns);  // (58: the others' damage added...)
-    else for (int i = 0; i < ep.count; i++) ep.e[i].flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY);
+    // Urgent animation flushes only send state, tree and pose. Avoid building world
+    // packets under the lock, and never consume one-shot fauna updates on these ticks.
+    if (!send_light) {
+        ep.count = (uint8_t)(local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
+        ep.hour = local_hour;
+        memcpy(ep.e, local_enemies, sizeof ep.e);
+        memcpy(ep.names, local_names, sizeof ep.names);
+        if (host_mode && partner_pid > 0) build_enemies_for(partner_pid, &ep, now_ns);  // (58: the others' damage added...)
+        else for (int i = 0; i < ep.count; i++) ep.e[i].flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY);
+    }
     CoopEventPacket vp = {0};
     bool send_events = false;
-    if (self_link >= 0) {
+    if (!send_light && self_link >= 0) {
         WorldLink *w = &wl[self_link];
         vp.magic = COOP_EVENT_MAGIC; vp.version = COOP_VERSION; vp.ack = w->in_last;
         vp.session = local_session; vp.echo = peer_session;
@@ -4076,13 +4102,13 @@ static void send_local(uint32_t *seq) {
         op[k].magic = COOP_OBJ_MAGIC; op[k].version = COOP_VERSION; op[k].seq = *seq;
         op[k].session = local_session; op[k].echo = peer_session;
     }
-    if (host_mode && partner_pid > 0) {
+    if (!send_light && host_mode && partner_pid > 0) {
         CoopObject all[2 * COOP_OBJ_MAX];
         int n = build_objects_for(partner_pid, all, 2 * COOP_OBJ_MAX, now_ns);
         op[0].count = (uint8_t)(n < COOP_OBJ_MAX ? n : COOP_OBJ_MAX), op[1].count = (uint8_t)(n - op[0].count);
         memcpy(op[0].o, all, sizeof *all * op[0].count);
         memcpy(op[1].o, all + op[0].count, sizeof *all * op[1].count);
-    } else {
+    } else if (!send_light) {
         op[0].count = (uint8_t)local_object_count;
         memcpy(op[0].o, local_objects, sizeof *op[0].o * op[0].count);
     }
@@ -4105,7 +4131,7 @@ static void send_local(uint32_t *seq) {
     bool tree_ok = local_astree_set && coop_astree_ok(&ap.t), pose_ok = local_pose_set && coop_pose_ok(&rp.pose);
     CoopFaunaPacket fp = {0};  // (80) the host's small animals: to the partner, once per new set
     int fpid = host_mode ? partner_pid : -1;
-    bool send_fauna = fpid > 0 && local_fauna_pending[fpid] && peer_session && coop_fauna_ok(&local_fauna[fpid]);
+    bool send_fauna = !send_light && send && world && fpid > 0 && local_fauna_pending[fpid] && peer_session && coop_fauna_ok(&local_fauna[fpid]);
     if (send_fauna) {
         fp.magic = COOP_FAUNA_MAGIC; fp.version = COOP_VERSION; fp.seq = ++local_fauna_seq[fpid];
         fp.session = local_session; fp.echo = peer_session;
@@ -4123,6 +4149,7 @@ static void send_local(uint32_t *seq) {
             if (g == partner_pid || !conn_recent(g, now_ns)) continue;
             typeof(extra[0]) *x = &extra[extras++];
             x->to = conn[g].addr, x->echo = conn[g].session, x->pid = (uint8_t)g, x->world = link_world(g);
+            if (send_light) continue;
             memset(&x->e, 0, sizeof x->e);
             x->e.magic = COOP_ENEMY_MAGIC; x->e.version = COOP_VERSION; x->e.seq = *seq;
             x->e.session = local_session; x->e.echo = x->echo; x->e.hour = ep.hour;

@@ -736,7 +736,7 @@ static struct {
     uint8_t tries;          // (RECON) force replay attempts rejected so far (e.g. a quest minigame runs here)
 } world_pend[WORLDPEND_MAX];
 static int world_pend_n;
-static int world_pend_cur = -1;  // the pending entry the following EV_ITEM events belong to
+#include "pending_routes.inc"
 static bool world_pend_replay;
 static bool world_force_apply;   // (RECON) applying a journal replay: bypass the area / distance rule
 static bool world_pend_add_ex(const EvWorld *w, uint64_t now, bool force) {
@@ -763,6 +763,8 @@ static bool world_pend_add_ex(const EvWorld *w, uint64_t now, bool force) {
         memset(&world_pend[k], 0, sizeof world_pend[k]);
         world_pend[k].w = *w, world_pend[k].at_ns = now, world_pend[k].force = force;
     }
+    pending_remove(k, k);  // overwrite or refresh invalidates the previous owner's item stream
+    world_pend[k].tries = 0;
     world_pend[k].last_ns = now;
     world_pend_cur = k;
     return true;
@@ -1177,13 +1179,13 @@ static void dish_event(uint16_t type, const uint8_t *data, int len, int origin);
 // (RECON) receive half: the host's journal entry (EvWorld); applied now when in the world & flag off, otherwise
 // queued (world_pend force) for when the world is back.
 static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
+    world_pend_cur = -1;
+    peer_world_taken = peer_world_chest = false;
     if (!recon_on() || len != (int)sizeof(EvWorld)) return;
     EvWorld w;
     memcpy(&w, data, sizeof w);
     w.flag[sizeof w.flag - 1] = 0;
     if (!w.flag[0]) return;
-    world_pend_cur = -1;
-    peer_world_taken = false;
     if (local_in_world() && gdt_get_bool(w.flag) != 1) {
         world_force_apply = true, world_pend_replay = true;
         world_event(c, EV_WORLD, data, len);
@@ -1202,85 +1204,7 @@ static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
     }
     // flag already set, or queued: the following EV_ITEMs are dropped / go into the pending entry
 }
-static bool recon_sending, recon_req_again;
-static int recon_send_i, recon_send_item;
-static bool recon_world_sent;
-static uint64_t recon_next_ns;
-static void recon_req_ev(int origin) {  // host: a guest asked for the journal snapshot
-    if (!recon_on() || !coop_net_is_host()) return;
-    if (recon_sending) {  // (VERIFY) another guest asked while a snapshot is going out: repeat it after this one
-        recon_req_again = true;
-        LOG("[coop] recon: player %d asked for the shared state: will resend after the current snapshot\n", origin);
-        return;
-    }
-    recon_sending = true, recon_send_i = 0, recon_send_item = 0, recon_world_sent = false, recon_next_ns = 0;
-    LOG("[coop] recon: player %d asked for the shared state: sending %d journal entries\n", origin, recon_n);
-}
-static void recon_frame(Cpu *c, uint64_t now) {
-    (void)c;
-    if (!recon_on() || !coop_net_on()) return;
-    uint32_t m = coop_net_world_players(5.0);
-    static uint32_t players_was;
-    if (!coop_net_is_host()) {
-        static bool due;
-        static uint64_t next_ns;
-        if ((m & ~players_was) && m) due = true;  // a new player (or the host after a (re)join): ask for the snapshot
-        players_was = m;
-        if (due && now >= next_ns) {
-            static const uint8_t empty = 0;
-            if (coop_net_send_event(COOP_EV_WORLD_REQ, &empty, 0)) {
-                due = false;
-                LOG("[coop] recon: asked the host for the session's shared world state\n");
-            }
-            next_ns = now + 2000000000ull;
-        }
-        return;
-    }
-    players_was = m;
-    if (!recon_sending || now < recon_next_ns) return;
-    int sent = 0;
-    while (recon_send_i < recon_n && sent < 8) {
-        ReconEntry *e = &recon_entries[recon_send_i];
-        if (recon_send_item == 0 && !recon_world_sent) {
-            EvWorld w;
-            memset(&w, 0, sizeof w);
-            w.hashid = e->hashid, w.area = e->area;
-            memcpy(w.pos, e->pos, sizeof w.pos);
-            snprintf(w.flag, sizeof w.flag, "%s", e->flag);
-            if (!coop_net_send_event(COOP_EV_WORLD_REPLAY, &w, sizeof w)) break;
-            recon_world_sent = true;
-            sent++;
-        }
-        bool queue_full = false;
-        while (recon_send_item < e->n_items) {
-            EvItem it;
-            memset(&it, 0, sizeof it);
-            it.count = e->items[recon_send_item].count;
-            snprintf(it.name, sizeof it.name, "%s", e->items[recon_send_item].name);
-            if (!coop_net_send_event(EV_ITEM, &it, sizeof it)) {
-                queue_full = true;
-                break;
-            }
-            recon_send_item++;
-            if (++sent >= 8) break;
-        }
-        if (queue_full) break;
-        if (recon_send_item >= e->n_items) recon_send_i++, recon_send_item = 0, recon_world_sent = false;
-        else break;
-    }
-    recon_next_ns = now + 50000000ull;  // paced: at most 8 events per 50 ms
-    if (recon_send_i >= recon_n) {
-        if (recon_req_again) {  // (VERIFY) a request arrived while sending: send again for the other guest
-            recon_req_again = false;
-            recon_send_i = 0, recon_send_item = 0, recon_world_sent = false;
-            recon_next_ns = now + 50000000ull;
-            LOG("[coop] recon: snapshot sent (%d entries); sending it again for another player\n", recon_n);
-        } else {
-            recon_sending = false;
-            LOG("[coop] recon: snapshot sent (%d journal entries)\n", recon_n);
-        }
-    }
-}
+#include "recon_transfer.inc"
 static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
     if (type == COOP_EV_PING) {
         ping_ev(c, data, len, origin);
@@ -1653,14 +1577,16 @@ static void world_flags(uint64_t now, const float *me);
 // event if the removed or the moved entry was its target.
 static void world_pend_drop(int i) {
     int last = --world_pend_n;
-    if (world_pend_cur == last) world_pend_cur = i;
-    else if (world_pend_cur == i) world_pend_cur = -1;
+    pending_remove(i, last);
     if (i != last) world_pend[i] = world_pend[last];
 }
 static void world_pend_frame(Cpu *c, uint64_t now) {
     static uint64_t next_ns;
-    if (world_pend_cur >= 0 && (world_pend_cur >= world_pend_n || now - world_pend[world_pend_cur].last_ns > 3000000000ull))
-        world_pend_cur = -1;
+    for (int o = 0; o <= COOP_MAX_PLAYERS; o++) {
+        int k = pending_by_origin[o];
+        if (k >= 0 && (k >= world_pend_n || now - world_pend[k].last_ns > 3000000000ull))
+            pending_by_origin[o] = -1;
+    }
     if (!world_pend_n || now < next_ns) return;
     next_ns = now + 500000000ull;
     char area[96];
@@ -1711,6 +1637,17 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
 }
 static void world_frame(Cpu *c) {
     static uint64_t next_ns, named_ns;
+    // The game thread can survive leaving and hosting another room.
+    static uint64_t journal_session;
+    if (coop_net_is_host()) {
+        uint64_t session = coop_net_player_session(0);
+        if (session && session != journal_session) {
+            journal_session = session;
+            recon_n = 0;
+            for (int o = 0; o < COOP_MAX_PLAYERS; o++) recon_cur_o[o] = -1;
+            memset(recon_tx, 0, sizeof recon_tx);
+        }
+    }
     chest_early_frame(c);
     chest_lid_frame(c);
     getdemo_frame(c);

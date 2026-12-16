@@ -1,3 +1,4 @@
+static void drain(SOCKET s);
 // (protocol 58) `test_coop_net multi-world`: a host with three guests sharing one world (SAVAGEWIND_COOP_MULTIWORLD on,
 // the default). Roles, merged enemy damage, each guest's own enemy packet (the others' damage summed, GUEST_RUNS for
 // the guest that runs it, the owner's position relayed), the owner of an enemy only guests have (the nearest), events
@@ -155,6 +156,7 @@ static int multiworld_main(void) {
     // (white box: no pairwise event waits in B's or C's queue)
     for (int L=2;L<=3;L++) for (int k=0;k<wl[L].out_count;k++) assert((wl[L].out[k].type & 0xff)!=COOP_EV_AREAFX);
     ALIVE();
+    drain(ga); drain(gb); drain(gc);  // remove the previous phase's retransmissions before the one-shot update
     // (80) fauna: each world guest gets its own set (B's animals near B, C's near C), A (partner) its own too
     { CoopFauna fa={.area=9,.count=1}, fb=fa, fc=fa;
       fa.center[0]=10; fa.a[0]=(CoopFaunaAnimal){.id=1,.species=1,.pos={11,0,0}};

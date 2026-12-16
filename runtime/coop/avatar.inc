@@ -4348,7 +4348,8 @@ static void avatar_frame(Cpu *c) {
     }
     CoopState rs;
     double age = 0;
-    bool got = coop_net_get_remote(&rs, &age);
+    uint64_t sample_ns = 0;
+    bool got = coop_net_remote_sample(&rs, &age, &sample_ns);
     bool show = local_in_world() && got && age < 3 && (rs.flags & COOP_FLAG_IN_WORLD) &&
                 fabsf(rs.pos[0]) + fabsf(rs.pos[1]) + fabsf(rs.pos[2]) > 1 && rs.area == here;
     if (!show) {
@@ -4491,34 +4492,13 @@ static void avatar_frame(Cpu *c) {
             }
         }
     } else av_down_said = false;
-    // Smooth toward the received state: packets come 20 times a second, frames 30-120.
-    // (coop-multi: static uint64_t last_ns; -> per avatar, avl)
-    double dt = avl.avatar_last_ns && now > avl.avatar_last_ns ? (now - avl.avatar_last_ns) / 1e9 : 1 / 60.0;
-    avl.avatar_last_ns = now;
-    float k = (float)(dt * 12 > 1 ? 1 : dt * 12), d2 = 0;
-    // (2026-11-21, elevators: the partner sank into a rising shrine lift by ~v * 0.15 s) Vertical lead: the sent height
-    // plus its vertical speed (from the last two packets) times the smoothing lag + the packet's age, at most 0.2 s,
-    // only for steady climbs / descents under 8 m/s. SAVAGEWIND_COOP_AVLEAD=0: off.
-    static int lead_c = -1;
-    if (env_on("SAVAGEWIND_COOP_AVLEAD", &lead_c)) {
-        if (!avl.lead_have || rs.pos[1] != avl.lead_y) {
-            double pdt = avl.lead_have && now > avl.lead_ns ? (now - avl.lead_ns) / 1e9 : 0;
-            float vy = pdt > 0.02 && pdt < 0.3 ? (float)((rs.pos[1] - avl.lead_y) / pdt) : 0;
-            avl.lead_vy = avl.lead_have ? avl.lead_vy * 0.5f + vy * 0.5f : 0;
-            avl.lead_y = rs.pos[1], avl.lead_ns = now, avl.lead_have = true;
-        } else if (now - avl.lead_ns > 120000000ull) {
-            avl.lead_vy = 0;  // (the same height for a while: standing)
-        }
-        float vy = avl.lead_vy;
-        if (fabsf(vy) > 0.3f && fabsf(vy) < 8.0f && age < 0.3) {
-            float lead = (float)(1.0 / 12 + age);
-            if (lead > 0.2f) lead = 0.2f;
-            rs.pos[1] += vy * lead;
-        }
-    }
-    for (int i = 0; i < 3; i++) d2 += (rs.pos[i] - avatar.pos[i]) * (rs.pos[i] - avatar.pos[i]);
-    if (d2 > 20 * 20) {  // (far: jump there)
-        k = 1;
+    static int lead_c = -1, horizontal_c = -1;
+    if (avatar.frames == 1) avl.motion = (AvatarMotion){0};
+    bool jump;
+    float k = avatar_target(&avl.motion, now, sample_ns, age, avatar.pos, rs.pos,
+                            env_on("SAVAGEWIND_COOP_AVLEAD", &lead_c),
+                            env_on("SAVAGEWIND_COOP_AVLEAD_XZ", &horizontal_c), &jump);
+    if (jump) {
         // (HAIRJUMP) A teleport snaps the avatar and its puppets across the map in one frame; the hair puppet's
         // Havok cloth strands can be stretched into long spikes by such a jump. Drop the head puppet so armor_frame
         // makes it again from rest (fresh cloth) at the new place. SAVAGEWIND_COOP_HAIRJUMP_RESET=0: off.
@@ -4526,8 +4506,8 @@ static void avatar_frame(Cpu *c) {
         if (env_on("SAVAGEWIND_COOP_HAIRJUMP_RESET", &hairjump_c) && armor_pup[0].actor) pup_drop(c, &armor_pup[0]);
     }
     for (int i = 0; i < 3; i++) avatar.pos[i] += (rs.pos[i] - avatar.pos[i]) * k;
-    float dy = fmodf(rs.yaw - avatar.yaw + 540, 360) - 180;
-    avatar.yaw += dy * k;
+    float dy = remainderf(rs.yaw - avatar.yaw, 360.0f);
+    avatar.yaw = remainderf(avatar.yaw + dy * k, 360.0f);
     memcpy(avatar.mtx_prev, (void *)(uintptr_t)(avatar.actor + ACTOR_MTX), sizeof avatar.mtx_prev);
     avatar.have_prev = avatar.frames > 1;
     float wpos[3] = {avatar.pos[0], avatar.pos[1], avatar.pos[2]};

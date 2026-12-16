@@ -63,19 +63,13 @@ static void time_frame(void) {
 #define A_POUCH_MGR 0x7001e18570ull
 #define A_POUCH_ADD 0x7000e81250ull
 #define EV_WORLD 1
-#define EV_ITEM 2
-// (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol 126 unchanged)
-#define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
-#define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
+#define EV_ITEM COOP_EV_ITEM
 #define FLAG_MAX 65536
 #define NAMED_MAX 2048
 #define POUCH_MAX 512
 #define ACQ_ITEMS 8
 #define ACQ_WAIT_NS 6000000000ull    // items may come seconds after the flag (a chest's opening scene)
 #define ACQ_SETTLE_NS 1000000000ull  // after the last item: send
-typedef struct { float pos[3]; uint32_t hashid; char flag[96]; uint32_t area; } EvWorld;  // area: local_area() crc
-typedef struct { int32_t count; char name[64]; } EvItem;
-_Static_assert(sizeof(EvWorld) <= COOP_EVENT_DATA && sizeof(EvItem) <= COOP_EVENT_DATA, "event sizes");
 static struct Named { uint32_t crc, hashid; uint64_t seen_ns; char name[96]; } named[NAMED_MAX];
 static int named_n;
 static uint8_t flag_val[FLAG_MAX];

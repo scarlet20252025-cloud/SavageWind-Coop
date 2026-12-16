@@ -9,7 +9,6 @@
 # Needs (tools\setup_windows.ps1 installs them): MSYS2 UCRT64 at C:\msys64 (clang, make, windres) and the python.org
 # Python 3.12. Downloads only the Python package oead (from PyPI, with pip) the first time.
 set -euo pipefail
-PROTOCOL=107
 # The game code library id this co-op build must match: the one Savage Wind 0.7.1-beta.1 builds on the player's PC.
 # If it differs, the files the id is made from changed (or the clone has CRLF line endings) and the launcher would
 # refuse to start, so the build stops.
@@ -18,6 +17,8 @@ EXPECTED_GAMELIB_ID_COMPAT=4b84ee9f4e2915de
 
 cd "$(dirname "$0")/.."
 root=$(pwd)
+PROTOCOL=$(awk '$1 == "#define" && $2 == "COOP_VERSION" { print $3; exit }' runtime/coop_net.c)
+[[ $PROTOCOL =~ ^[0-9]+$ ]] || { echo "Cannot read COOP_VERSION"; exit 1; }
 VERSION=$(tr -d '\r\n' < Co-op/VERSION 2>/dev/null || echo 0.1.0)
 export PATH="/c/msys64/ucrt64/bin:/c/msys64/usr/bin:$PATH"
 for t in clang make windres; do command -v $t >/dev/null || { echo "missing $t: run tools\\setup_windows.ps1 first"; exit 1; }; done

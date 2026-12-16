@@ -14,7 +14,7 @@ static int states_from(SOCKET s, int origin, int ms) {
         DWORD tmo = 60; setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char *)&tmo,sizeof tmo);
         int k = recv(s,(char *)wire,sizeof wire,0);
         if (k <= 0) continue;
-        k = tag_check(wire,k);
+        k = mock_payload(s,wire,k);
         if (k == (int)sizeof(CoopPacket)) {
             CoopPacket p; memcpy(&p,wire,sizeof p);
             if (p.magic == COOP_MAGIC && p.origin == origin) n++;
