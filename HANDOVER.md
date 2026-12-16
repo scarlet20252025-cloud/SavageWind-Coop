@@ -2,7 +2,7 @@
 
 > 面向：外部 AI/人工审查者（例如“丢给 GPT 检查”）。目标：让审查者在**不重做一遍摸索**的前提下，准确判断本次工作做了什么、为什么这么做、哪些已验证、哪些没验证、哪些需要重点挑刺。
 > 仓库：`E:\肥鱼不乐园\SavageWind-Coop`（用户 fork，`origin` = `https://github.com/scarlet20252025-cloud/SavageWind-Coop`，`upstream` = `https://github.com/Jaumjvrs/SavageWind-Coop`）。
-> 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**（HEAD `7193ed2`）。
+> 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**（HEAD `5b011ee`；2026-12-16 21:39 已推送到 origin 的 `fix/coop-sync-0.6.6` 与 `main`）。**接手继续优化请看 `TAKEOVER.md`**（完整接手包，含架构细节清单、WIP 快照、待办路线与操作命令）。
 > **最新更新（21:30）**：已合入 GPT/Codex 审查后的 Motion 优化（`ef7d917` → cherry-pick `06bf1aa`：RECON 按请求者发送/`recon_transfer.inc`、远端 avatar 预测/`avatar_motion.inc`、`pending_routes.inc`、构建协议号修正、`tests/test_coop_sync.inc`）与中文 README（`02ca5ed`）；build 16 已部署（`savagewind.exe` SHA-256 `2da5c8fb…`）。**§4 中关于 RECON“全房广播、每个 guest 一份队列”的描述是 build 15 的旧实现；以 `git diff v0.6.6..HEAD` 与 `审查与验证.md` 为准。** 外部审查报告原文在 `E:\作业\交付\SavageWind-0.6.6-Motion\审查与验证.md`。
 
 ---
@@ -34,7 +34,7 @@
 ## 2. 仓库状态、分支、如何看 diff
 
 - 上游标签：`v0.6.4`=`f4a4e06`，`v0.6.5`=`ab8b7c6`，`v0.6.6`=`e8d7cc6`。
-- `main` 仍停在 `f4a4e06`（fork 创建时状态；未合并、未推送新内容）。
+- `main` 已同步到 `5b011ee` 并推送到 origin（fork 创建时原为 `f4a4e06`）。
 - `fix/coop-sync-0.6.4`（`f435ba1`）、`fix/coop-sync-0.6.5`（`55fc5bf`）是历史分支，最终按上游 rebase 到 `fix/coop-sync-0.6.6`。
 - `fix/coop-sync-0.6.6` 提交（在 `v0.6.6` 之上）：
   - `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）

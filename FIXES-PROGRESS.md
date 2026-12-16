@@ -66,45 +66,13 @@
 - 拾取：drops 离世清空不发 GONE、pouch 误判、双拾取 race、动物/昆虫不同步、容量丢弃、共享库存重复计数、场景物品同时拾取各一份 → 已修 partner-only 发送与 DROPSHOLD。
 - 化身：头发 puppet 是独立 actor + 11 根 Havok 发丝；HAIRNECK 默认对所有 look（包括原版 Link）生效 → 已限定 look>0 + HAIRJUMP。
 
-### 第 2 批子代理结论（2026-12-16 00:41 发出，待整合）
+### 第 2 批子代理结论（2026-12-16 00:41 发出；历史记录，后续 build 3–16 已落实或由新方案替代，见 VERIFICATION.md 与 TAKEOVER.md）
 - **network-resilience**：guest 无 host 失联超时（`have_peer/peer_session/views[0].at_ns` 从不清零；`coop_net_players(5.0)` mask 掉但 status 仍显示 connected；host 若同 session 再发状态包会自动恢复，**不要清 have_peer/peer_session**）。Steam result 25 = 队列满；helper 模式下 `coop_steam_send` 把 loopback 递达当成功，失败只有日志；事件每 link 最多 128 条、每 50ms 重发最旧 ≤8 条，持续灌满；建议退避/降频/重建会话。`take_events` 先推进 `w->in_last` 再入队，目标队列满仍 ack → 第 3 人永久漏事件；应入队成功才 ack。host 对静默 >30s 的非 partner guest 调用 `retire(session)`，同 session 回来被永久拒收（:3035,:3849）→ 应记录 left_session/地址允许返回，必要时才 retire。状态日志把 me 算进 connected（multi.inc:211）。建议 P0-1 guest 失联超时（`COOP_GUEST_LOST_NS` ~10s，1Hz 探针，停发非必要流量，保留变量自动恢复）；P0-2 Steam result 25 退避与反馈；P1-3 relay ack 顺序；P1-4 host 静默 guest 返回。
-- **state-reconcile / multi-audit / physics-quality**：待返回（等结果后补记到本文件）。
+- **state-reconcile / multi-audit / physics-quality**：均已返回并整合（结论见 VERIFICATION.md / TAKEOVER.md）。
 
-## 待办清单（按优先级）
-- [x] network-resilience P1-4（host 静默 guest 返回不永久拒收，`LEFTRETURN`：conn.left_session/left_addr + left_return_ok + unretire 前向声明；30s 清理不再永久锁死同 session 返回）
-- [x] network-resilience P1-3（`RELAYACK`：take_events 里 target 队列满不 ack（回滚 w->in_last 并 break）；broadcast 前预检所有 world guest 队列，满则不消费不 ack，等发送方重发）
-- [x] network-resilience 日志修正（`LOSTLOG`：log_status guest 的 host 只在 5s 内有状态包才算 connected）
-- [ ] network-resilience P0-1（guest 失联超时/降频/探针：还需 send_local 的 alive/probe 逻辑与 coop_net_host_lost() 导出；保留 have_peer/peer_session 不清）
-- [ ] network-resilience P0-2（Steam 25 退避：coop_steam.c + coop_steam_proc.inc 改动面大，需 tests/test_steam.sh）
-- [x] state-reconcile：objects 重聚对账（`REJOINRECON`：together false→true 边沿 8s 内，host 对 owner==0 且 settled 且 !theirs 的对象 gen++ / owner=1 / moved_ns=changed_ns=now；together_was 在 fb_together 后更新，避免 !together return 吞边沿）
-- [x] state-reconcile：switches `SWJOIN`（together 改为任意同区世界玩家；joined_shrine → joined：任意区域、host 都回放 hit 开关状态 on+off；sw_hits_in 8→SW_MAX，循环同步改）
-- [ ] state-reconcile：water 重聚对账（host 在 together 边沿对 owner==0/静止 wheel/water/timer gen++ owner=1 force send；waterpuz_ev 的 !wp_area 入 pend）
-- [ ] state-reconcile：fire 重聚重发（fires[] 在重聚边沿 fire_send 一次）；drops 新客机/读档后已有 drop 重放；korok reload 恢复；EV_WORLD 超距/异区缓存重试（flag_later）；session_world_flags 512→更大；恢复时 actor 未加载重试；s32/gone 纳入
-- [ ] physics-quality：objects.inc:1463 `dvel*(1/30)` 改真实 dt；对象跟随偏差触发 + 角速度；3 人 enemyrag 转发（coop_net.c 3763-3780）；rot_step 阈值注释/值修正（0.82 是 70° 不是 35°）；2 人 HOLDFOLLOW 条件；RELAY_POS_NS 与 3s 对齐；erag_send 距离改任一世界玩家；erag 阈值 0.15/0.3/0.3 → 0.30/0.5/0.5；enemies.inc 3396/3453 裸 3.0 → 常量
-- [x] multi-audit 报告整合（已回；见下方摘要）
-- [x] multi-audit #1/#2：`MULTI_SWAP` 增加 `magne_snd_pup eat_snd_pup gearsnd_h actsnd_h snd_step_map astree_noshield`；multi 休眠清理保留 `avl.glide_h/mg_h/mg_move_h`、`boltfx.h`，`chemfx` 保留 h 但清 actor/on；`avatar_inputs_reset` 同步保留 3 个 avl 句柄；`avatar.inc` 倒地状态 pid 用 `multi_in_pid()`。
-- [x] multi-audit #5/物理 #2：`enemyrag.inc` 新增 `erag_world_any(ep, r)`（发送距离/是否有世界玩家改为任意同区/近距世界玩家）；阈值 `age 0.3→0.5`、DOWN `0.15→0.30`、`erag_thrown 0.3→0.5`。
-- [x] physics-quality #1：`coop_net.c` CoopEnemyPosePacket 用 `pad8` 作 origin（校验 `pad8<COOP_MAX_PLAYERS`），host 收到客机包后转发给其他 world guest（session/echo 重写，seq 槽按 origin 分离 `slot=pad8?pad8:L`）。
-- [x] physics-quality #3：objects 跟随 `o->put` 的 `1/30` 改真实帧 dt（FPSFAIR）。
-- [x] physics-quality #4：`enemies.inc` `heard_long` 裸 3.0 → `ENEMY_FOLLOW_MAX_AGE`。
-- [x] multi-audit #3（部分）：`runes.inc` 的 together 改为任意同区世界玩家（switches 已在 build e 做）。
-- [ ] 未做（明确列入 backlog）：PvP 多 avatar 数组化；wildlife per-pid；story/sharedinv/beast/npc/roadnpc partner-only；drops_throw_hit 多 avatar；2 人 HOLDFOLLOW（现 `heard==heard_long` 已成死代码）；enemy 样本环插值（建议新增纯函数单测）；对象偏差触发+角速度；water 重聚对账；session_world_flags 扩容；gone/trees/korok 读档；跨端 lightning 转发；EPOSE_MAX/ERAG_IN 扩容（需协议/结构评估）；升协议 127 才做的对象 angvel/敌人速度/as_seq。
-- [x] build g：`WORLDPEND`（gate.inc：EV_WORLD 超距/异区不再永久丢弃，world_pend[16] 保存 EvWorld+后续 EV_ITEM（ACQ_ITEMS）、5min TTL、0.5s 重试、world_pend_replay 重入 world_event 判 peer_world_taken 后重放）；`GUESTLOST`（coop_net.c send_local：guest 10s 无 host 状态包 → world=false，仅 1s 探针包，保留 have_peer/peer_session 自动恢复）；`SEND25`（coop_steam.c be_send：result 25 退避 250ms/500ms/1s/2s，成功清零）。
-- [x] build i：`SESSION_FLAGS_MAX 512→2048`（gate.inc）；`RELAY_POS_NS 1s→2.5s`（coop_net.c，与跟随 3s 对齐）。
-- [x] build h：`DROPRESHARE`（drops.inc：coop_net_world_players 出现新 bit → 本方 ours && sent && resting && !tree 的 drop 置 sent=false,updates=0 由正常路径重发）；`beast.inc` 神兽 catch-up `together` 增补任意同区世界玩家；`sharedinv.inc` `sinv_twin_partner_here` 改任意同区世界玩家（CDungeon）；`story.inc` 共享过场发送门 `peer` 增补任意在世界的玩家（故事等待 ACK 仍 partner-only）；`drops_throw_hit` 遍历 `rav[]`（同区、fresh、IN_WORLD），partner 用 `coop_net_send_event`、额外 guest 用 `coop_net_send_event_to(ra->pid)`，命中一次即止。
-- [ ] 评估 P0-2（Steam 25 退避：coop_steam.c + coop_steam_proc.inc 改动面大，需单测 tests/test_steam.sh）
-- [ ] 每次修改后：构建 → 单测 → 启动器冒烟（无 FATAL）→ 部署 → 更新桌面交付（deliver.py + present）与 FIXES-PROGRESS.md
-- [ ] 最终版：更新 `deliver-20261216/修复说明.md`、重新 deliver/present、向用户汇报
+## 待办与路线图
 
-## 第 2 批修复（build-20261216e，进行中）
-1. `coop_net.c`：LEFTRETURN（host 静默清理的非 partner guest 同 session 可返回）、RELAYACK（relay 队列满不 ack，等重发）、LOSTLOG（guest 状态日志 host 失联显示）。
-2. `objects.inc`：REJOINRECON（host 重聚时重新认领 owner==0 且 settled 的物理对象，避免重聚后永久分叉）。
-3. `switches.inc`：SWJOIN（任意同区世界玩家判定 together；进入区域 host 回放所有 hit 开关 on/off；sw_hits_in 扩容到 SW_MAX）。
-- build e 日志：`E:\肥鱼不乐园\botw-coop-research\build-20261216e.log`；结果与部署状态见下方（round 内更新）。
-
-## 第 2 批审计摘要（其他两份）
-- **state-reconcile**：默认配置下剩余不同步的根因是各子系统只靠 live 事件、缺少对账点（读档只恢复记录的 bool flags）。主要缺陷：A1 objects 重聚 owner=0 分叉（已做 REJOINRECON 的 host 认领）；A2 switches 回放条件过窄+rest_y 误判（已部分做 SWJOIN）；A3 water 轮/水位/限时开关 owner 归 0 无恢复；A4 fire 重聚不重发；A5 drops 读档/新客机缺状态重放；A6 EV_WORLD 只发一次、接收方超距/异区直接丢弃不缓存；A7 session_world_flags 512 上限、恢复 actor 未加载只 walk 一次、s32 不进表；A8 korok reload 后 kor_sent 阻塞；A9 gone 存裸地址、不记录 session flag（仅 ONEWORLD）；A10 trees TREEZONE 读档丢失。建议统一 recon_frame（进入世界/读档结束/重聚/新 session 四类触发）与 recon_replay（host 权威重新认领 objects/water、重发 switches/fire/drops/korok）。不建议改的设计：40m 半径、ONEWORLD 默认关、敌人掉落各自一份、树不持久、门仅 AS。
-- **physics-quality**：根因类别：20Hz 不可靠分片（>1160B 分两片无重传，MTU 2.5s 后才切换）、敌人无速度外推、follow/rot 20Hz 步进+稳态滞后、每帧硬写 Havok body（位置/旋转直接 memcpy，速度/碰撞状态不一致）、owner 超时 3s 同时用于视觉与所有权（连续丢包双侧同时跑 AI；2 人 HOLDFOLLOW 被 others 条件挡掉；RELAY_POS_NS 1s < 3s）、动作只同步名字无 seq/相位、enemyrag 阈值紧（DOWN age>0.15 丢弃）/每包 2 只/接收 4 槽/3 人 guest→guest 不转发（coop_net.c 3763-3780 只 take_remote_epose 不 relay；host 的 eq 只装 local_eposes）、enemy_seen 只扫 host 120m（3 人远处 guest 附近怪不跟踪）。建议：不改协议优先做样本环/插值（80–120ms 延迟重放+外推）、对象偏差触发+角速度估、拆分视觉/所有权超时（8–10s 或 LOADED 清除）、3 人布娃娃转发与阈值 0.30/0.5/0.5、enemies.inc 裸 3.0 常量化；升协议 127 才做：对象 angvel（48→56B，不超 MTU）、敌人 int16 速度（80B/项）、as_seq/as_t、EPOSE_MAX 2→4、age10。明确 bug：3 人客机布娃娃不转发、rot_step 注释阈值 35° 实际 70°、objects 跟随 1/30 假设 30fps、裸 3.0 常量、2 人 HOLDFOLLOW、RELAY_POS_NS 不一致、erag_send 只看 partner、文档漂移。
+旧的 build 1–8 期逐项勾选清单已过期（绝大部分已在这些构建及后续 build 9–16 中完成或被新方案取代），为避免混淆已删除；**当前有效的待办、风险、WIP 与接手路线统一以 `TAKEOVER.md §7–§9` 为准**。
 
 ## 交付位置
 - 桌面文件夹：`C:\Users\63526\Desktop\旷野之息联机修复版-20261216\`（含 01-先看这里.txt、修复说明.md、savagewind.exe、SavageWind-Coop-0.6.4-修复版.zip、退出游戏后双击更新本机.bat、给队友的更新步骤.txt）
