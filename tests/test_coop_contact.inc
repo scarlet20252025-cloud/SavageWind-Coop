@@ -244,7 +244,32 @@ static void test_kill_routes(void) {
     puts("PASS kill probes: directed query and reply, rejected guest confirmation, stale session, actor reuse and expiry");
 }
 
+#include "coop/beam_watch.inc"
+static void test_beam_motion(void) {
+    assert(beam_firing("BeamSmall") && !beam_firing("FoldWait"));
+    for (int fps = 30; fps <= 120; fps += 30) {
+        BeamMotion m = {0};
+        float p[3] = {-6.50f, 3.17f, -8.02f};
+        uint64_t t = 1, dt = 1000000000ull / fps;
+        for (int i = 0; i < 2 * fps; i++) {
+            p[0] += 0.01f;
+            assert(!beam_stalled(&m, p, t += dt, false));
+        }
+        for (int i = 0; i < fps; i++) assert(!beam_stalled(&m, p, t += dt, true));
+        for (int i = 0; i < fps / 2; i++) assert(!beam_stalled(&m, p, t += dt, false));
+        assert(!beam_stalled(&m, p, t += 2000000000ull, false));
+        bool expired = false;
+        for (int i = 0; i < fps; i++) {
+            p[2] += (i & 1) ? 0.001f : -0.001f;
+            expired = beam_stalled(&m, p, t += dt, false);
+            if (expired) { assert((i + 1) * dt >= 800000000ull); break; }
+        }
+        assert(expired);
+    }
+    puts("PASS beam replicas: flight, pause, stall gap, jitter, expiry, scout firing at 30/60/90/120 FPS");
+}
 static int contact_main(void) {
+    test_beam_motion();
     test_contacts();
     test_reward_routes();
     test_damage_sources();

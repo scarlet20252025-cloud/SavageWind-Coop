@@ -811,6 +811,7 @@ static bool erag_thrown(uint32_t hash);  // (ENEMYRAG: enemyrag.inc)
 static bool erag_on(void);  // (ENEMYRAG: enemyrag.inc)
 static bool eragdie_on(void);  // (ERAGDIE: enemyrag.inc)
 static bool erag_sending(uint32_t hash);  // (ENEMYRAG: enemyrag.inc)
+#include "beam_watch.inc"
 static bool beam_guardian_aiming(uint32_t hash);  // (issue #34: beams.inc)
 static int gdt_get_bool(const char *name);
 static void enemy_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
@@ -3444,7 +3445,7 @@ static bool handfail_on(void) {
 static bool hand_failed(const struct Enemy *e, int g, uint64_t now) {
     return handfail_on() && g > 0 && e->fail_pid == g && now < e->fail_until;
 }
-static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now) {
+static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now, bool firing) {
     int best = -1, cur = e->guest_runs ? e->owner_pid : e->cand_pid;
     float bd = 1e30f, cd = 1e30f;
     uint64_t best_sample = 0;
@@ -3470,7 +3471,7 @@ static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now) {
     }
     bool cur_ok = cur > 0 && cd < 1e29f;
     bool fighting = e->guest_runs && e->fight_ns && now - e->fight_ns < FIGHT_NS && cd < OWNER_FAR;
-    bool challenge = cur_ok && best > 0 && best != cur && !fighting &&
+    bool challenge = !firing && cur_ok && best > 0 && best != cur && !fighting &&
                      now - e->cand_ns > OWNER_HOLD_NS && bd + OWNER_MARGIN < cd;
     bool confirmed = owner_confirm(&e->vote, challenge ? best : 0, best_sample);
     if (best < 0) return -1;
@@ -3514,7 +3515,20 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     // A room shrinking to one guest must not leave a departed second
     // guest's id attached to the enemy.
     if (gid > 0 && e->guest_runs && e->owner_pid > 0 && e->owner_pid != gid) multi = true;
-    if (multi) gid = enemy_pick_guest(e, worlds, now);
+    // Scout shots do not always have a targeting laser. Consult the current
+    // runner before choosing a new guest, without pinning a disconnected one.
+    static int guardlock_c = -1;
+    bool firing = false;
+    if (coop_net_is_host() && !strncmp(e->name, "Enemy_Guardian", 14) &&
+        env_on("SAVAGEWIND_COOP_GUARDLOCK", &guardlock_c)) {
+        char as[64] = "";
+        double age_s = 99;
+        if (!e->guest_runs) player_as_name(c, e->actor, as, sizeof as);
+        else if (!coop_net_enemy_runner(e->owner_pid, e->hash, e->owner_ns, &age_s, as, sizeof as) ||
+                 age_s > 0.45) as[0] = 0;
+        firing = beam_firing(as) || beam_guardian_aiming(e->hash);
+    }
+    if (multi) gid = enemy_pick_guest(e, worlds, now, firing);
     else e->vote = (OwnerVote){0};
     bool known = multi ? gid > 0 && coop_net_enemy_flags_of(gid, e->hash, &flags, &age)
                        : coop_net_remote_enemy_flags(e->hash, &flags, &age);
@@ -3590,12 +3604,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
                 stal_lock = true;
             }
         }
-        // (issue #34, PR 57 by ryanharbaoui24-svg, GUARDLOCK) Lock Guardian ownership while its targeting laser is
-        // charging so hand-over never aborts the shot. SAVAGEWIND_COOP_GUARDLOCK=0: off.
-        static int guardlock_c = -1;
-        if (!stal_lock && !strncmp(e->name, "Enemy_Guardian", 14) && beam_guardian_aiming(e->hash) &&
-            env_on("SAVAGEWIND_COOP_GUARDLOCK", &guardlock_c))
-            stal_lock = true;
+        if (firing) stal_lock = true;
         int want = -1;  // aggro: -1 no recent hit, 0 host, 1 guest
         // (NOTICE) the following side's copy noticed its Link while the running side's is not fighting: theirs now.
         // (want set: no distance / fight rule moves it back this frame; then BATTLE_HOLD keeps it while it fights)

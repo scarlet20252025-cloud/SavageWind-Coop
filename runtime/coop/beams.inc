@@ -198,6 +198,33 @@ static void beam_basis(const float d[3], const float p[3], float m[12]) {
 // is sent once it is seen again ahead on its own line (it flies), each flight once; resting beams are never sent.)
 static uint32_t beam_seen_ids[32];  // beams we created (followers): never sent
 static unsigned beam_seen_n;
+// Only replicas created by beam_shot_show. Never delete by proximity.
+static struct BeamReplica {
+    uint64_t actor, unit;
+    uint32_t id, hash;
+    int kind;
+    BeamMotion motion;
+} beam_replica[32];
+static void beam_replica_frame(Cpu *c, uint64_t now) {
+    for (int i = 0; i < 32; i++) {
+        struct BeamReplica *r = &beam_replica[i];
+        if (!r->actor) continue;
+        if (!beam_live(r->actor, r->unit, r->id) || LD32(r->actor + PROC_ID) != r->id ||
+            LD64(r->actor + PROC_UNIT) != r->unit ||
+            strcmp((const char *)(uintptr_t)(r->actor + 0x1c), beam_kind_names[r->kind])) {
+            r->actor = 0;
+            continue;
+        }
+        float p[3];
+        beam_mpos(r->actor, p);
+        if (!beam_stalled(&r->motion, p, now, local_paused() || reload_guard())) continue;
+        bool ok = despawn_now(c, r->actor, ACTOR_DELETE_REASON);
+        LOG("[coop] beams: stalled replica %u of %u at %.2f %.2f %.2f: %s\n",
+            r->id, r->hash, p[0], p[1], p[2], ok ? "removed" : "retry");
+        if (ok) r->actor = 0;
+        else r->motion = (BeamMotion){0};
+    }
+}
 static bool beam_seen(uint32_t id) {
     for (int i = 0; i < 32; i++)
         if (beam_seen_ids[i] == id && id) return true;
@@ -752,7 +779,10 @@ static void beam_shot_show(Cpu *c, const CoopBeam *e) {
     beam_basis(d, s, m);
     uint64_t a = spawn_mtx_now(c, beam_kind_names[e->kind], m);
     if (a) {
-        beam_seen_ids[beam_seen_n++ % 32] = LD32(a + PROC_ID);
+        unsigned i = beam_seen_n++ % 32;
+        beam_seen_ids[i] = LD32(a + PROC_ID);
+        beam_replica[i] = (struct BeamReplica){.actor = a, .unit = LD64(a + PROC_UNIT),
+            .id = beam_seen_ids[i], .hash = e->hash, .kind = e->kind};
         beam_shots_shown++;
     }
     static unsigned said;
@@ -820,6 +850,8 @@ static void beams_frame(Cpu *c) {
     if (!beams_on()) return;
     uint64_t now = plat_now_ns();
     if (!local_in_world() || !player_info_ptr()) {
+        memset(beam_replica, 0, sizeof beam_replica);
+        memset(beam_seen_ids, 0, sizeof beam_seen_ids);
         // (scene teardown retires the effects: forget the handles)
         for (int i = 0; i < BEAM_LASERS; i++) {
             if (lview[i].h_laser) {
@@ -833,6 +865,7 @@ static void beams_frame(Cpu *c) {
     }
     float me[3];
     drop_me(me);
+    beam_replica_frame(c, now);
     if (rav_n) beam_copies_quiet(c, me, now);
     if (beamlaser_on()) beam_lasers_view(c, now);
     if (!rav_n) return;  // (nobody else here: nothing to send)
