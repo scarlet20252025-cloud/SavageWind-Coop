@@ -21,7 +21,7 @@
 | `main` | 用户 fork 原始 main（= 上游 v0.6.4 `f4a4e06`），未动 | `f4a4e06` |
 | `fix/coop-sync-0.6.4` | 0.6.4 上 28 项修复 + V1–V7 校验修正 | `f435ba1` |
 | `fix/coop-sync-0.6.5` | 合入上游 0.6.5（含 `build_coop.sh` 补 `launcher_common.ps1` 等 4 个文件） | `55fc5bf` |
-| **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON + 第 8 轮 Motion（GPT 审查优化）+ 中文 README；含 `recon_journal.inc`、`recon_transfer.inc`、`avatar_motion.inc`、`pending_routes.inc`、`tests/test_recon.c`、`tests/test_coop_sync.inc` | `06bf1aa`（+ `02ca5ed` README 等文档提交） |
+| **`fix/coop-sync-0.6.6`（当前）** | 合入上游 0.6.6 + 第 6 轮（WPREJOIN/EXTRAP/OBJANG/STORYMULTI）+ 第 7 轮 RECON + 第 8 轮 Motion（GPT 审查优化）+ 中文 README；含 `recon_journal.inc`、`recon_transfer.inc`、`avatar_motion.inc`、`pending_routes.inc`、`tests/test_recon.c`、`tests/test_coop_sync.inc` | `7193ed2`（含 `06bf1aa` Motion、`02ca5ed` README 等） |
 
 `fix/coop-sync-0.6.6` 相对 `v0.6.6`（`e8d7cc6`）的提交：
 - `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）
