@@ -2,6 +2,8 @@
 
 # Savage Wind Co-op
 
+**English** | [简体中文](README.zh-CN.md)
+
 **Explore Hyrule together.** Online and split-screen co-op for
 [Savage Wind](https://github.com/Revivedx/SavageWindRecomp), the native PC version of
 *The Legend of Zelda: Breath of the Wild*.
