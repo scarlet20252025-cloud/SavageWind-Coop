@@ -3,7 +3,7 @@
 > 面向：接手的 GPT/Codex 或下一任维护者。**这不是只让你审查的交接，是让你（或你的 Codex 工作区）继续把剩余优化做完、做好、验证完并交付的完整接手包。**
 > 时间：2026-12-16 21:45（Asia/Shanghai）。仓库：`E:\肥鱼不乐园\SavageWind-Coop`（用户 fork）。
 > `origin` = `https://github.com/scarlet20252025-cloud/SavageWind-Coop`；`upstream` = `https://github.com/Jaumjvrs/SavageWind-Coop`。
-> 基线：上游 **v0.6.6**（`e8d7cc6`）；已推送分支 `fix/coop-sync-0.6.6` 与 `main` 均为 `5b011ee`（含全部修复 + RECON + Motion + 文档）。
+> 基线：上游 **v0.6.6**（`e8d7cc6`）；已推送分支 `fix/coop-sync-0.6.6` 与 `main`（代码提交 `5b011ee`，含全部修复 + RECON + Motion；其后 `6b350ee` 仅增加/更新文档 `TAKEOVER.md` 并清理过期台账）。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ## 2. 当前状态（接手先核对，不要相信过期数字）
 
-- **已推送**：`origin/fix/coop-sync-0.6.6` 与 `origin/main` = `5b011ee`（2026-12-16 21:39 推送成功，origin 是用户 fork）。
+- **已推送**：`origin/fix/coop-sync-0.6.6` 与 `origin/main` = 代码 `5b011ee` + 文档提交（`6b350ee` 起；2026-12-16 21:39 起推送成功，origin 是用户 fork）。
   本地 `fix/coop-sync-0.6.6` 若落后于 `5b011ee`，先 `git fetch` / fast-forward，不要 force-push 覆盖。
 - **本机部署**：build 16（`fix/coop-sync-0.6.6` + Motion），`E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op\savagewind.exe`，SHA-256 `2da5c8fb1d6c09928d786786622931ca14a7e93978a24d9ff040518b11476a8a`；启动器冒烟通过（0.7.1-beta.1，无 FATAL，manifest protocol 126）。游戏目录还留了 `savagewind.exe.official-0.6.4.bak` 与 `savagewind.exe.fix-0.6.6-build15.bak`（回滚用，不要删）。
 - **自动化测试（build 16）**：`tests/test_recon.c` PASS（512 entries）；`tests/test_coop_net.c` 20 个模式全 PASS（默认、guest、sim、events、upnp、rejoin、names、multi-dish、multi-dish-guest、utf8、sync、multi-world、multi-target、multi-handover、multi、multi-objects、multi-guest、multi-target-guest、multi-objects-guest、multi-world-guest）。
