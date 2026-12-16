@@ -16,7 +16,10 @@
   2. **EXTRAP（enemies.inc）**：接收端用最近两包估计速度（dt 0.01–0.5 s，速度 0.5–15 m/s 才用），把包位置沿速度前推 `min(age, 0.06 s)`；`struct Enemy` 增加 `ex_pos/ex_vel/ex_ns/ex_age/ex_have`；新包检测用 `age` 回落 >2 ms 或位置变化；`SAVAGEWIND_COOP_EXTRAP=0` 关闭。
   3. **OBJANG（objects.inc）**：从连续两包朝向估计角速度（四元数差分轴角，钳制 30 rad/s），把朝向按 `min(age,0.06)` 前推并 `rb_set_angvel` 给刚体；`struct Obj` 增加 `ro_prev_rot/ro_w/ro_rot_ns/ro_rot_age/ro_rot_have`；新包检测用 `age` 回落；`SAVAGEWIND_COOP_OBJANG=0` 关闭；helpers `obj_angvel_from`/`obj_rot_lead`。
 - **构建/验证**：build 12（0.6.6 整合，`build-20261216m-066.log`，SHA `4c49502b…`，单测 PASS，冒烟 PASS，overlay 重建 100%）；build 13（0.6.6+三项优化，`build-20261216n-066b.log`，SHA `41a6c161…`，单测 5 模式全 PASS，启动器冒烟 4 s 起游戏，日志 `application version 0.7.101`、`[coop] multi: up to 7 extra avatars (20920 bytes of state each)`、无 FATAL、120 fps）。已整包部署到游戏目录（保留 play/local/mods）；备份新增 `savagewind.exe.fix-0.6.5-build11.bak`（0.6.5+修复）。
-- **未实测**：三项新优化的真实联机观感（外推/角速度是否过冲、水机关重聚认领是否及时），均带环境变量开关便于 A/B；`story_hold` 多玩家 ACK、wildlife/PvP 数组化等仍在 backlog。
+- **未实测**：新优化的真实联机观感（外推/角速度是否过冲、水机关重聚认领是否及时、story 多玩家等待），均带环境变量开关便于 A/B；wildlife/PvP 数组化等仍在 backlog。
+- **build 14 验证**：`build-20261216o-066c.log` exit 0；单测 5 模式全 PASS；部署整包；冒烟 4 秒起游戏、无 FATAL、120fps；最终 SHA `9f752a8655c37c11…`。
+- **第 6 轮补充（build 14）：STORYMULTI（story.inc）**：`story_started` 现在用 `wait_mask`（所有同区、在 `story_range` 内、在世界的其他玩家）而不是只看 partner；`story_hold(c, flow, entry, wait_mask)` 按 origin 收集每个 pending 玩家的 `EV_STORY_ACK`（host relay 带 origin）：全部答 started / 任一答 not-started / 玩家消失或死亡（逐个查 `rs.anim`）/ 120s 超时 才结束；其它玩家自己开始同一过场则回 ACK started 并清该玩家位、等其余人；不同过场仍照旧回 not-started 并结束。校验：`coop_net_send_event(EV_STORY_ACK)` 非 pairwise，host 会广播并带 origin；`gate.inc` 的 EV_STORY(7) 对所有 origin 都进 `story_ev`。两玩家行为与旧逻辑等价（mask 仅 partner 一位，语义一致），三玩家时额外 guest 的 wait/ACK 生效。
+
 
 
 ## 〇、0.6.5 整合（2026-12-16 04:16，第二轮校验）

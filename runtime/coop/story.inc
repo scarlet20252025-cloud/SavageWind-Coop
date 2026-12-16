@@ -372,33 +372,53 @@ static void story_ack_ev(const uint8_t *data, int len) {  // (an answer that cam
     a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
     LOG("[coop] story: late answer for %s / %s (%s there)\n", a.flow, a.entry, a.started ? "started" : "not started");
 }
-static void story_hold(Cpu *c, const char *flow, const char *entry) {
+// (STORYMULTI) Wait for EVERY other world player who will get this cutscene (wait_mask: same area, in range, in
+// the world), not only the world partner: in 3-player rooms an extra guest's answer was ignored and the wait only
+// looked at the partner. Each pending player answers with EV_STORY_ACK (origin = that player, carried by the host
+// relay); the wait ends when all answered "started", any answers "not started", or the pending set empties (player
+// gone / dead) / the timeout.
+static void story_hold(Cpu *c, const char *flow, const char *entry, uint32_t wait_mask) {
     uint64_t t0 = plat_now_ns();
     const char *why = "no answer in time";
-    LOG("[coop] story: waiting for the other player before %s / %s\n", flow, entry);
+    LOG("[coop] story: waiting for the other player(s) before %s / %s (mask %02x)\n", flow, entry, wait_mask);
+    uint32_t pending = wait_mask;
     for (bool done = false; !done;) {
         plat_sleep_until_ns(plat_now_ns() + 5000000ull);
         if (plat_now_ns() - t0 > STORY_HOLD_NS) break;
-        CoopState rs;
-        double age = 99;
-        if (!coop_net_get_remote(&rs, &age) || age > 5.0) { why = "the other player is gone"; break; }
-        // (2026-11-13) a dead partner (game over, then a reload) reads no events until it is back: don't wait for it
-        // (seen: 2 x 120 s held at the Naboris boss death while the host lay dead)
-        if (rs.anim == COOP_ANIM_DIE || rs.anim == COOP_ANIM_SWIM_DIE || rs.anim == COOP_ANIM_HORSE_DEAD ||
-            rs.anim == COOP_ANIM_MASTER_DEAD) { why = "the other player's Link is dead"; break; }
+        // (a dead / gone player (game over, then a reload) reads no events until it is back: don't wait for it; the
+        // old rule applied to the partner only, now to each pending player)
+        for (int p = 0; p < COOP_MAX_PLAYERS && pending; p++) {
+            if (!(pending >> p & 1)) continue;
+            CoopState rs;
+            double age = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&rs, &age);
+            coop_net_view(-1);
+            if (!ok || age > 5.0) { pending &= ~(1u << p); why = "the other player is gone"; continue; }
+            if (rs.anim == COOP_ANIM_DIE || rs.anim == COOP_ANIM_SWIM_DIE || rs.anim == COOP_ANIM_HORSE_DEAD ||
+                rs.anim == COOP_ANIM_MASTER_DEAD) {
+                pending &= ~(1u << p);
+                why = "the other player's Link is dead";
+            }
+        }
+        if (!pending) { done = true; break; }
         uint16_t type;
         int len;
         uint8_t data[COOP_EVENT_DATA];
         int origin = 0;
         while (!done && coop_net_next_event_from(&type, data, &len, &origin)) {
-            if (origin != coop_net_partner_id()) {
-                world_event_from(c, type, data, len, origin);  // (58: another world player's: as usual)
-            } else if (type == EV_STORY_ACK && len == (int)sizeof(EvStoryAck)) {
+            if (type == EV_STORY_ACK && len == (int)sizeof(EvStoryAck) && origin >= 0 && origin < COOP_MAX_PLAYERS &&
+                (pending >> origin & 1)) {
                 EvStoryAck a;
                 memcpy(&a, data, sizeof a);
                 a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
-                if (!strcmp(a.flow, flow) && !strcmp(a.entry, entry)) {
-                    why = a.started ? "it started there" : "it will not start there";
+                if (strcmp(a.flow, flow) || strcmp(a.entry, entry)) continue;
+                pending &= ~(1u << origin);
+                if (!a.started) {
+                    why = "it will not start there";
+                    done = true;
+                } else if (!pending) {
+                    why = "it started there";
                     done = true;
                 }
             } else if (type == EV_STORY && len == (int)sizeof(EvStory)) {
@@ -407,8 +427,11 @@ static void story_hold(Cpu *c, const char *flow, const char *entry) {
                 e.flow[sizeof e.flow - 1] = e.entry[sizeof e.entry - 1] = 0;
                 if (!strcmp(e.flow, flow) && !strcmp(e.entry, entry)) {  // (it started there on its own: both waiting)
                     story_ack(flow, entry, true);
-                    why = "it started there too";
-                    done = true;
+                    if (origin >= 0 && origin < COOP_MAX_PLAYERS) pending &= ~(1u << origin);
+                    if (!pending) {
+                        why = "it started there too";
+                        done = true;
+                    }
                 } else {
                     // (2026-11-14) the other game started ANOTHER cutscene and waits for us, while we wait for it: both
                     // held 2 x 120 s at Ganon's death (castle test). Say no to theirs and stop waiting.
@@ -523,14 +546,30 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
                      q.m[0], q.m[2]);
         bool sent = coop_net_send_event(EV_STORY, &e, sizeof e);
         LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full");
-        // wait for the partner when it will get the cutscene (same area, in range, in the world)
+        // (STORYMULTI) wait for every other world player who will get the cutscene (same area, in range, in the
+        // world), not only the world partner: wait_mask has one bit per such player.
+        uint32_t wait_mask = 0;
+        {
+            float srange = story_range(flow, entry);
+            uint32_t w = coop_net_world_players(5.0);
+            int meid = coop_net_my_id();
+            for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+                if (!(w >> p & 1) || p == meid) continue;
+                CoopState ps;
+                double pa = 99;
+                coop_net_view(p);
+                bool ok = coop_net_get_remote(&ps, &pa);
+                coop_net_view(-1);
+                if (ok && pa < 5.0 && (ps.flags & COOP_FLAG_IN_WORLD) && ps.area == here && dist3(e.pos, ps.pos) <= srange)
+                    wait_mask |= 1u << p;
+            }
+        }
         float rd = dist3(e.pos, rs.pos);
-        if (sent && story_wait_on() && rs.area == here && rd <= story_range(flow, entry) && local_in_world())
-            story_hold(c, flow, entry);
+        if (sent && story_wait_on() && wait_mask && local_in_world())
+            story_hold(c, flow, entry, wait_mask);
         else if (sent)
-            LOG("[coop] story: not waiting for the other player (%s, %.0f m)\n",
-                !story_wait_on() ? "turned off" : rs.area != here ? "another area" :
-                !local_in_world() ? "loading" : "too far", rd);
+            LOG("[coop] story: not waiting for the other player (%s, %.0f m; mask %02x)\n",
+                !story_wait_on() ? "turned off" : !local_in_world() ? "loading" : "no other player in range", rd, wait_mask);
     }
 }
 static void story_frame(Cpu *c) {
