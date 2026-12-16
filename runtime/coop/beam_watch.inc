@@ -16,3 +16,16 @@ static bool beam_stalled(BeamMotion *m, const float p[3], uint64_t now, bool pau
 static bool beam_firing(const char *as) {
     return !strcmp(as, "BeamSmall") || !strcmp(as, "BeamLarge") || !strcmp(as, "BeamMiddle");
 }
+
+// Freeze the measured ray at launch. Player IDs and avatar positions can
+// change while the reliable event is in flight.
+static void beam_freeze_ray(CoopBeam *e, const float dir[3], float distance) {
+    e->target = -1;
+    for (int j=0; j<3; j++) e->aim[j] = e->pos[j] + dir[j]*distance;
+}
+static bool beam_recovery(uint64_t shot, uint64_t now) {
+    return shot && now >= shot && now-shot < 550000000ull;
+}
+static bool wildlife_follow_range(float d, bool following, bool recent_unload) {
+    return d < (following ? 85.0f : recent_unload ? 42.0f : 65.0f);
+}

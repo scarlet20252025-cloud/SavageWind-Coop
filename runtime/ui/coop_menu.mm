@@ -35,6 +35,7 @@
 
 extern "C" {
 #include "../coop_net.h"
+#include "../coop/direct_address.h"
 #include "../coop_split.h"
 #include "../coop_upnp.h"
 #include "../coop_steam.h"
@@ -1358,9 +1359,15 @@ extern "C" int coop_menu_press(int id) {
         return COOP_PRESS_REDRAW;
     case R_HOST:
         if (g_settings.coop_mode != COOP_MODE_JOIN) return COOP_PRESS_NONE;
-        if (!ask("Host address", g_settings.coop_host, 23, t, sizeof t)) return COOP_PRESS_NONE;
-        if (strchr(t, ':')) *strchr(t, ':') = 0;  // (the port has its own row)
-        snprintf(g_settings.coop_host, sizeof g_settings.coop_host, "%s", t);
+        if (!ask("Host address", g_settings.coop_host, 80, t, sizeof t)) return COOP_PRESS_NONE;
+        {
+            int p = port();
+            if (!direct_address(t, g_settings.coop_host, sizeof g_settings.coop_host, &p)) {
+                snprintf(g_error, sizeof g_error, "Use IPv4 or hostname[:port] (UDP)");
+                return COOP_PRESS_REDRAW;
+            }
+            g_settings.coop_port = p;
+        }
         settings_save();
         g_error[0] = 0;
         return COOP_PRESS_REDRAW;
@@ -1567,8 +1574,16 @@ static void draw_coop_row(int id, bool &need_setup) {
     }
     if (id == R_HOST) {
         if (g_settings.coop_mode != COOP_MODE_JOIN) opt_disable_next();
-        if (opt_text(title, g_settings.coop_host, 24, "(not set)", desc)) {
-            if (char *colon = strchr(g_settings.coop_host, ':')) *colon = 0;
+        static char direct_buf[96];
+        if (!opt_text_editing(title)) snprintf(direct_buf, sizeof direct_buf, "%s", g_settings.coop_host);
+        if (opt_text(title, direct_buf, sizeof direct_buf, "(not set)", desc)) {
+            int p = port();
+            if (!direct_address(direct_buf, g_settings.coop_host, sizeof g_settings.coop_host, &p)) {
+                snprintf(g_error, sizeof g_error, "Use IPv4 or hostname[:port] (UDP)");
+                ImGui::PopID();
+                return;
+            }
+            g_settings.coop_port = p;
             settings_save();
             g_error[0] = 0;
         }

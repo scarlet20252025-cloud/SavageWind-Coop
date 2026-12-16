@@ -217,7 +217,7 @@ static void horse_coat_apply(Cpu *c, uint64_t pup, int part, const CoopHorse *h,
 // ---- the sender
 static struct {
     struct Held part[HORSE_PARTS];  // (Held: actor, unit, id, best distance, name)
-    uint64_t ridden_ns, scan_ns, own_scan_ns;
+    uint64_t ridden_ns, scan_ns, own_scan_ns, mismatch_ns;
     bool riding, owned;  // owned: it has a saddle / bridle (a registered horse: no time limit, sent before mounting)
     int kind;            // MOUNT_* of part[0]
     bool dev;            // tracked by a dev command (kept like a horse)
@@ -241,6 +241,7 @@ static void horse_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     if (k > 0 && f->body) return;
     if (k == 0 && !(f->kinds >> mk & 1)) return;
     float p[3], d = actor_dist(a, f->at, p);
+    if ((k == 2 || k == 3) && !horse_tack_matches(d)) return;
     if (d >= f->got[k].best) return;
     struct Held *h = &f->got[k];
     h->best = d, h->actor = a, h->unit = LD64(a + PROC_UNIT), h->id = LD32(a + PROC_ID);
@@ -248,7 +249,7 @@ static void horse_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
 }
 // (2026-11-14: horses only appeared in the other game when Link got on top of one) Before any ride,
 // the nearest saddled horse (saddle or bridle within HORSE_ACC_M: a registered horse; wild ones have none) within
-// HORSE_OWN_M of the player is sent too. SAVAGEWIND_COOP_HORSEOWN=0: only after mounting (old rule).
+// HORSE_OWN_M of the player is sent too. Only when SAVAGEWIND_COOP_HORSEOWN=1 (opt-in).
 #define HORSE_OWN_M 120.0f  // (2026-11-14: the horse only appeared really close, so the radius was raised a lot)
 #define HORSE_OWN_MAX 16
 struct HorseOwn { float at[3]; int nb, na; struct Held body[HORSE_OWN_MAX]; float acc[HORSE_OWN_MAX * 2][3]; };
@@ -283,8 +284,7 @@ static void horse_rider_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
 static bool horse_own_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("SAVAGEWIND_COOP_HORSEOWN");
-        on = !(e && e[0] == '0');
+        on = horse_pre_mount_enabled(getenv("SAVAGEWIND_COOP_HORSEOWN"));
     }
     return on;
 }
@@ -294,6 +294,7 @@ static void horse_forget(void) {
     memset(hs.part, 0, sizeof hs.part);
     memset(hs.as_last, 0, sizeof hs.as_last);
     memset(hs.as, 0, sizeof hs.as);
+    hs.mismatch_ns = 0;
     hs.riding = false, hs.owned = false, hs.dev = false, hs.kind = MOUNT_HORSE;
 }
 // Riding by the player's slot-0 AS: HorseWait, HorseRun, JumpHorseRide, CutHorseRide, RideonWaitHorse, DismountHorse...
@@ -317,6 +318,12 @@ static void horse_publish(Cpu *c) {
     float me[3];
     memcpy(me, (void *)(uintptr_t)(pinfo + 0x88), 12);
     if (hs.part[0].actor && !held_alive(&hs.part[0])) horse_forget();
+    // The player may have mounted another horse of the very same model.
+    if (riding && !hs.riding && rkind == MOUNT_HORSE && hs.kind == MOUNT_HORSE && hs.part[0].actor) {
+        horse_forget();
+        hs.find_ns = 0;
+    }
+    if (!riding) hs.mismatch_ns = 0;
     // (mounting another kind than the one sent, e.g. surfing a seal next to our saddled horse: find that one)
     if (riding && !hs.riding && hs.part[0].actor && rkind != hs.kind && !(rkind == MOUNT_HORSE && hs.kind == MOUNT_WILD))
         horse_forget();
@@ -351,17 +358,25 @@ static void horse_publish(Cpu *c) {
             hs.find_ns = now + 250000000ull;  // (nothing near: look again in a moment, not every frame)
         if (track) horse_track = 0;
     }
+    // Keep rider evidence across short actor streaming gaps. An explicit
+    // player mount bypasses the cache, including a horse the player took.
+    static struct RiderMark marks[16];
+    static unsigned mark_next;
+    static int rider_c = -1;
+    bool protect_rider = env_on("SAVAGEWIND_COOP_HORSERIDER", &rider_c);
+    if (riding && hs.part[0].actor)
+        for (int j = 0; j < 16; j++)
+            if (marks[j].actor == hs.part[0].actor) marks[j].until = 0;
     if (!riding && !hs.part[0].actor && horse_own_on() && now >= hs.own_scan_ns) {  // (our saddled horse nearby)
         hs.own_scan_ns = now + 1000000000ull;
         static struct HorseOwn o;
         memset(&o, 0, sizeof o);
         memcpy(o.at, me, 12);
         walk_actors(c, horse_any_name, horse_own_seen, &o);
-        static int rider_c = -1;
         static struct HorseRiders rd;
         rd.n = 0;
         memcpy(rd.at, me, 12);
-        if (o.nb && env_on("SAVAGEWIND_COOP_HORSERIDER", &rider_c)) walk_actors(c, horse_rider_name, horse_rider_seen, &rd);
+        if (o.nb && protect_rider) walk_actors(c, horse_rider_name, horse_rider_seen, &rd);
         int best = -1;
         for (int i = 0; i < o.nb; i++) {
             float bp[3], dummy = actor_dist(o.body[i].actor, me, bp);
@@ -370,6 +385,16 @@ static void horse_publish(Cpu *c) {
             for (int j = 0; j < rd.n && !ridden; j++) {
                 float dx = rd.p[j][0] - bp[0], dy = rd.p[j][1] - bp[1], dz = rd.p[j][2] - bp[2];
                 ridden = dx * dx + dy * dy + dz * dz < HORSE_RIDER_M * HORSE_RIDER_M;
+            }
+            if (protect_rider) {
+                struct Held *h = &o.body[i];
+                struct RiderMark *found = NULL;
+                for (int j = 0; j < 16; j++)
+                    if (rider_recent(&marks[j], h->actor, h->id, now)) found = &marks[j];
+                if (ridden) {
+                    if (!found) found = &marks[mark_next++ % 16];
+                    *found = (struct RiderMark){h->actor, now + 30000000000ull, h->id};
+                } else if (found) continue;
             }
             if (ridden) {
                 static uint64_t said_actor;
@@ -382,7 +407,7 @@ static void horse_publish(Cpu *c) {
             bool saddled = false;
             for (int j = 0; j < o.na && !saddled; j++) {
                 float dx = o.acc[j][0] - bp[0], dy = o.acc[j][1] - bp[1], dz = o.acc[j][2] - bp[2];
-                saddled = dx * dx + dy * dy + dz * dz < HORSE_ACC_M * HORSE_ACC_M;
+                saddled = horse_tack_matches(sqrtf(dx * dx + dy * dy + dz * dz));
             }
             if (saddled && (best < 0 || o.body[i].best < o.body[best].best)) best = i;
         }
@@ -508,6 +533,18 @@ static void horse_publish(Cpu *c) {
         if (!saddle) memcpy(ref, hm, sizeof ref);
         if (mtx_inv(ref, inv)) {
             mtx_mul(inv, pm, rel);
+            // Ignore transient offsets during the mount animation. If the
+            // rider stays off the selected saddle, reacquire on the next scan.
+            if (saddle && horse_seat_mismatch(rel) && !starts(as, "Dismount")) {
+                if (!hs.mismatch_ns) hs.mismatch_ns = now;
+                if (now - hs.mismatch_ns >= 450000000ull) {
+                    LOG("[coop] horse: rider off selected saddle for 450 ms, reacquiring mount\n");
+                    horse_forget();
+                    hs.find_ns = now + 100000000ull;
+                    coop_net_set_horse(NULL);
+                    return;
+                }
+            } else hs.mismatch_ns = 0;
             bool ok = true;
             for (int i = 0; i < 12 && ok; i++) ok = isfinite(rel[i]) && fabsf(rel[i]) <= ((i & 3) == 3 ? 10.0f : 1.5f);
             if (ok) {

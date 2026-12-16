@@ -191,6 +191,7 @@ static bool drops_cooking_active(Cpu *c, const float me[3], uint64_t now, struct
 #define DROP_LIFE_OFS 0xd4c    // weapon actor: durability (s32)
 #define THROW_BODY_R 1.2f      // the other player's body (its 0.4 m collision capsule + the blade ahead of the grip; 34: was 0.8)
 struct Drop {
+    uint64_t pot_release_ns;
     uint32_t id, pid;
     int32_t life;              // weapons: durability seen last (actor +0xd4c)
     int32_t life_want;         // a copy: the original's durability, written for its first frames (-1: none)
@@ -1458,7 +1459,7 @@ static void drops_cook_cancel(const float me[3], uint64_t now) {
     }
     for (int i = 0; i < drop_n; i++) {
         struct Drop *d = &drops[i];
-        if (!d->ours || !strncmp(d->name, "Weapon_", 7) || dist3(d->pos, me) > 4.5f) continue;
+        if (!d->ours || d->tree || !strncmp(d->name, "Weapon_", 7) || dist3(d->pos, me) > 4.5f) continue;
         if (!d->sent) {
             LOG("[coop] drops: our %s (id %08x) cooked in pot: not a drop\n", d->name, d->id);
             drop_forget(d), i--;
@@ -1836,7 +1837,7 @@ static void drops_frame(Cpu *c) {
             drop_copy_move(c, d, d->tree_at, d->tree_rot, "sank through the ground");
             continue;
         }
-        if (cooknodrop_on() && d->ours && strncmp(d->name, "Weapon_", 7) && drops_in_cookpot(&drop_pots_now, p)) {
+        if (cooknodrop_on() && d->ours && !d->tree && strncmp(d->name, "Weapon_", 7) && drops_in_cookpot(&drop_pots_now, p)) {
             if (!d->sent) {
                 LOG("[coop] drops: our %s (id %08x) in cooking pot: not a drop\n", d->name, d->id);
                 drop_forget(d), i--;
@@ -1866,6 +1867,15 @@ static void drops_frame(Cpu *c) {
                 bool vel_ready = d->vel_samples >= 3;
                 if (!vel_ready && now - d->made_ns < 100000000ull) may = false;
             }
+        }
+        if (may && !d->sent && !d->tree && cooknodrop_on() && ingredient_candidate(d->name)) {
+            // A menu actor may first appear after this frame's pot scan.
+            if (!drop_pots_now.n && !d->pot_release_ns && !drop_pots_now.active && d->made_ns == now)
+                walk_actors(c, cookpot_want, cookpot_seen, &drop_pots_now);
+            bool near_pot = false;
+            for (int j = 0; j < drop_pots_now.n; j++)
+                if (dist3(p, drop_pots_now.pos[j]) < 3.5f) near_pot = true;
+            if (pot_defer(&d->pot_release_ns, now, near_pot, paused)) may = false;
         }
         bool send_new = may && !d->sent, send_upd = false, send_mid = false;
         if (may && d->sent && early && d->resting && !paused && d->updates < DROP_UPDATES_MAX)

@@ -170,7 +170,7 @@ static void event_dev_frame(Cpu *c) {
 // old man's appearance (then his conversation, answered by each player). SAVAGEWIND_COOP_STORY=0 turns this off.
 #define EV_STORY COOP_EV_STORY
 #define STORY_RADIUS 50.0f
-#define STORY_WAIT_NS 150000000000ull  // (2026-11-13: longer than the partner waits for us, STORY_HOLD_NS)
+#define STORY_WAIT_NS 15000000000ull  // expire delayed requests while busy
 #define STORY_DEDUP_NS 60000000000ull
 #define STORY_GIVEUP_NS 10000000000ull  // (STORYGIVEUP: refused this long while free: "not started")
 static bool story_on(void) {
@@ -264,6 +264,7 @@ static bool king_talk_personal(const char *flow) {
     return !strncmp(flow, "Npc_King_Vagrant", 16) || !strcmp(flow, "Npc_King_Common");
 }
 static bool story_shared(const char *flow, const char *entry) {
+    if (local_reaction(flow)) return false;
     // (2026-12-02, protocol 111, GitHub #22) the host's Options > Co-op "Shared cutscenes" off: every cutscene is each
     // player's own (as with SAVAGEWIND_COOP_STORY=0, but chosen by the host for everyone). -1 (not heard yet): on.
     if (coop_net_on() && coop_net_shared_story() == 0) return false;
@@ -316,13 +317,14 @@ static float story_range(const char *flow, const char *entry) {
 }
 static uint64_t story_busy_until;  // (dev `coop storybusy <s>`, FAKE: we act as if an event (a talk) ran until then)
 #include "story_inbox.inc"
-static struct { char flow[48], entry[48]; uint64_t at; } story_done[8];  // events that ran here (dedup)
+static struct { char flow[48], entry[48]; uint32_t area; uint64_t at; } story_done[32];  // events that ran here (dedup)
 static struct { char flow[48], entry[48]; uint64_t at; } story_mine;  // the event we started for them (not sent back)
 static void story_ack(const char *flow, const char *entry, bool started);
 static bool beast_join_quiet(void);  // (coop/beast.inc)
 static void story_reset_room(void) {
     memset(story_matrix, 0, sizeof story_matrix);
     memset(&story_in, 0, sizeof story_in);
+    story_count = 0;
     memset(story_done, 0, sizeof story_done);
     story_mine.at = 0;
 }
@@ -338,7 +340,7 @@ static void story_ev(const uint8_t *data, int len) {
         story_ack(e.flow, e.entry, false);
         return;
     }
-    if (!story_offer(&e, matrix, plat_now_ns())) {
+    if (!story_offer(world_ev_origin, &e, matrix, plat_now_ns())) {
         story_ack(e.flow, e.entry, false);
         return;
     }
@@ -352,22 +354,10 @@ static void storyreq_ev(const uint8_t *data, int len) {
     if ((unsigned)world_ev_origin < COOP_MAX_PLAYERS)
         story_matrix[world_ev_origin] = (StoryMatrix){q, plat_now_ns()};
 }
-// ---- waiting for the partner (2026-11-13: if one finishes first, the game should wait for the other one to
-// finish talking to play the cutscene, so everyone always sees the same thing). When a shared cutscene starts here
-// and the partner is near enough to get it (same area, in range), our game stops at the cutscene's first frame (the
-// game thread waits in story_hold) until the partner's game starts the same cutscene (or both started it on their
-// own): then both play it from the start together. The partner answers with EV_STORY_ACK: started, or not started
-// (too far, already seen, no free moment). We wait at most STORY_HOLD_NS, or until the partner is gone.
-// SAVAGEWIND_COOP_STORYWAIT=0 turns the wait off (the partner then starts the cutscene late, as before).
+// Never block the simulation for peers. ACKs remain for older peers.
 #define EV_STORY_ACK 13
-#define STORY_HOLD_NS 120000000000ull
 typedef struct EvStoryAck { char flow[48], entry[48]; uint32_t started; } EvStoryAck;
 _Static_assert(sizeof(EvStoryAck) <= COOP_EVENT_DATA && sizeof(EvStory) <= COOP_EVENT_DATA, "story events fit an event");
-static bool story_wait_on(void) {
-    static int on = -1;
-    if (on < 0) on = !(getenv("SAVAGEWIND_COOP_STORYWAIT") && !strcmp(getenv("SAVAGEWIND_COOP_STORYWAIT"), "0"));
-    return on;
-}
 static void story_ack(const char *flow, const char *entry, bool started) {
     EvStoryAck a = {{0}, {0}, started};
     snprintf(a.flow, sizeof a.flow, "%s", flow);
@@ -379,82 +369,7 @@ static void story_ack_ev(const uint8_t *data, int len) {  // (an answer that cam
     EvStoryAck a;
     memcpy(&a, data, sizeof a);
     a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
-    LOG("[coop] story: late answer for %s / %s (%s there)\n", a.flow, a.entry, a.started ? "started" : "not started");
-}
-// (STORYMULTI) Wait for EVERY other world player who will get this cutscene (wait_mask: same area, in range, in
-// the world), not only the world partner: in 3-player rooms an extra guest's answer was ignored and the wait only
-// looked at the partner. Each pending player answers with EV_STORY_ACK (origin = that player, carried by the host
-// relay); the wait ends when all answered "started", any answers "not started", or the pending set empties (player
-// gone / dead) / the timeout.
-static void story_hold(Cpu *c, const char *flow, const char *entry, uint32_t wait_mask) {
-    uint64_t t0 = plat_now_ns();
-    const char *why = "no answer in time";
-    LOG("[coop] story: waiting for the other player(s) before %s / %s (mask %02x)\n", flow, entry, wait_mask);
-    uint32_t pending = wait_mask;
-    for (bool done = false; !done;) {
-        plat_sleep_until_ns(plat_now_ns() + 5000000ull);
-        if (plat_now_ns() - t0 > STORY_HOLD_NS) break;
-        // (a dead / gone player (game over, then a reload) reads no events until it is back: don't wait for it; the
-        // old rule applied to the partner only, now to each pending player)
-        for (int p = 0; p < COOP_MAX_PLAYERS && pending; p++) {
-            if (!(pending >> p & 1)) continue;
-            CoopState rs;
-            double age = 99;
-            coop_net_view(p);
-            bool ok = coop_net_get_remote(&rs, &age);
-            coop_net_view(-1);
-            if (!ok || age > 5.0) { pending &= ~(1u << p); why = "the other player is gone"; continue; }
-            if (rs.anim == COOP_ANIM_DIE || rs.anim == COOP_ANIM_SWIM_DIE || rs.anim == COOP_ANIM_HORSE_DEAD ||
-                rs.anim == COOP_ANIM_MASTER_DEAD) {
-                pending &= ~(1u << p);
-                why = "the other player's Link is dead";
-            }
-        }
-        if (!pending) { done = true; break; }
-        uint16_t type;
-        int len;
-        uint8_t data[COOP_EVENT_DATA];
-        int origin = 0;
-        while (!done && coop_net_next_event_from(&type, data, &len, &origin)) {
-            if (type == EV_STORY_ACK && len == (int)sizeof(EvStoryAck) && origin >= 0 && origin < COOP_MAX_PLAYERS &&
-                (pending >> origin & 1)) {
-                EvStoryAck a;
-                memcpy(&a, data, sizeof a);
-                a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
-                if (strcmp(a.flow, flow) || strcmp(a.entry, entry)) continue;
-                pending &= ~(1u << origin);
-                if (!a.started) {
-                    why = "it will not start there";
-                    done = true;
-                } else if (!pending) {
-                    why = "it started there";
-                    done = true;
-                }
-            } else if (type == EV_STORY && len == (int)sizeof(EvStory)) {
-                story_take_matrix(origin);
-                EvStory e;
-                memcpy(&e, data, sizeof e);
-                e.flow[sizeof e.flow - 1] = e.entry[sizeof e.entry - 1] = 0;
-                if (!strcmp(e.flow, flow) && !strcmp(e.entry, entry)) {  // (it started there on its own: both waiting)
-                    story_ack(flow, entry, true);
-                    if (origin >= 0 && origin < COOP_MAX_PLAYERS) pending &= ~(1u << origin);
-                    if (!pending) {
-                        why = "it started there too";
-                        done = true;
-                    }
-                } else {
-                    // (2026-11-14) the other game started ANOTHER cutscene and waits for us, while we wait for it: both
-                    // held 2 x 120 s at Ganon's death (castle test). Say no to theirs and stop waiting.
-                    story_ack(e.flow, e.entry, false);
-                    why = "the other player is in another cutscene";
-                    done = true;
-                }
-            } else {
-                world_event_from(c, type, data, len, origin);  // (everything else as usual)
-            }
-        }
-    }
-    LOG("[coop] story: stopped waiting before %s / %s after %.1f s: %s\n", flow, entry, (plat_now_ns() - t0) / 1e9, why);
+    LOG("[coop] story: answer for %s / %s (%s there)\n", a.flow, a.entry, a.started ? "started" : "not started");
 }
 // ---- (2026-11-13 RE, Ghidra 0x7101117b08 = the Demo_CallDemo action, 0x7101117860 = its lookup) A cutscene called
 // from inside a running event (a talk that ends in a cutscene) does not become a new event: the event's list object L
@@ -506,18 +421,19 @@ static bool calldemo_watch(uint64_t ev, char flow[48], char entry[48]) {
 }
 // A cutscene started here (a new event, or one called from inside the running event): remember it (dedup), answer
 // the other game if it was theirs, else tell them and wait for them when they will get it.
-static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t now, uint32_t here, uint64_t ev) {
+static void story_started(const char *flow, const char *entry, uint64_t now, uint32_t here, uint64_t ev) {
     bool replayed = story_mine.at && now - story_mine.at < 30000000000ull && !strcmp(flow, story_mine.flow) &&
                     !strcmp(entry, story_mine.entry);
     if (replayed) story_mine.at = 0, story_ack(flow, entry, true);  // (the other game waits for this)
     // (2026-11-14) the other player's same cutscene, still waiting to start here: it just did (our own flow called it;
     // the castle's cutscenes run in both games' flows). Our EV_STORY below tells the waiting game.
-    if (story_in.pending && !strcmp(story_in.e.flow, flow) && !strcmp(story_in.e.entry, entry)) story_in.pending = false;
+    if (story_in.pending && story_in.e.area == here && !strcmp(story_in.e.flow, flow) && !strcmp(story_in.e.entry, entry)) story_in.pending = false;
     int k = 0;
-    for (int i = 1; i < 8; i++)
+    for (int i = 1; i < 32; i++)
         if (story_done[i].at < story_done[k].at) k = i;
     snprintf(story_done[k].flow, sizeof story_done[k].flow, "%s", flow);
     snprintf(story_done[k].entry, sizeof story_done[k].entry, "%s", entry);
+    story_done[k].area = here;
     story_done[k].at = now;
     CoopState rs = {0};
     double rage = 99;
@@ -555,30 +471,6 @@ static void story_started(Cpu *c, const char *flow, const char *entry, uint64_t 
         uint32_t recipients = coop_net_send_story(&e, qok ? &q : NULL);
         bool sent = recipients != 0;
         LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full");
-        // (STORYMULTI) wait for every other world player who will get the cutscene (same area, in range, in the
-        // world), not only the world partner: wait_mask has one bit per such player.
-        uint32_t wait_mask = 0;
-        {
-            float srange = story_range(flow, entry);
-            uint32_t w = coop_net_world_players(5.0) & recipients;
-            int meid = coop_net_my_id();
-            for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
-                if (!(w >> p & 1) || p == meid) continue;
-                CoopState ps;
-                double pa = 99;
-                coop_net_view(p);
-                bool ok = coop_net_get_remote(&ps, &pa);
-                coop_net_view(-1);
-                if (ok && pa < 5.0 && (ps.flags & COOP_FLAG_IN_WORLD) && ps.area == here && dist3(e.pos, ps.pos) <= srange)
-                    wait_mask |= 1u << p;
-            }
-        }
-        float rd = dist3(e.pos, rs.pos);
-        if (sent && story_wait_on() && wait_mask && local_in_world())
-            story_hold(c, flow, entry, wait_mask);
-        else if (sent)
-            LOG("[coop] story: not waiting for the other player (%s, %.0f m; mask %02x)\n",
-                !story_wait_on() ? "turned off" : !local_in_world() ? "loading" : "no other player in range", rd, wait_mask);
     }
 }
 static void story_frame(Cpu *c) {
@@ -603,7 +495,7 @@ static void story_frame(Cpu *c) {
         char flow[48], entry[48];
         if (in_guest(ev) && text_at(LD64(ev + 0x68), flow, sizeof flow) && text_at(LD64(ev + 0xc0), entry, sizeof entry))
         {
-            story_started(c, flow, entry, now, here, ev);
+            story_started(flow, entry, now, here, ev);
             shrine_door_scene_started(flow);  // (coop/gate.inc: the partner's pedestal scene with ours)
         }
     }
@@ -619,7 +511,7 @@ static void story_frame(Cpu *c) {
         if (ok && (!strncmp(of, "Demo", 4) || !strncmp(of, "SDemo_", 6))) ok = story_shared(of, oe);
         for (size_t i = 0; ok && i < sizeof solo / sizeof *solo; i++)
             if (!strncmp(of, solo[i], strlen(solo[i]))) ok = false;
-        if (ok) story_started(c, flow, entry, now, here, 0);  // (a called cutscene: the running event's matrix is not its own)
+        if (ok) story_started(flow, entry, now, here, 0);  // (a called cutscene: the running event's matrix is not its own)
     }
     static uint64_t monk_sent_ns;  // (the monk's barrier was signalled: its scene should start within a few frames)
     if (monk_sent_ns && now - monk_sent_ns > 5000000000ull && !in_guest(ev) && local_in_world()) {
@@ -631,15 +523,17 @@ static void story_frame(Cpu *c) {
             LOG("[coop] story: the monk's barrier started nothing here; scene started directly: %s\n", ok ? "yes" : "no");
         }
     }
+    story_promote();
     if (!story_in.pending) return;
     EvStory *e = &story_in.e;
     const float *me = (const float *)(uintptr_t)(player_info_ptr() + 0x88);
     float d = dist3(me, e->pos);
     const char *why = NULL;
-    for (int i = 0; i < 8 && !why; i++)
-        if (story_done[i].at && now - story_done[i].at < STORY_DEDUP_NS && !strcmp(story_done[i].flow, e->flow) &&
+    for (int i = 0; i < 32 && !why; i++)
+        if (story_done[i].area == here && story_done[i].at && now - story_done[i].at < STORY_DEDUP_NS && !strcmp(story_done[i].flow, e->flow) &&
             !strcmp(story_done[i].entry, e->entry))
             why = "it ran here already";
+    if (!why && !(coop_net_world_players(5.0) & (1u << story_in.origin))) why = "sender left";
     if (!why && e->area != here) why = "another area";
     if (!why && !story_shared(e->flow, e->entry)) why = "not shared here now";  // (2026-11-14: e.g. a memory found since)
     if (!why && d > story_range(e->flow, e->entry)) why = "too far";
@@ -674,7 +568,7 @@ static void story_frame(Cpu *c) {
         }
         return;
     }
-    if (in_guest(ev) || !local_in_world() || now < story_busy_until) {  // (wait: an event is running, or a load)
+    if (in_guest(ev) || !local_in_world() || now < story_busy_until || reload_guard() || local_paused()) {  // (wait: an event is running, or a load)
         story_in.idle_since = 0;
         return;
     }
@@ -691,6 +585,7 @@ static void story_frame(Cpu *c) {
             e->flow, e->entry, (int)(STORY_GIVEUP_NS / 1000000000ull));
         return;
     }
+    if (now < story_in.retry_at) return;
     if (!story_in.idle_since) story_in.idle_since = now;
     uint64_t link = LD64(player_info_ptr() + 0x60), pa = memories_actor(c, e->flow, e->entry, link);  // (memories.inc)
     bool monk = story_monk(e->flow, e->entry) && monk_signal(c);
@@ -707,8 +602,16 @@ static void story_frame(Cpu *c) {
     static int spot_on = -1;
     CoopState spot_rs;
     double spot_age = 99;
-    bool spot = !monk && pa == link && d < 40.0f && env_on("SAVAGEWIND_COOP_STORYSPOT", &spot_on) &&
-                coop_net_get_remote(&spot_rs, &spot_age) && spot_age < 5.0 && isfinite(spot_rs.yaw);
+    // The world partner may be a third player. Only use the sender's facing.
+    coop_net_view(story_in.origin);
+    bool sender_ready = coop_net_get_remote(&spot_rs, &spot_age);
+    coop_net_view(-1);
+    // No pre-scene warp from midair, impact, horse or delayed party requests.
+    bool walking = local_anim_now == COOP_ANIM_WAIT || local_anim_now == COOP_ANIM_WALK ||
+                   local_anim_now == COOP_ANIM_RUN;
+    bool spot = walking && now - story_in.at < 1500000000ull &&
+                fabsf(last_local.vertical) < 1.5f && !monk && pa == link && d < 40.0f && env_on("SAVAGEWIND_COOP_STORYSPOT", &spot_on) &&
+                sender_ready && spot_rs.area == here && (spot_rs.flags & COOP_FLAG_IN_WORLD) && spot_age < 1.0 && isfinite(spot_rs.yaw);
     if (spot && !story_in.spot) {  // (not while our Link rides a horse / Sidon / the seal / the bike: moving the body
         char ras[64] = "";        // alone would leave it off its mount; the scene then starts from where we are)
         if (in_guest(link)) as_name_slot(c, link, 0, ras, sizeof ras);
@@ -747,6 +650,7 @@ static void story_frame(Cpu *c) {
         LOG("[coop] story: %s starts from the other game's scene place %.2f %.2f %.2f\n", e->flow, sq->m[3], sq->m[7],
             sq->m[11]);
     }
+    story_in.retry_at = now + 150000000ull;  // refused requests: bounded retry independent of FPS
     bool spot_started = monk || event_start(c, pa, e->flow, e->entry);
     evt_req.on = false;
     if (spot_started || (pa != link && event_start(c, link, e->flow, e->entry))) {

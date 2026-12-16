@@ -235,6 +235,7 @@ struct WpTimer {
     int owner;              // 0 nobody, 1 us, 2 remote
     uint16_t gen, top;
     bool last_on, last_in_on, have_remote, remote_on;
+    bool lag_consumed;
     float wait_time, last_elapsed, remote_elapsed, remote_wait;
     uint64_t found_ns, changed_ns, sent_ns, remote_ns, applied_ns, ai_try_ns;
 };
@@ -825,6 +826,10 @@ static void wp_timers_frame(Cpu *c, bool together, uint64_t now) {
         if (!isfinite(elapsed) || elapsed < 0.0f) elapsed = 0.0f;
         bool has_in = wp_link_has_basic(c, t->actor);
         bool in_on = has_in ? wp_link_is_basic_on(c, t->actor) : false;
+        if (t->kind == COOP_WP_TIMELAG) {
+            if (!in_on) t->lag_consumed = false;
+            else if (on) t->lag_consumed = true;
+        }
 
         if (!together) {
             t->owner = 0; t->have_remote = false;
@@ -924,12 +929,14 @@ static void wp_timers_frame(Cpu *c, bool together, uint64_t now) {
             } else {
                 // SwitchTimeLag: only act while our incoming BasicSig is ON so SwitchTimeLag::calc_ never fights us.
                 if (in_on && now - t->remote_ns < 5000000000ull) {
-                    if (t->remote_on && !on && now - t->applied_ns > 250000000ull) {
+                    if (lag_can_raise(in_on, on, t->lag_consumed, t->remote_on, now - t->remote_ns) &&
+                        now - t->applied_ns > 250000000ull) {
+                        t->lag_consumed = true;
                         wp_ai_change_child(c, t->ai, WP_STR_ON);
                         STF(t->ai + 0x40, 0.0f);
                         t->applied_ns = now;
                         LOG("[coop] water: SwitchTimeLag %u ON here too\n", t->hash);
-                    } else if (!t->remote_on && !on && want_el < wt - 2.0f && fabsf(elapsed - want_el) > 4.5f &&
+                    } else if (!t->lag_consumed && !t->remote_on && !on && want_el < wt - 2.0f && want_el - elapsed > 4.5f &&
                                now - t->applied_ns > 400000000ull) {
                         STF(t->ai + 0x40, want_el);
                         t->applied_ns = now;

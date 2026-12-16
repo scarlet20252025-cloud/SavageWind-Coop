@@ -16,3 +16,26 @@ static bool plateau_ready(bool shared, bool guest, bool calm, bool cleared, bool
 static bool plateau_busy(const char *flag, bool prohibited, bool by_host) {
     return prohibited && !(by_host && plateau_index(flag) >= 0);
 }
+
+// A second, length-tagged snapshot on the existing host-only reward channel.
+// The bit order is fixed; no peer-supplied flag or item strings are executed.
+static const struct { const char *clear, *item, *upgraded; } champion_keys[] = {
+    {"Clear_RemainsWind", "Obj_HeroSoul_Rito", "Obj_DLC_HeroSoul_Rito"},
+    {"Clear_RemainsWater", "Obj_HeroSoul_Zora", "Obj_DLC_HeroSoul_Zora"},
+    {"Clear_RemainsFire", "Obj_HeroSoul_Goron", "Obj_DLC_HeroSoul_Goron"},
+    {"Clear_RemainsElectric", "Obj_HeroSoul_Gerudo", "Obj_DLC_HeroSoul_Gerudo"}
+};
+static int champion_index(const char *name) {
+    for (int i = 0; i < 4; ++i)
+        if (!strcmp(name, champion_keys[i].item)) return i;
+    return -1;
+}
+static bool champion_packet(int origin, const uint8_t *data, int len) {
+    return origin == 0 && len == 2 && data[0] == 0xc1 && !(data[1] & 0xf0);
+}
+typedef struct {
+    uint64_t host, calm, next, proof_at, champion_at, retry[4];
+    uint8_t flags, champions;
+    int attempts;
+} ProgressState;
+static ProgressState plateau;

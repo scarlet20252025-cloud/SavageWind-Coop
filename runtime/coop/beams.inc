@@ -17,8 +17,7 @@
 //    fx+0xa8; the frame counter at action+0x140 rises; the end point is kept at action+0x144. On end both effects are
 //    killed (0x700056d010) and "Target_End" is emitted at the end point. Sound: SLink "BeamSightSearch" (loop) while
 //    aiming, "BeamSightLocked" at the end.
-// Owner: every new GuardianBeam near a Guardian we run is sent once (COOP_BEAM_SHOT: start, direction, the player it
-// flies at, as an offset from that player's body); while a GuardianAimBeam's laser is live it is sent (COOP_BEAM_AIM,
+// Owner: send the measured launch ray once (COOP_BEAM_SHOT, fixed world point); while a GuardianAimBeam's laser is live it is sent (COOP_BEAM_AIM,
 // every BEAM_AIM_KEEP_NS and when it moves) and its end (AIM_END). Followers: the laser is drawn from their copy's
 // cannon to the same player (their own Link when it is them, else that player's avatar); the beam is created and flies
 // at that player. No damage is sent: the beam itself hits the targeted player in their own game (a perfect guard there
@@ -40,8 +39,8 @@
 #define BEAM_SPEED 200.0f         // GuardianBeam's Speed parameter
 #define BEAM_HIT_R 6.0f           // the player whose body the beam's line passes nearest within this is its target
 #define BEAM_COPY_R 4.5f          // a follower's beam starts outside this sphere around the Guardian copy's middle
-#define BEAM_AIM_KEEP_NS 300000000ull
-#define BEAM_AIM_GAP_NS 150000000ull
+#define BEAM_AIM_KEEP_NS 200000000ull
+#define BEAM_AIM_GAP_NS 75000000ull
 #define BEAM_AIM_TIMEOUT_NS 1200000000ull
 #define BEAM_BODY_UP 0.8f         // a player's body centre above the feet / position
 
@@ -319,12 +318,10 @@ static void beam_shot_send(const struct BeamFlight *f, uint32_t area, const char
         float q[3] = {p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t}, off = dist3(q, b[i].c);
         if (off < bd) bd = off, best = i, bt = t;
     }
-    if (best >= 0) {
-        e.target = (int8_t)b[best].pid;
-        for (int j = 0; j < 3; j++) e.aim[j] = p[j] + d[j] * bt - b[best].c[j];
-    } else {
-        for (int j = 0; j < 3; j++) e.aim[j] = p[j] + d[j] * 100.0f;
-    }
+    // Keep the projected distance for the launch clearance calculation,
+    // but never steer a fired beam toward the receiver's newer player pose.
+    beam_freeze_ray(&e, d, best >= 0 ? bt : 100.0f);
+    foe->beam_launch_ns = now;
     bool ok = coop_beam_ok(&e) && coop_net_send_event(COOP_EV_BEAM, &e, sizeof e);
     if (ok) beam_shots_sent++;
     static unsigned said;
@@ -391,11 +388,14 @@ static bool aimsrc_ok(const struct BeamAimSrc *s) {
 static void beam_aim_send(struct BeamAimSrc *s, uint32_t area, uint8_t what, const float org[3], const float end[3],
                           uint64_t now) {
     CoopBeam e = {s->hash, area, what, s->kind, -1, 0, {0}, {0}, 0};
+    struct Enemy *runner = beam_enemy_by_hash(s->hash);
+    if (runner && what == COOP_BEAM_AIM_END) runner->beam_end_ns = now;
+    if (runner && what == COOP_BEAM_AIM && beam_recovery(runner->beam_launch_ns, now)) return;
     float bp[3];
     beam_mpos(s->body, bp);
     if (what == COOP_BEAM_AIM) {
         for (int k = 0; k < 3; k++) e.pos[k] = org[k] - bp[k];
-        beam_aim_at_point(end, 5.0f, &e);
+        beam_aim_at_point(end, 1.35f, &e);
     }
     bool ok = coop_beam_ok(&e) && coop_net_send_event(COOP_EV_BEAM, &e, sizeof e);
     if (ok && what == COOP_BEAM_AIM) beam_aims_sent++;
@@ -451,7 +451,7 @@ static void beam_lasers_owner(uint32_t area, uint64_t now, bool scan) {
             }
             if (on) {
                 CoopBeam probe = {0};
-                beam_aim_at_point(end, 5.0f, &probe);
+                beam_aim_at_point(end, 1.35f, &probe);
                 bool moved = !s->on || probe.target != s->last.target ||
                              fabsf(probe.aim[0] - s->last.aim[0]) + fabsf(probe.aim[1] - s->last.aim[1]) +
                                      fabsf(probe.aim[2] - s->last.aim[2]) > 0.5f;
@@ -629,6 +629,9 @@ static int beam_copy_kills, beam_copy_dels;
 static bool beam_guardian_aiming(uint32_t hash) {
     if (!hash) return false;
     uint64_t now = plat_now_ns();
+    struct Enemy *runner = beam_enemy_by_hash(hash);
+    if (runner && (beam_recovery(runner->beam_launch_ns, now) ||
+        beam_recovery(runner->beam_end_ns, now))) return true;
     for (int i = 0; i < BEAM_LASERS; i++)
         if (aimsrc[i].actor && aimsrc[i].hash == hash && aimsrc[i].on && aimsrc_ok(&aimsrc[i])) return true;
     for (int i = 0; i < BEAM_LASERS; i++)
@@ -786,7 +789,10 @@ static void beam_shot_show(Cpu *c, const CoopBeam *e) {
         beam_shots_shown++;
     }
     static unsigned said;
-    if (said++ < 80)
+    if (e->target < 0 && said < 80)
+        LOG("[coop] beams: %s of Guardian %u fixed ray %.2f %.2f %.2f: %s\n",
+            beam_kind_names[e->kind], e->hash, d[0], d[1], d[2], a ? "created" : "NOT created");
+    if (said++ < 80 && e->target >= 0)
         LOG("[coop] beams: %s of Guardian %u at player %d, %.1f m (start pushed %.1f m): %s\n", beam_kind_names[e->kind],
             e->hash, e->target, len - t0, t0, a ? "created" : "NOT created");
 }
@@ -803,6 +809,10 @@ static void beam_ev(Cpu *c, const uint8_t *data, int len) {
     if (!local_in_world() || !player_info_ptr() || local_area(area, sizeof area) != e.area) return;
     struct Enemy *foe = beam_enemy_by_hash(e.hash);
     if (foe && foe->mine && !foe->following) return;  // (we run that Guardian: ours is the real one)
+    // A delayed stop or shot from the previous runner must not override
+    // the new runner's laser. Guests receive relays, so check on host only.
+    if (foe && coop_net_is_host() && !foe->spawned && foe->guest_runs &&
+        foe->owner_pid > 0 && world_ev_origin != foe->owner_pid) return;
     if (e.what == COOP_BEAM_SHOT) {
         struct BeamLaserView *v = lview_for(e.hash, false);
         if (v) lview_stop(c, v, true), v->last_ns = 0, v->hash = 0;
@@ -828,11 +838,14 @@ static void beam_ev(Cpu *c, const uint8_t *data, int len) {
         window_n++;
         if (slot < 0) slot = oldest;
         last_shot[slot].hash = e.hash, last_shot[slot].ns = now;
+        if (foe) foe->beam_launch_ns = now;
         beam_shot_show(c, &e);
         return;
     }
     if (!beamlaser_on() || !beam_mem()) return;
+    if (foe && e.what == COOP_BEAM_AIM && beam_recovery(foe->beam_launch_ns, plat_now_ns())) return;
     if (e.what == COOP_BEAM_AIM_END) {
+        if (foe) foe->beam_end_ns = plat_now_ns();
         struct BeamLaserView *v = lview_for(e.hash, false);
         if (v) lview_stop(c, v, true), v->last_ns = 0, v->hash = 0;
         return;

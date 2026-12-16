@@ -45,7 +45,7 @@ static bool npclog_on(void) {
     return on;
 }
 static bool npc_name(const char *n) {
-    if (strncmp(n, "Npc_", 4)) return false;
+    if (strncmp(n, "Npc_", 4) || road_rider(n)) return false;
     static const char *const skip[] = {
         "Npc_King",         // the old man (story, paraglider)
         "Npc_DressFairy",   // Great Fairies
@@ -259,6 +259,15 @@ static void npc_follow(Cpu *c, struct Npc *n) {
     bool fresh = coop_net_remote_enemy_pos(n->hash, p, rot, &age, as, sizeof as) && age < NPC_MAX_AGE &&
                  coop_net_remote_enemy_flags(n->hash, &f, &fage) && (f & COOP_ENEMY_MTXPOS);
     if (!fresh) { npc_release(n, "no position from the other side"); return; }
+    // Moving a traveller independently of its local mount detaches the rider.
+    if (horse_rider_name(n->name)) {
+        char local[64] = "";
+        player_as_name(c, n->actor, local, sizeof local);
+        if (strstr(as, "Horse") || strstr(as, "Ride") || strstr(local, "Horse") || strstr(local, "Ride")) {
+            npc_release(n, "traveller follows local mount");
+            return;
+        }
+    }
     float ql = rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2] + rot[3] * rot[3];
     if (!(ql > 0.8f && ql < 1.2f)) { npc_release(n, "bad rotation"); return; }
     const float *am = (const float *)(uintptr_t)(n->actor + ACTOR_MTX);

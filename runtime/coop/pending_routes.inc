@@ -12,6 +12,7 @@ static void pending_remove(int index, int last) {
 // and each network origin have independent chest, map and held-scene context.
 typedef struct {
     bool taken, chest, map;
+    char shrine[16];
     int held;  // one-based index, zero = no held scene
 } RewardRoute;
 static RewardRoute reward_routes[COOP_MAX_PLAYERS + 1];
@@ -29,4 +30,12 @@ static void reward_release(int slot) {
 static void reward_reset(void) {
     memset(reward_routes, 0, sizeof reward_routes);
     for (int i = 0; i <= COOP_MAX_PLAYERS; i++) pending_by_origin[i] = -1;
+}
+
+// Keep only the unobserved balance after a partial grant. Credits from the
+// local monk apply to this shrine only, never to a different shrine's item.
+static int orb_due(int same, int other, int before, int current) {
+    if (before < 0 || current < 0) return -1;
+    int gained = current > before ? current - before : 0;
+    return (same > gained ? same - gained : 0) + other;
 }

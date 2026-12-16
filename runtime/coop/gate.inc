@@ -124,13 +124,15 @@ static int32_t pouch_count_of(const char *name) {  // (as pouch_read counts it; 
 }
 
 // A key item can have a zero value. Check membership, not stack size.
-static int plateau_has_glider(void) {
+static int key_present(const char *name) {
     static struct PouchCount entries[POUCH_MAX];
     int n = pouch_read(entries);
     if (n <= 0 || n == POUCH_MAX) return -1;
-    for (int i = 0; i < n; i++) if (!strcmp(entries[i].name, "PlayerStole2")) return 1;
+    for (int i = 0; i < n; i++) if (!strcmp(entries[i].name, name)) return 1;
     return 0;
 }
+
+static int plateau_has_glider(void) { return key_present("PlayerStole2"); }
 
 static uint64_t world_safestring(const char *text) {
     if (!world_mem) world_mem = (uint64_t)(uintptr_t)hle_alloc(0x100);
@@ -272,7 +274,7 @@ static bool ownplayed_hold(const char *flag);  // (OWNPLAYED: below)
 #include "plateau_reward.inc"
 static bool hostsave_owns_lock(void);
 static void plateau_reset(void);
-static struct { uint64_t host, calm, next; uint8_t flags; int attempts; } plateau;
+
 static bool questbusy_hold(const char *flag);  // (QUESTBUSY: below)
 static bool korok_share_hold(Cpu *c, const EvWorld *w);
 static void korok_hold_reset(void);
@@ -471,9 +473,9 @@ static void getdemo_frame(Cpu *c) {
 // any gain since then counts as our own orb for this shrine. Another shrine's orb that arrives meanwhile is not
 // mixed up with it (orb_wait.other: always given). SAVAGEWIND_COOP_ORBOWN=0: off.
 static struct { uint32_t area; int32_t had; char name[16]; } orb_enter;
-static char peer_clear_name[16];  // ("Dungeon047": the shrine of the last clear flag the partner sent)
+
 static int orbown_c = -1;
-static struct { int count, other; int32_t had; uint64_t until_ns; } orb_wait;  // (shared spirit orb held in a shrine)
+static struct { int count, other; int32_t had; uint64_t until_ns, retry_ns; } orb_wait;  // (shared spirit orb held in a shrine)
 // (2026-11-29, GitHub #2, MENUSHARE) Shared items / Korok seeds arriving while the receiver has a pause / inventory
 // menu open (local_paused()) or during spawn_hold() are queued and granted once back in normal gameplay, so an open
 // PauseMenuDataMgr UI never drops or overwrites them. Distance is still checked when EV_WORLD arrives.
@@ -1021,8 +1023,13 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         }
         reward_route()->chest = w.hashid && strstr(w.flag, "_TBox_");
         reward_route()->map = w.hashid != 0;
-        if (!strncmp(w.flag, "Clear_Dungeon", 13)) snprintf(peer_clear_name, sizeof peer_clear_name, "%.15s", w.flag + 6);
-        gdt_set_bool(c, w.flag, true);
+        if (!strncmp(w.flag, "Clear_Dungeon", 13)) snprintf(reward_route()->shrine, sizeof reward_route()->shrine, "%.15s", w.flag + 6);
+        if (!gdt_set_bool(c, w.flag, true) && gdt_get_bool(w.flag) != 1) {
+            reward_route()->taken = false;
+            if (!world_pend_replay) world_pend_add_ex(&w, plat_now_ns(), false);
+            LOG("[coop] progress: deferred failed flag %s\n", w.flag);
+            return;
+        }
         if (!w.hashid) quest_take_note(w.flag);  // (QUESTTAKE)
         session_flag_record(w.flag, w.hashid, w.area);
         applied[applied_next].crc = crc_of(w.flag), applied[applied_next].at_ns = plat_now_ns();
@@ -1145,6 +1152,11 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         }
         if (korok_hold_item(&it)) return;  // (KOROKOWN: kept with its held flag)
         if (!reward_route()->taken || it.count <= 0 || it.count > 999) return;
+        int key = champion_index(it.name);
+        if (key >= 0) {
+            if (key_present(it.name) != 0 || key_present(champion_keys[key].upgraded) != 0) return;
+            it.count = 1;
+        }
         if (!strcmp(it.name, "PlayerStole2")) {
             if (plateau_has_glider() != 0) return;
             it.count = 1;
@@ -1159,11 +1171,12 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         if (!strcmp(it.name, "Obj_DungeonClearSeal") && !strncmp(area, "CDungeon", 8) && look_on("SAVAGEWIND_COOP_ORBWAIT")) {
             orb_wait.until_ns = plat_now_ns() + 180000000000ull;
             if (env_on("SAVAGEWIND_COOP_ORBOWN", &orbown_c) && orb_enter.area == crc_of(area) && orb_enter.had >= 0) {
-                orb_wait.had = orb_enter.had;
-                if (strcmp(peer_clear_name, orb_enter.name)) orb_wait.other += it.count;
+                if (!orb_wait.count && !orb_wait.other) orb_wait.had = orb_enter.had;
+                if (reward_route()->shrine[0] && strcmp(reward_route()->shrine, orb_enter.name)) orb_wait.other += it.count;
                 else orb_wait.count += it.count;
             } else {
-                orb_wait.count += it.count, orb_wait.had = pouch_count_of(it.name);
+                if (!orb_wait.count && !orb_wait.other) orb_wait.had = pouch_count_of(it.name);
+                orb_wait.count += it.count;
             }
             LOG("[coop] share from the other player: spirit orb x%d waits until we leave the shrine (we have %d)\n",
                 it.count, orb_wait.had);
@@ -1226,11 +1239,13 @@ static void recon_replay_ev(Cpu *c, const uint8_t *data, int len) {
 #include "recon_transfer.inc"
 static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
     if (type == COOP_EV_PLATEAU) {
-        if (!coop_net_is_host() && shared_prog_on() && len == 1 && plateau_proof(origin, len, data[0])) {
+        if (!coop_net_is_host() && shared_prog_on() &&
+            ((len == 1 && plateau_proof(origin, len, data[0])) || champion_packet(origin, data, len))) {
             uint64_t host = coop_net_player_session(0);
             if (plateau.host && plateau.host != host) plateau_reset();
             plateau.host = host;
-            plateau.flags = data[0];
+            if (len == 1) plateau.flags = data[0], plateau.proof_at = plat_now_ns();
+            else plateau.champions = data[1], plateau.champion_at = plat_now_ns();
         }
         return;
     }
@@ -1676,7 +1691,8 @@ static void world_frame(Cpu *c) {
         plateau_reset();
         world_pend_n = menu_share_n = 0;
         menu_share_calm_ns = 0;
-        orb_wait.count = orb_wait.other = 0;
+        memset(&orb_wait, 0, sizeof orb_wait);
+        memset(&orb_enter, 0, sizeof orb_enter);
         korok_hold_reset();
         story_reset_room();
         reward_local = ours;
@@ -1698,18 +1714,28 @@ static void world_frame(Cpu *c) {
     getdemo_frame(c);
     world_pend_frame(c, plat_now_ns());  // (WORLDPEND) retry shared flags kept while we were out of range/area
     recon_frame(c, plat_now_ns());  // (RECON) host: send journal snapshots / guest: ask for one on (re)join
-    if ((orb_wait.count || orb_wait.other) && local_in_world() && !(menushare_on() && (local_paused() || spawn_hold()))) {  // (a shared spirit orb held while we were in the shrine)
+    if ((orb_wait.count || orb_wait.other) && local_in_world() && !reload_guard() &&
+        !local_paused() && !spawn_hold() && !event_running() && plat_now_ns() >= orb_wait.retry_ns) {
         char area[96];
         local_area(area, sizeof area);
         if (strncmp(area, "CDungeon", 8) || plat_now_ns() > orb_wait.until_ns) {
-            int32_t now_has = pouch_count_of("Obj_DungeonClearSeal");
-            int got_own = now_has > orb_wait.had ? now_has - orb_wait.had : 0;
-            int give = (orb_wait.count > got_own ? orb_wait.count - got_own : 0) + orb_wait.other;
-            LOG("[coop] shared spirit orb x%d: our own scene gave %d meanwhile: %d given now\n", orb_wait.count + orb_wait.other, got_own,
-                give > 0 ? give : 0);
-            if (give > 0) give_shared_item(c, "Obj_DungeonClearSeal", give);
-            orb_wait.count = orb_wait.other = 0;
-            orb_enter.area = 0;  // (read again below)
+            const char *item = "Obj_DungeonClearSeal";
+            int have = pouch_count_of(item);
+            int due = orb_due(orb_wait.count, orb_wait.other, orb_wait.had, have);
+            orb_wait.retry_ns = plat_now_ns() + 3000000000ull;
+            if (due > 0) {
+                // Freeze the balance before the write, including on a failed readback.
+                orb_wait.had = have;
+                orb_wait.count = due;
+                orb_wait.other = 0;
+                give_shared_item(c, item, due);
+                due = orb_due(due, 0, have, pouch_count_of(item));
+                LOG("[coop] progress: orb balance after write %d\n", due);
+            }
+            if (!due) {
+                memset(&orb_wait, 0, sizeof orb_wait);
+                orb_enter.area = 0;
+            }
         }
     }
     if (pouch_dump) {

@@ -483,6 +483,7 @@ uint32_t coop_net_remote_damage(uint32_t hash);               // the peer's tota
 int coop_net_damage_forget(void);                         // (#80) we loaded a save: the others' damage so far no longer counts
 // The peer's newest position for that enemy and its age; false when the peer never sent one.
 // as (may be NULL): its AS name, cap bytes.
+bool coop_net_enemy_pose(uint32_t hash, int runner, float pos[3], float rot[4], double *age, char *as, size_t cap, uint64_t *stamp, int *source, uint32_t *flags);
 bool coop_net_remote_enemy_pos(uint32_t hash, float pos[3], float rot[4], double *age_s, char *as, size_t cap);
 // The flags of the peer's newest entry for that enemy and its age; false when the peer never sent it.
 bool coop_net_remote_enemy_flags(uint32_t hash, uint32_t *flags, double *age_s);
@@ -546,7 +547,7 @@ static inline bool coop_enemy_player_ready(const CoopState *s) {
     return (s->flags & COOP_FLAG_IN_WORLD) && s->anim != COOP_ANIM_DIE && s->anim != COOP_ANIM_SWIM_DIE &&
            s->anim != COOP_ANIM_HORSE_DEAD && s->anim != COOP_ANIM_MASTER_DEAD;
 }
-bool coop_net_enemy_candidate(int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns);
+bool coop_net_enemy_candidate(bool incumbent, int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns);
 bool coop_net_enemy_runner(int pid, uint32_t hash, uint64_t since_ns, double *age, char *as, size_t cap);
 bool coop_net_enemy_pos_of(int pid, uint32_t hash, float pos[3], float rot[4], double *age_s);
 bool coop_net_enemy_flags_of(int pid, uint32_t hash, uint32_t *flags, double *age_s);

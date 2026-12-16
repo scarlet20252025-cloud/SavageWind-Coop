@@ -78,7 +78,7 @@ static bool roadlog_on(void) {  // SAVAGEWIND_COOP_ROADLOG=1: the table once a s
     if (on < 0) on = getenv("SAVAGEWIND_COOP_ROADLOG") && !strcmp(getenv("SAVAGEWIND_COOP_ROADLOG"), "1");
     return on;
 }
-static bool road_name(const char *n) { return !strncmp(n, "Npc_Road_", 9) || !strncmp(n, "Animal_Donkey_", 14); }
+static bool road_name(const char *n) { return road_sync_name(n); }
 
 static struct Road {
     uint32_t id;            // co-op id (host: ours; guest copy: the host's)
@@ -110,16 +110,6 @@ static volatile int road_report;  // `coop road`
 static uint32_t road_removed, road_copies;  // (counts for the log / tests)
 
 static bool road_animal(const char *name) { return strncmp(name, "Animal_", 7) == 0; }
-// The travellers that ride a horse (their AI program is NpcTraveler[Warrior]Rider). A copy would stand in the air where
-// the rider sits: the horse does not follow. So a guest's own rider is not shown to the host (ROADSHARE).
-static bool road_rider(const char *name) {
-    static const uint8_t n[] = {5, 6, 8, 14, 17, 21, 23, 25, 26, 33, 34, 35, 36, 40, 41};
-    if (strncmp(name, "Npc_Road_", 9)) return false;
-    int v = atoi(name + 9);
-    for (size_t i = 0; i < sizeof n; i++)
-        if (n[i] == v) return true;
-    return false;
-}
 static float road_near(const char *name) { return road_animal(name) ? ROAD_ANIMAL_NEAR : ROAD_NEAR; }
 static bool road_alive(const struct Road *r) {
     if (!in_guest(r->actor) || !in_guest(r->unit)) return false;

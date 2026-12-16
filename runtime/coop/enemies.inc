@@ -1,4 +1,6 @@
 #include "owner_vote.h"
+#include "pose_motion.h"
+#include "sync_policy.h"
 // Part of runtime/coop.c (included there, same translation unit): shared enemies: actor list, one health bar, run-time enemies, thaw, hit reaction.
 // ---- shared world, Phase 0 list the live actors with a stable key.
 // Every process (actor or not) has a pooled proc unit (actor+0x68) in one ring list: the node is at unit+0x10
@@ -174,10 +176,10 @@ static struct Enemy {
     bool following;        // guest: AI off, moved to the host's position
     float shown[3];        // guest: where we put it last frame (smoothed toward the host's position)
     // (EXTRAP) last packet position / velocity estimated from two packets (leading between the 20 Hz updates)
-    float ex_pos[3], ex_vel[3];
-    uint64_t ex_ns;
-    double ex_age;
-    bool ex_have;
+    PoseMotion motion;
+    uint64_t beam_launch_ns, beam_end_ns, animal_unload_ns;
+    bool keese_paired;
+    uint64_t anim_request_ns;
     char playing[32];      // guest: the host's AS we last told the copy to play
     char own_as[32];       // (2026-11-14, wake) the AS our own AI had chosen when the copy started following
     char stuck_as[32];     // (STUCKWAKE) the mirrored AS it showed when this side took it over ("": not watched)
@@ -386,7 +388,7 @@ static bool animals_on(void) {
 }
 static bool animal_name(const char *n) {
     static const char *const kinds[] = {"Boar", "Deer", "Doe", "Elk", "WildGoat", "Fox", "Wolf", "Bear", "Rhino",
-                                        "Bull", "Squirrel", "RupeeRabbit", "Kokko", "Sunazarashi", "Goat", "Sheep",
+                                        "Bull", "Squirrel", "RupeeRabbit", "Sunazarashi", "Goat", "Sheep",
                                         "Cow", "Dog", "Cat", "Bear", "Hedgehog", "Rabbit",
                                         "Cassowary"};  // (2026-11-19 fauna: in AreaData's Animal list)
     if (strncmp(n, "Animal_", 7)) return false;
@@ -897,6 +899,7 @@ static void enemy_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     }
     // (Re)attached: a new copy of this enemy (first sight, or loaded again). Its life now is not damage.
     e->actor = a, e->unit = LD64(a + PROC_UNIT), e->unit_id = LD32(a + PROC_ID);
+    e->beam_launch_ns = e->beam_end_ns = 0;
     e->hp_pct = 0;  // (ENEMYHP) a new actor has the game's own life
     e->skull_off = false, e->skull_body = 0, e->skulldie_ns = 0, e->stalgone_ns = 0;  // (STALSKULL: linked the game's way)
     e->wake_buried = 0;
@@ -1669,6 +1672,7 @@ static void stal_rise(Cpu *c, struct Enemy *e, uint64_t now) {
 // no physics body) while our player is >15 m away even after the other player popped it up. Replace the dormant copy
 // with an awake actor of the same kind at the owner's position, keeping the same map HashId slot so it follows, shares
 // health/death, and can take over AI cleanly.
+#include "combat_visual.inc"
 static void chuchu_rise(Cpu *c, struct Enemy *e, uint64_t now) {
     if (!chuchu_on() || !chuchu_name(e->name) || e->spawned || e->last <= 0) return;
     if (chuchu_dead(e->hash)) {  // (108, BUG #6) killed here: never wake this dormant map actor again
@@ -1692,7 +1696,7 @@ static void chuchu_rise(Cpu *c, struct Enemy *e, uint64_t now) {
     double age = 99;
     char as[32] = "";
     if (!(coop_net_remote_enemy_pos(e->hash, p, rot, &age, as, sizeof as) && age < ENEMY_FOLLOW_MAX_AGE)) return;
-    if (!as[0] || !strcmp(as, "Die") || !strcmp(as, "Disappear")) return;
+    if (!chuchu_can_wake(as) || reload_guard() || age > 0.35) return;
     e->rise_ns = now;
     e->rise_n++;
     uint64_t a = spawn_now(c, e->name, p);
@@ -2025,45 +2029,21 @@ static void enemy_body_slot(Cpu *c, struct Enemy *e, const char *as) {
         play_anim(c, e->actor, e->body_as, 1);
     }
 }
+static float dist3(const float a[3], const float b[3]);
 static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
     float p[3], rot[4];
     double age = 99;
     char as[32];
-    bool fresh = coop_net_remote_enemy_pos(e->hash, p, rot, &age, as, sizeof as) && age < ENEMY_FOLLOW_MAX_AGE;
+    uint32_t rfl = 0;
+    uint64_t stamp = 0;
+    int source = -1, runner = e->guest_runs && !e->spawned ? e->owner_pid : 0;
+    bool fresh = coop_net_enemy_pose(e->hash, runner, p, rot, &age, as, sizeof as, &stamp, &source, &rfl) &&
+                 age < ENEMY_FOLLOW_MAX_AGE;
     if (!fresh) as[0] = 0;
-    // (EXTRAP) The packet holds where the enemy was when it was sent: lead p by the time since we received it, using
-    // the velocity estimated from the last two packets (only steady motion 0.5..15 m/s, at most 60 ms), so a copy
-    // does not trail the owner between the 20 Hz packets. SAVAGEWIND_COOP_EXTRAP=0: off.
-    if (fresh) {
-        static int extrap_c = -1;
-        if (env_on("SAVAGEWIND_COOP_EXTRAP", &extrap_c)) {
-            uint64_t xnow = plat_now_ns();
-            bool newpkt = !e->ex_have || age + 0.002 < e->ex_age || p[0] != e->ex_pos[0] || p[1] != e->ex_pos[1] ||
-                          p[2] != e->ex_pos[2];
-            if (newpkt) {
-                e->ex_vel[0] = e->ex_vel[1] = e->ex_vel[2] = 0;
-                if (e->ex_have && e->ex_ns && xnow > e->ex_ns) {
-                    double pdt = (xnow - e->ex_ns) / 1e9;
-                    if (pdt > 0.01 && pdt < 0.5) {
-                        float vx = (float)((p[0] - e->ex_pos[0]) / pdt);
-                        float vy = (float)((p[1] - e->ex_pos[1]) / pdt);
-                        float vz = (float)((p[2] - e->ex_pos[2]) / pdt);
-                        float sp = sqrtf(vx * vx + vy * vy + vz * vz);
-                        if (sp > 0.5f && sp < 15.0f) e->ex_vel[0] = vx, e->ex_vel[1] = vy, e->ex_vel[2] = vz;
-                    }
-                }
-                memcpy(e->ex_pos, p, sizeof e->ex_pos);
-                e->ex_ns = xnow;
-                e->ex_have = true;
-            }
-            e->ex_age = age;
-            if (e->ex_vel[0] != 0.0f || e->ex_vel[1] != 0.0f || e->ex_vel[2] != 0.0f) {
-                float lead = (float)(age < 0.06 ? age : 0.06);
-                if (lead > 0.0f)
-                    for (int k = 0; k < 3; k++) p[k] += e->ex_vel[k] * lead;
-            }
-        }
-    }
+    static int extrap_c = -1;
+    if (!fresh || !e->following || life <= 0 || e->apart_ns || e->glide_ns) e->motion.stamp = 0;
+    else if (env_on("SAVAGEWIND_COOP_EXTRAP", &extrap_c))
+        pose_step(&e->motion, p, stamp, source, age);
     if (stal_skull(c, e, fresh, p, rot, as, life)) return;
     if (!fresh && life > 0 && e->spawned) return;  // (a copy has no AI of its own: it waits, or spawned_frame removes it)
     if (e->stalhit_ns && plat_now_ns() - e->stalhit_ns < 4000000000ull) return;  // (STALHIT: the game breaks it here)
@@ -2139,6 +2119,14 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
             e->dthrow_logged = false;
         }
     }
+    if (fresh && e->animal && !e->spawned && life > 0 && !e->own && !e->applied_remote && player_info_ptr()) {
+        // Let the local map streamer manage distant wildlife instead of
+        // pulling a freshly streamed animal out of its active cells again.
+        const float *me = (const float *)(uintptr_t)(player_info_ptr() + 0x88);
+        bool recent = e->animal_unload_ns && plat_now_ns() - e->animal_unload_ns < 20000000000ull;
+        if (!wildlife_follow_range(dist3(me, p), e->following, recent) ||
+            (recent && !e->following && plat_now_ns() - e->animal_unload_ns < 3500000000ull)) fresh = false;
+    }
     if (!fresh || (life <= 0 && !dthrow)) {  // (dead: the game's death may need the AI; let it run)
         if (e->following) {
             if (life > 0) stal_head_settle(c, e, "no position from the other side");  // (STALHEADFALL)
@@ -2204,9 +2192,6 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
         if (!strncmp(own, "UnderGround", 11)) return;
     }
     uint64_t body = enemy_body_kept(e);
-    uint32_t rfl = 0;
-    double rfage = 99;
-    coop_net_remote_enemy_flags(e->hash, &rfl, &rfage);
     bool their_mtx = (rfl & COOP_ENEMY_MTXPOS) != 0;
     if (!body && !(e->animal && mtxpos_on())) return;  // (a buried Stal body: stal_rise)
     const float *am = (const float *)(uintptr_t)(e->actor + ACTOR_MTX);
@@ -2274,6 +2259,9 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
         enemy_as_name(c, e->actor, cur, sizeof cur);
         uint64_t now = plat_now_ns();
         // (NOTICE) our game's own AS, not one we played: our Link was noticed. Kept while the hand-over comes.
+        // Do not let a reordered death animation preempt the damage stream.
+        if (life > 0 && !e->animal && (!strncmp(as, "Die", 3) || !strncmp(as, "Killed", 6) ||
+            !strncmp(as, "Dead", 4))) return;
         bool own_notice = notice_on() && !e->animal && life > 0 && !e->erag_wait_ns && e->playing[0] && strcmp(cur, e->playing) &&
                           strcmp(cur, e->played_prev) && strcmp(cur, as) && notice_as(cur) && notice_calm(as);
         float me_d = -1;
@@ -2358,6 +2346,16 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
             return;
         }
         if (strcmp(cur, as)) {
+            // Animation changes become visible asynchronously. Avoid restarting
+            // a pending transition every frame, but let new attacks interrupt.
+            bool soft_exit = (!strncmp(cur, "Stagger", 7) || strstr(cur, "Damage")) &&
+                             (!strcmp(as, "Turn") || !strcmp(as, "Wait") || !strcmp(as, "BattleWait"));
+            if (life > 0 && e->playing[0] && !e->animal && !stal_head_name(e->name) &&
+                !enemy_anim_retry(now, e->anim_request_ns, !strcmp(e->playing, as), soft_exit)) {
+                enemy_body_slot(c, e, as);
+                return;
+            }
+            e->anim_request_ns = now;
             // (STALEWAKE) The first mirror of this follow period replaces what our AI asked for last: that request
             // (often Notice, from the partner's avatar walking up) shows only now, one read after own_as was taken.
             if (!e->playing[0] && cur[0] && stalewake_on()) snprintf(e->own_as, sizeof e->own_as, "%s", cur);
@@ -3465,7 +3463,7 @@ static int enemy_pick_guest(struct Enemy *e, uint32_t worlds, uint64_t now, bool
         if (hand_failed(e, g, now) && !(e->guest_runs && g == e->owner_pid)) continue;
         float player[3], p[3];
         uint64_t sample;
-        if (!coop_net_enemy_candidate(g, e->hash, enemy_area, player, &sample)) continue;
+        if (!coop_net_enemy_candidate(e->guest_runs && g == cur, g, e->hash, enemy_area, player, &sample)) continue;
         float d = actor_dist(e->actor, player, p);
         if (g == e->peer_hit_pid && d < AGGRO_RANGE && e->peer_hit_ns > e->hurt_ns &&
             now - e->peer_hit_ns < AGGRO_NS && aggro_on()) hitter = g;
@@ -3655,7 +3653,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
                 !erag_sending(e->hash) && !(e->erag_killed_ns && now - e->erag_killed_ns < 6000000000ull)) {
                 float player[3], at[3];
                 uint64_t sample;
-                if (coop_net_enemy_candidate(hit, e->hash, enemy_area, player, &sample) &&
+                if (coop_net_enemy_candidate(false, hit, e->hash, enemy_area, player, &sample) &&
                     actor_dist(e->actor, player, at) < AGGRO_RANGE) {
                     e->owner_pid = e->cand_pid = (int8_t)hit;
                     e->owner_ns = e->cand_ns = now;

@@ -198,7 +198,52 @@ static void flow_objects(void) {
     puts("PASS objects: old packet, generation wrap, two-hop age, duplicate, handover and fair relay");
 }
 
+static void test_raft_drive(void) {
+    const char *hull = "Obj_RaftWood_A_S_02";
+    float q[4] = {0,0,0,1}, p[3] = {0}, me[3] = {1,0.6f,1}, target[3] = {1,0,0};
+    float v[3] = {0}, w[3] = {0};
+    assert(!raft_drive("Obj_RaftWoodSail_A_S_01",me,p,q,target,q,0,v,w));
+    assert(!raft_drive("TBox_Field_Iron",me,p,q,target,q,0,v,w));
+    assert(raft_drive(hull,me,p,q,target,q,0.25f,v,w) && v[0] == 0);
+    assert(raft_drive(hull,me,p,q,target,q,0,v,w) && v[0] == 2);
+    target[0] = 9;
+    assert(raft_drive(hull,me,p,q,target,q,.3f,v,w));
+    assert(!raft_drive(hull,me,p,q,target,q,0,v,w));
+    me[1] = 5;
+    assert(!raft_drive(hull,me,p,q,p,q,0,v,w));
+    me[1] = 0.6f;
+    for (int hz=30; hz<=120; hz*=2) {
+        p[0] = 0;
+        for (int n=0; n<2*hz; n++) {
+            me[0] = p[0]+1;
+            target[0] = 0.5f + 4.0f*n/hz;
+            v[0] = 4;
+            assert(raft_drive(hull,me,p,q,target,q,0.05f,v,w));
+            p[0] += v[0]/hz;
+        }
+        assert(fabsf(p[0]-8.5f)<0.01f);
+    }
+    puts("PASS raft: velocity convergence 30/60/120 Hz, stale sample, separation, sail exclusion");
+}
 static int flow_main(void) {
+    SocketLanding socket_state = {.at=1};
+    float ball[3] = {0};
+    for (int i=0; i<12; i++) {
+        ball[1] = i%2 ? .21f : .4f;
+        assert(socket_guard(&socket_state, ball, false));
+    }
+    ball[0] = 1;
+    assert(!socket_guard(&socket_state, ball, false));
+    ball[0] = 0;
+    assert(!socket_guard(&socket_state, ball, false));
+    socket_state.at = 2;
+    assert(!socket_guard(&socket_state, ball, true));
+    assert(lag_can_raise(true,false,false,true,50000000));
+    assert(!lag_can_raise(true,false,true,true,50000000));
+    assert(!lag_can_raise(true,false,false,true,900000000));
+    assert(!lag_can_raise(false,false,false,true,50000000));
+    puts("PASS shrine: 12 socket offsets, pickup, relocation, duplicate and stale timer");
+    test_raft_drive();
     running = host_mode = have_peer = true;
     my_id = 0;
     local_session = 10;

@@ -40,7 +40,9 @@ static int foe_shots_c = -1;
 static bool foe_shots_on(void) { return env_on("SAVAGEWIND_COOP_FOE_SHOTS", &foe_shots_c); }
 static int foe_shot_hits;  // (tests: hits told the other game since start)
 static volatile uint64_t shottrace_until_ns;  // `coop shottrace <s>` (dev)
+#include "oct_motion.inc"
 static struct FoeShot {
+    int view_slot;  // one-based; keep other flights in place when one ends
     uint64_t actor, unit, foe;
     uint32_t id;
     int8_t kind;
@@ -240,8 +242,9 @@ static void shots_frame(Cpu *c) {
             p[0] = m[3], p[1] = m[7], p[2] = m[11];
             double dt = now > s->last_ns ? (now - s->last_ns) / 1e9 : 0;
             if (dt < 0.001) continue;  // (the same game frame twice)
-            s->last_ns = now;
             if (dt < 0.3) v = (float)(dist3(p, prev) / dt);
+            if (s->flew && oct_view(shot_view_kind(k->name)) && oct_repeat(v, dt)) continue;
+            s->last_ns = now;
         }
         float pv = sqrtf(s->vel[0] * s->vel[0] + s->vel[1] * s->vel[1] + s->vel[2] * s->vel[2]);
         // (2026-11-15 test: an Octorok's rocks are kept and reused, waiting inside it between shots, state 2: the same
@@ -254,7 +257,9 @@ static void shots_frame(Cpu *c) {
             // (the flight ended: it burst on an avatar's collision body, the ground, or was put back. One more frame
             // along its last velocity from where it was last seen: through a body = a hit. n5: the avatar it came
             // nearest to of those it qualifies for)
-            float ahead[3] = {prev[0] + s->vel[0] * 0.08f, prev[1] + s->vel[1] * 0.08f, prev[2] + s->vel[2] * 0.08f};
+            float reach = oct_view(shot_view_kind(k->name)) ? oct_contact_time(pv) : 0.08f;
+            float ahead[3];
+            for (int j = 0; j < 3; j++) ahead[j] = prev[j] + s->vel[j] * reach;
             int best = -1;
             float bd = 1e9f, bhow = 0;
             for (int t = 0; t < nt; t++) {
@@ -269,6 +274,7 @@ static void shots_frame(Cpu *c) {
                 if ((d < R + 0.3f || stopped_at) && d < bd) bd = d, best = t, bhow = d < R + 0.3f ? d : s->near_d[pid];
             }
             if (!s->hit && best >= 0) shot_hit_send(s, &tg[best], prev, bhow, pv, "burst at the body");
+            s->view_slot = 0;
             s->flew = s->hit = false, s->top_v = 0;
             memset(s->near_ns, 0, sizeof s->near_ns);
         }
@@ -304,17 +310,23 @@ static void shots_frame(Cpu *c) {
         if (!s->flew && !near && now - s->born_ns > SHOT_IDLE_NS) fshot_retire(s);  // (far away and resting: let go)
     }
     // (protocol 52) the shots flying now go to the other game, which shows them (shots_view)
-    CoopShotView sv[COOP_SHOT_VIEWS];
-    int n = 0;
-    for (int i = 0; i < FSHOT_MAX && n < COOP_SHOT_VIEWS; i++) {
+    CoopShotView sv[COOP_SHOT_VIEWS] = {0};
+    // Reserve continuing flights before assigning the remaining wire slots.
+    for (int pass = 0; pass < 2; pass++) for (int i = 0; i < FSHOT_MAX; i++) {
         struct FoeShot *s = &fshots[i];
-        int vk = s->actor && s->flew ? shot_view_kind(shot_kinds[s->kind].name) : COOP_SHOTV_NONE;
+        if (!s->actor || !s->flew || (pass == 0) != (s->view_slot != 0)) continue;
+        int vk = shot_view_kind(shot_kinds[s->kind].name);
         if (vk == COOP_SHOTV_NONE) continue;
-        sv[n] = (CoopShotView){.kind = (uint8_t)vk};
+        int n = s->view_slot - 1;
+        if (n < 0) {
+            for (n = 0; n < COOP_SHOT_VIEWS && sv[n].kind; n++) {}
+            if (n == COOP_SHOT_VIEWS) break;
+            s->view_slot = n + 1;
+        }
+        sv[n].kind = (uint8_t)vk;
         memcpy(sv[n].pos, s->prev, 12), memcpy(sv[n].vel, s->vel, 12);
-        n++;
     }
-    coop_net_set_shot_views(sv, n);
+    coop_net_set_shot_views(sv, COOP_SHOT_VIEWS);
 }
 
 // (protocol 52: show the rock) The other game's enemy shots flying, shown here: our copy of the enemy shoots
@@ -327,7 +339,7 @@ static void shots_frame(Cpu *c) {
 #define SHOT_LEAD_MAX_S 0.15f
 // (n5) Every other player's shots (each player's state packet carries its own; the host relays them): puppet slots
 // per player id. With SAVAGEWIND_COOP_MULTISHOTS=0 only the partner's are shown (as before).
-static struct ShotPup { struct Pup p; uint64_t used_ns; bool shown; } shot_pup[COOP_MAX_PLAYERS][COOP_SHOT_VIEWS];
+static struct ShotPup { float last[3]; struct Pup p; uint64_t used_ns; bool shown; } shot_pup[COOP_MAX_PLAYERS][COOP_SHOT_VIEWS];
 static int shot_view_c = -1;
 static void shots_view(Cpu *c) {
     uint64_t now = plat_now_ns();
@@ -356,6 +368,9 @@ static void shots_view(Cpu *c) {
         struct ShotPup *sp = &shot_pup[pl][i];
         if (sp->p.actor && (!local_in_world() || !pup_alive(&sp->p))) sp->p.actor = 0, sp->p.name[0] = 0;
         const CoopShotView *v = show && sv[i].kind != COOP_SHOTV_NONE && dist3(sv[i].pos, me) < 150.0f ? &sv[i] : NULL;
+        // A missing slot still ends immediately. A late snapshot keeps moving
+        // up to the same horizon as the renderer, avoiding early parking.
+        if (v && oct_view(v->kind) && sage > SHOT_LEAD_MAX_S) v = NULL;
         const char *name = v ? shot_view_pup[v->kind] : "";
         if (v && !have[v->kind]) {
             have[v->kind] = pack_exists(name) ? 1 : -1;
@@ -376,6 +391,7 @@ static void shots_view(Cpu *c) {
             continue;
         }
         float lead = (float)sage + 1.0f / 60;
+        if (oct_view(v->kind)) lead = (float)sage;
         if (lead > SHOT_LEAD_MAX_S) lead = SHOT_LEAD_MAX_S;
         float at[3];
         for (int k = 0; k < 3; k++) at[k] = v->pos[k] + v->vel[k] * lead;
@@ -395,6 +411,9 @@ static void shots_view(Cpu *c) {
         if (!sp->shown)
             LOG("[coop] shots: their %s shown at %.1f %.1f %.1f, %.0f m/s (sample %.0f ms old, player %d)\n", name, at[0],
                 at[1], at[2], sqrtf(v->vel[0] * v->vel[0] + v->vel[1] * v->vel[1] + v->vel[2] * v->vel[2]), sage * 1000, pl);
+        if (oct_view(v->kind) && sp->shown && now > sp->used_ns)
+            oct_step(at, sp->last, v->vel, (float)((now - sp->used_ns) / 1e9));
+        memcpy(sp->last, at, sizeof sp->last);
         sp->shown = true, sp->used_ns = now;
         float m[12] = {1, 0, 0, at[0], 0, 1, 0, at[1], 0, 0, 1, at[2]};
         memcpy((void *)(uintptr_t)(sp->p.actor + ACTOR_MTX), m, sizeof m);

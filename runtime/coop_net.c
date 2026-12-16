@@ -37,6 +37,7 @@ typedef int CoopSocket;
 #include <math.h>
 
 #include "coop_net.h"
+#include "coop/direct_address.h"
 #include "coop_upnp.h"
 #include "coop_steam.h"
 #include "rt.h"
@@ -629,7 +630,9 @@ static int mtu_env_mode(void) {
     static int m = -1;
     if (m < 0) {
         const char *e = getenv("SAVAGEWIND_COOP_MTU");
-        m = !e || !*e ? 2 : (e[0] == '0' ? 0 : 1);  // 0 off, 1 force, 2 auto (default)
+        // Incoming full-size packets prove nothing about our outgoing path.
+        // Start tunnel-safe even on loopback (FRP terminates there).
+        m = !e || !*e ? 1 : (!strcmp(e,"auto") ? 2 : (e[0] == '0' ? 0 : 1));
     }
     return m;
 }
@@ -1386,6 +1389,17 @@ bool coop_net_next_event_from(uint16_t *type, void *data, int *len, int *origin)
 }
 bool coop_net_next_event(uint16_t *type, void *data, int *len) { return coop_net_next_event_from(type, data, len, NULL); }
 
+static int local_owner(uint32_t hash);
+static bool beam_origin_ok(int sender, const uint8_t *data, int len) {
+    CoopBeam e;
+    if (len != sizeof e) return false;
+    memcpy(&e, data, sizeof e);
+    if (!coop_beam_ok(&e)) return false;
+    int runner = local_owner(e.hash);
+    // Missing from the host's own loaded set: guest-only fight.
+    return runner < 0 || runner == sender;
+}
+
 // (lock held) Link L's ack drops our delivered events; its events are taken in order (a gap waits for the resend).
 // Host: an event from guest L is ours to apply (origin L) and, unless pairwise, goes on to every other world guest.
 static void take_events(int L, const CoopEventPacket *p) {
@@ -1405,6 +1419,8 @@ static void take_events(int L, const CoopEventPacket *p) {
         uint8_t stamped[COOP_EVENT_DATA];  // (DISHINV) a dish offer passed on, the receiver's session filled in
         if ((type == COOP_EV_KILL_QUERY || type == COOP_EV_KILL_CONFIRM) &&
             !kill_probe_route(host_mode, e->type >> 8, type, e->len)) continue;
+        // Discard superseded shots before fan-out, after consuming the reliable ID.
+        if (host_mode && type == COOP_EV_BEAM && !beam_origin_ok(L, payload, e->len)) continue;
         // Requests terminate at the host. Only its own journal can force replay.
         if (type == COOP_EV_WORLD_REQ && (!host_mode || target || e->len)) continue;
         if (type == COOP_EV_WORLD_REPLAY && (host_mode || (e->type >> 8) || e->len != sizeof(EvWorld))) continue;
@@ -2451,6 +2467,20 @@ static bool enemy_flags_in(int L, uint32_t hash, uint32_t *flags, double *age_s)
     *age_s = (plat_now_ns() - wl[L].heard[k]) / 1e9;
     return true;
 }
+// Read pose, flags and time together. A stale link cannot substitute for a named runner.
+bool coop_net_enemy_pose(uint32_t hash, int runner, float pos[3], float rot[4], double *age, char *as, size_t cap, uint64_t *stamp, int *source, uint32_t *flags) {
+    pthread_mutex_lock(&lock);
+    int L = host_mode && runner > 0 ? pid_link(runner) : link_for(hash, true);
+    bool ok = enemy_pos_in(L, hash, pos, rot, age, as, cap);
+    if (ok) {
+        int k = link_find(&wl[L], hash);
+        *source = L;
+        *stamp = wl[L].pos_at[k];
+        *flags = wl[L].en[k].flags;
+    }
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
 bool coop_net_remote_enemy_pos(uint32_t hash, float pos[3], float rot[4], double *age_s, char *as, size_t cap) {
     pthread_mutex_lock(&lock);
     bool ok = enemy_pos_in(link_for(hash, true), hash, pos, rot, age_s, as, cap);
@@ -2482,19 +2512,20 @@ uint32_t coop_net_remote_enemy_elem(uint32_t hash) {
 }
 // Read the guest and its enemy report in the same lock epoch. No temporary
 // game-thread view switch and no second copy of the full player state.
-bool coop_net_enemy_candidate(int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns) {
+bool coop_net_enemy_candidate(bool incumbent, int pid, uint32_t hash, uint32_t area, float player[3], uint64_t *sample_ns) {
     pthread_mutex_lock(&lock);
     int L = pid_link(pid);
     int k = L > 0 ? link_find(&wl[L], hash) : -1;
     uint64_t now = plat_now_ns();
     bool ok = k >= 0 && views[L].at_ns && now - views[L].at_ns <= 1000000000ull &&
               coop_enemy_player_ready(&views[L].st) && views[L].st.area == area &&
-              (wl[L].en[k].flags & COOP_ENEMY_LOADED) && wl[L].heard[k] && now - wl[L].heard[k] < 3000000000ull;
+              (wl[L].en[k].flags & COOP_ENEMY_LOADED) && wl[L].heard[k] && now - wl[L].heard[k] < (incumbent ? 3000000000ull : 750000000ull);
     if (ok && wl[L].pos_at[k] && now - wl[L].pos_at[k] < 1000000000ull &&
         !strncmp(wl[L].en[k].as, "Die", 3)) ok = false;
     if (ok) {
         memcpy(player, views[L].st.pos, 3 * sizeof(float));
-        *sample_ns = views[L].at_ns;
+        // Both streams must advance. Fresh player packets alone cannot win a vote.
+        *sample_ns = views[L].at_ns < wl[L].heard[k] ? views[L].at_ns : wl[L].heard[k];
     }
     pthread_mutex_unlock(&lock);
     return ok;
@@ -3012,7 +3043,8 @@ static void take_wire(unsigned char *wire, int n, struct sockaddr_in from) {
 static void *net_thread(void *arg) {
     (void)arg;
     uint32_t seq = 0;
-    uint64_t next_send = 0;
+    uint64_t next_send = 0, diagnostic = plat_now_ns() + 6000000000ull;
+    uint32_t rejected_start = code_rejected;
     while (!stop_req) {
         // wait for a packet, at most until the next send (or the next held packet's release)
         uint64_t now = plat_now_ns(), until = next_send, held = sim_next();
@@ -3056,6 +3088,17 @@ static void *net_thread(void *arg) {
         send_local(&seq);
         send_light = false;
         send_names(now);
+        if (!steam_on && now >= diagnostic) {
+            diagnostic = now + 20000000000ull;
+            if (!coop_net_players(5.0)) {
+                const char *why = rejected_start != code_rejected ? "rejected UDP: verify identical room code and version" :
+                    host_mode ? "waiting: check inbound UDP mapping to host port and VPN route" :
+                    guest_challenge ? "challenge received: check UDP return path and stable forwarding" :
+                    "no challenge: verify UDP destination port, room code and VPN route";
+                LOG("[coop] direct UDP: %s\n", why);
+            }
+            rejected_start = code_rejected;
+        }
         log_status(now);
     }
     return NULL;
@@ -4526,10 +4569,11 @@ static bool net_start(const CoopNetConfig *cfg) {
         have_peer = true;
     } else if (*peer_s) {
         char host[128];
-        snprintf(host, sizeof host, "%s", peer_s);
-        char *colon = strrchr(host, ':');
-        int pport = colon ? atoi(colon + 1) : 47000;
-        if (colon) *colon = 0;
+        int pport = 47000;
+        if (!direct_address(peer_s, host, sizeof host, &pport)) {
+            snprintf(start_error, sizeof start_error, "Use an IPv4 address or hostname[:port] (UDP)");
+            return false;
+        }
         memset(&peer, 0, sizeof peer);
         peer.sin_family = AF_INET;
         peer.sin_port = htons((uint16_t)pport);
@@ -4579,6 +4623,13 @@ static bool net_start(const CoopNetConfig *cfg) {
     coop_net_set_name(cfg->name);
     sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock == COOP_BAD_SOCKET) { LOG("[coop] no UDP socket\n"); snprintf(start_error, sizeof start_error, "no UDP socket"); return false; }
+    if (!use_steam) {
+        int bytes = 1024 * 1024;
+        setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (const char *)&bytes, sizeof bytes);
+        setsockopt(sock, SOL_SOCKET, SO_SNDBUF, (const char *)&bytes, sizeof bytes);
+        LOG("[coop] direct UDP: %s, MTU mode %d, destination port %u\n",
+            host_mode ? "host" : "guest", mtu_env_mode(), (unsigned)(host_mode ? port : ntohs(peer.sin_port)));
+    }
     bool bound = !bind(sock, (struct sockaddr *)&a, sizeof a);
     if (!bound && use_steam && port) {  // (Steam: the UDP side is only for LAN / split screen; any port does)
         LOG("[coop] UDP port %d is in use: Steam goes on, the UDP side takes any free port\n", port);

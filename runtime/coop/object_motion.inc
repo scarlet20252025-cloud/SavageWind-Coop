@@ -102,3 +102,45 @@ static void object_follow(ObjectMotion *m, const CoopObject *o, uint64_t sample,
     }
     m->frame = now;
 }
+
+// A moving deck must advance through the physics step. Teleporting the body
+// every frame bypasses support motion and leaves a passenger in world space.
+static bool raft_drive(const char *name, const float me[3], const float pos[3], const float rot[4],
+                       const float to[3], const float goal[4], float age, float vel[3], float spin[3]) {
+    if (!strstr(name, "Raft") || strstr(name, "Sail")) return false;
+    float dy = me[1] - pos[1];
+    if (dy < -0.8f || dy > 3.0f || hypotf(me[0]-pos[0], me[2]-pos[2]) > 4.2f) return false;
+    float dx = to[0]-pos[0], dz = to[2]-pos[2], h = to[1]-pos[1];
+    float gap = hypotf(dx, dz);
+    if (!isfinite(gap+h) || !isfinite(age) || age < 0) return false;
+    // Keep the deck physical through a delayed burst. Only a fresh, genuine
+    // relocation may snap a passenger's support out from under them.
+    if (age < 0.2f && (gap > 8.0f || fabsf(h) > 2.0f)) return false;
+    // Never reverse into an old sample during a network gap.
+    float trust = fminf(1, fmaxf(0, (0.20f-age)*10));
+    float k = trust * fminf(5.0f, 2.0f / fmaxf(0.01f, gap));
+    vel[0] += dx*k;
+    vel[2] += dz*k;
+    vel[1] += trust * fmaxf(-0.6f, fminf(0.6f, h*3));
+    float correction[3];
+    obj_angvel_from(rot, goal, 0.25, correction);
+    for (int j=0; j<3; j++)
+        spin[j] = fminf(2, fmaxf(-2, spin[j] + trust*fminf(0.8f, fmaxf(-0.8f, correction[j]))));
+    return true;
+}
+
+// Keep the physics-only socket entry across ownership changes. One lift
+// per landing, rearm on genuine relocation or direct player manipulation.
+typedef struct { uint64_t at; float anchor[3]; } SocketLanding;
+static bool socket_near(const SocketLanding *s, const float p[3]) {
+    float d2 = 0;
+    for (int j=0;j<3;j++) { float d = p[j]-s->anchor[j]; d2 += d*d; }
+    return s->at && d2 < 0.65f*0.65f;
+}
+static bool socket_guard(SocketLanding *s, const float p[3], bool direct) {
+    if (direct || !socket_near(s,p)) s->at = 0;
+    return s->at != 0;
+}
+static bool lag_can_raise(bool input, bool output, bool consumed, bool remote, uint64_t age) {
+    return input && !output && !consumed && remote && age < 650000000ull;
+}

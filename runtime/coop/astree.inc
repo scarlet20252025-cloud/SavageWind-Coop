@@ -1240,7 +1240,7 @@ static void astree_horse_aim(Cpu *c, const CoopAsTree *t) {
 
 // Each frame (game thread, from avatar_frame once the avatar exists): true while the avatar plays the trees.
 // resync: replay every slot on everyone in the same frame (a new armor puppet is ready).
-static bool astree_frame(Cpu *c, bool resync) {
+static bool astree_frame(Cpu *c, bool resync, bool cooking) {
     stop_anim_hard = false;
     CoopAsTree t;
     double age = 0;
@@ -1253,7 +1253,7 @@ static bool astree_frame(Cpu *c, bool resync) {
     // In talks and cutscenes the event drives Link with its own scene ASes ("C01-Link-A-0", "Demo008_2-C01-Link-A-0",
     // or none): not in the name table, so the body slot came as 0 and every body layer was stopped = bind pose.
     // Then use the classified state instead (CoopWait / CoopTalk / CoopDemoTurn...).
-    if (use && !t.as[0]) use = false;
+    if (use && (cooking || !t.as[0])) use = false;
     astree.targets[0] = avatar.actor;
     if (avatar_alive()) pose_trace(c, avatar.actor, "fig");
     for (int i = 0; i < COOP_ARMOR_SLOTS; i++)

@@ -821,6 +821,8 @@ static void erag_recv(Cpu *c, uint64_t now) {
         // (ERAGAGE) 0.3 -> 0.5 s / 0.15 -> 0.30 s: with 20 Hz packets and a 3-player relay hop, one lost packet already
         // crossed the old limits and the pose slot was dropped (get-up jumped back).
         if (!coop_net_remote_enemy_pose(e->hash, &p, &age) || age > 0.5 || !(p.flags & COOP_POSE_ACTIVE)) continue;
+        if (!enemy_pose_ready((int32_t)LD32(e->actor + ENEMY_LIFE), p.flags & COOP_EPOSE_DOWN,
+                              eragdie_on(), e->erag_wait_ns != 0)) continue;
         // (GETUPFIX: a knock-down pose is let go at 0.2 s old; a slot made again from it then snapped back for a frame)
         if (getupfix_on() && (p.flags & COOP_EPOSE_DOWN) && age > 0.30) continue;
         int k, freek = -1;
@@ -852,6 +854,8 @@ static void erag_recv(Cpu *c, uint64_t now) {
         double age = 99;
         bool fresh = coop_net_remote_enemy_pose(s->hash, &p, &age) && age < 0.5;
         int32_t life = (int32_t)LD32(s->actor + ENEMY_LIFE);
+        if (fresh && !enemy_pose_ready(life, p.flags & COOP_EPOSE_DOWN, eragdie_on(), e->erag_wait_ns != 0))
+            fresh = false;
         bool want = (fresh && (p.flags & COOP_POSE_ACTIVE)) || (s->have_target && life <= 0);  // (dead here: it holds)
         if (s->cut && life > 0) want = false;  // (GETUPFIX: erag_cut)
         if (fresh) s->fresh_ns = now, s->dying = !(p.flags & COOP_EPOSE_DOWN);
@@ -864,7 +868,7 @@ static void erag_recv(Cpu *c, uint64_t now) {
         // ERAGDRIVE never ran again (drive_tried / drive_off kept) and DownRecover started 40-75 deg off. The
         // per-knock-down state starts over.
         if (getupfix_on() && life > 0 && s->down) {
-            bool flowing = fresh && age < 0.2 && (p.flags & COOP_POSE_ACTIVE) && (p.flags & COOP_EPOSE_DOWN);
+            bool flowing = fresh && age < 0.30 && (p.flags & COOP_POSE_ACTIVE) && (p.flags & COOP_EPOSE_DOWN);
             float gp[3], gr[4];
             double gage = 99;
             char gas[32] = "";
@@ -926,7 +930,8 @@ static bool erag_holds_life(struct Enemy *e, uint64_t now) {
                 e->hash);
     }
     uint64_t t = now - e->erag_wait_ns;
-    bool hold = t < (uint64_t)(ERAG_MAX_S * 1e9) && (t < ERAG_WAIT_NS || erag_thrown(e->hash));
+    bool hold = eragdie_on() ? t < 80000000ull :
+        t < (uint64_t)(ERAG_MAX_S * 1e9) && (t < ERAG_WAIT_NS || erag_thrown(e->hash));
     if (eragdie_on() && erag_thrown(e->hash)) {  // (the pose is here: it dies now, its ragdoll follows theirs)
         if (erag_said++ < 200)
             LOG("[coop] enemyrag: %s %u: their pose is here after %.2f s: our copy dies now, its ragdoll follows "

@@ -350,7 +350,7 @@ static int sim_main(void) {
     assert(coop_sendto(sender, &p, sizeof p, &target) == sizeof p);
     Sleep(100); assert(count()==0);                              // held for 400 ms
     Sleep(450); assert(count()==1);                              // then delivered
-    sim.loss_pct=100; p.seq=11; deliver(sender,&target,&p,0); Sleep(500); assert(count()==1 && sim_lost==1); // lost
+    sim.loss_pct=100; p.seq=11; deliver(sender,&target,&p,0); Sleep(500); assert(count()==1 && sim_lost==(mtu_env_mode()==1 ? 2 : 1)); // lost
     sim.loss_pct=0;
     p.seq=31; deliver(sender,&target,&p,0);                      // older one, held 400 ms
     sim.delay_ms=0; p.seq=32; deliver(sender,&target,&p,0); assert(count()==2); // newer one overtakes it
@@ -1248,11 +1248,12 @@ static int mock_payload(SOCKET s, unsigned char *wire, int n) {
 }
 
 static int recv_kind(SOCKET s, void *out, int size, uint32_t magic, int (*want)(const void *)) {
-    for (int tries = 0; tries < 60; tries++) {
+    for (int tries = 0, datagrams = 0; tries < 60 && datagrams < 120; tries++, datagrams++) {
         unsigned char wire[MAX_DATAGRAM + COOP_TAG + 1];
         DWORD tmo = 200; setsockopt(s,SOL_SOCKET,SO_RCVTIMEO,(char *)&tmo,sizeof tmo);
         int n = recv(s,(char *)wire,sizeof wire,0);
-        if (n > 0) n = mock_payload(s,wire,n);
+        // Count complete messages, not the first half of a fragment pair.
+        if (n > 0 && !(n = mock_payload(s,wire,n))) { --tries; continue; }
         uint32_t m; if (n >= 4) memcpy(&m,wire,4);
         if (n == size && m == magic) { memcpy(out,wire,(size_t)size); if (!want || want(out)) return 1; }
     }
@@ -1578,7 +1579,36 @@ static int rejoin_main(void) {
 #include "test_coop_flow.inc"
 #include "test_coop_contact.inc"
 
+static int direct_test(const char *peer_addr) {
+    char host[64]="";
+    int p=47000;
+    assert(direct_address(" udp://relay.example.org:52800 ",host,sizeof host,&p) &&
+           p==52800 && !strcmp(host,"relay.example.org"));
+    assert(!direct_address("127.0.0.1:0",host,sizeof host,&p));
+    assert(!direct_address("host:88888",host,sizeof host,&p));
+    assert(!direct_address("host:47:123",host,sizeof host,&p));
+    assert(p==52800 && !strcmp(host,"relay.example.org"));
+    bool guest = strcmp(peer_addr,"host") != 0;
+    CoopNetConfig cfg = {.mode=guest?COOP_MODE_JOIN:COOP_MODE_HOST,.code="relay-test",.port=guest?0:47000};
+    if (guest) snprintf(cfg.peer,sizeof cfg.peer,"%s",peer_addr);
+    _putenv("SAVAGEWIND_COOP_BIND=127.0.0.1");
+    _putenv("SAVAGEWIND_COOP_MTU=");
+    assert(coop_net_start(&cfg));
+    CoopState st={.area=7,.flags=COOP_FLAG_IN_WORLD};
+    st.pos[0]=guest?32:74;
+    int good=0;
+    for(int i=0;i<200 && good<15;i++) {
+        coop_net_set_local(&st);
+        Sleep(25);
+        CoopState other;
+        double age=99;
+        if (coop_net_get_remote(&other,&age) && age<0.15 && other.pos[0]==(guest?74:32)) good++;
+    }
+    coop_net_stop();
+    return good==15 ? 0:1;
+}
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"direct-test")) return direct_test(argv[2]);
     if (argc > 1 && !strcmp(argv[1], "contact")) return contact_main();
     if (argc > 1 && !strcmp(argv[1], "flow")) return flow_main();
     if (argc > 1 && !strcmp(argv[1], "sync")) return sync_main();

@@ -37,3 +37,12 @@ static void contact_velocity(bool active, const float from[3], const float to[3]
     if (age > 0.10) scale *= (float)((0.25 - age) / 0.15);
     for (int i = 0; i < 3; i++) v[i] *= scale;
 }
+
+// A kinematic proxy can pin a player against scenery even at low speed.
+// Park only after sustained deep penetration. Existing re-entry clearance
+// keeps the body off until the two players have actually separated.
+static bool contact_pinned(uint64_t *since, uint64_t now, bool active, bool deep) {
+    if (!active || !deep) { *since = 0; return false; }
+    if (!*since || now < *since) *since = now;
+    return now - *since >= 140000000ull;
+}

@@ -8,7 +8,7 @@
 #define COOP_MAX_PLAYERS 8
 #define LOG(...) ((void)0)
 typedef int Cpu;
-static struct { uint64_t host, calm, next; uint8_t flags; int attempts; } plateau;
+static int soul, dlc, beast, unlocked, soul_grants;
 static struct { uint32_t crc; uint64_t at_ns; } applied[64];
 static int applied_next, have, grants, shown, sends;
 static uint8_t flags, msg;
@@ -22,10 +22,14 @@ static bool spawn_hold(void) { return false; }
 static bool coop_net_is_host(void) { return host; }
 static int gdt_get_bool(const char *f) {
     if (!strcmp(f, "FindDungeon_AllClear")) return cleared;
+    if (!strncmp(f,"Clear_Remains",13)) return !strcmp(f, champion_keys[0].clear) && beast;
+    if (!strcmp(f,"IsGet_Obj_HeroSoul_Rito")) return unlocked;
+    if (!strcmp(f,"IsGet_Obj_DLC_HeroSoul_Rito")) return dlc;
     assert(plateau_index(f) >= 0);
     return (flags >> plateau_index(f)) & 1;
 }
 static bool gdt_set_bool(Cpu *c, const char *f, bool on) {
+    if (!strcmp(f,"IsGet_Obj_HeroSoul_Rito")) { unlocked = on; return true; }
     assert(on && plateau_index(f) >= 0);
     flags |= 1 << plateau_index(f);
     return true;
@@ -37,8 +41,10 @@ static void coop_net_send_event_to(int p, int type, uint8_t *data, int n) {
     sends++;
     msg = *data;
 }
-static int plateau_has_glider(void) { return have; }
+static int plateau_has_glider(void) { return host ? 1 : have; }
+static int key_present(const char *s) { return !strcmp(s,champion_keys[0].item) ? soul : dlc; }
 static void give_shared_item(Cpu *c, const char *name, int n) {
+    if (!strcmp(name,champion_keys[0].item)) { assert(!soul && !dlc); soul_grants++; soul=1; return; }
     assert(!strcmp(name, "PlayerStole2") && n == 1 && !have);
     if (!refused) grants++, have++;
 }
@@ -64,6 +70,7 @@ int main(void) {
     flags = 0;
     memset(&plateau, 0, sizeof plateau);
     plateau.host = 45;
+    plateau.proof_at = 5000000000ull;
     plateau.flags = msg;
     tick(6); tick(9);
     assert(!grants && !flags);
@@ -88,5 +95,23 @@ int main(void) {
     loading = true;
     tick(22);
     assert(!plateau.flags);
+    uint8_t packet[] = {0xc1,1};
+    assert(champion_packet(0,packet,2) && !champion_packet(1,packet,2));
+    packet[1]=16; assert(!champion_packet(0,packet,2));
+    loading = false;
+    plateau = (ProgressState){.host=45,.champions=1,.champion_at=23000000000ull};
+    tick(23); tick(26);
+    assert(!soul_grants);
+    beast=1; dlc=1; tick(29);
+    assert(!soul_grants && unlocked);
+    dlc=unlocked=0; plateau.champions=1;
+    tick(32); assert(soul_grants==1 && soul && unlocked && champion_snapshot()==1);
+    plateau.champions=1; tick(46); assert(soul_grants==1);
+    soul=0; plateau.champions=1; tick(52); assert(soul_grants==1);
+    plateau.flags=15; plateau.proof_at=53000000000ull; refused=true;
+    tick(54); tick(56); tick(58); tick(60); assert(!have && !plateau.flags);
+    refused=false; plateau.flags=15; plateau.proof_at=61000000000ull;
+    tick(62); assert(have && grants==2);
+    puts("PASS champion proof, stale snapshot, upgraded item, delayed glider recovery");
     puts("PASS plateau: host lock, real challenge, two guests, eligibility, cutscene, refusal, retry, duplicate, session, load");
 }

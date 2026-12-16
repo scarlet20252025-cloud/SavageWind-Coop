@@ -199,7 +199,6 @@ static void enemy_entry(Cpu *c, struct Enemy *e, CoopEnemyDamage *o) {
 #define YIGA_DEDUP_R 50.0f                  // (YIGASYNC) Yiga teleports 25-35 m on spawn: wider dedup radius
 #define YIGA_HOST_R 100.0f                  // (108) YIGASYNC: guest suppresses duplicate native Yiga when host is near
 #define SPAWN_DEDUP_GRACE 5000000000ull     // host: wait this long before copying a guest spawn with a twin here
-#define KEESE_HOST_R 100.0f                 // (108) KEESEHOST: guest: the host this close spawns the Keese for both
 #define SPAWN_DEDUP_SETTLE 3000000000ull   // host: ... and this long before copying any guest spawn
 // (58) Is the player whose run-time enemy `id` is (the id names it; the partner when it names nobody) in our area?
 static bool spawn_native_here(uint32_t id) {
@@ -426,6 +425,32 @@ static void spawned_frame(Cpu *c, uint64_t now) {
             if (!coop_net_remote_enemy_pos(r->hash, p, rot, &age, NULL, 0) || age >= ENEMY_FOLLOW_MAX_AGE ||
                 !coop_net_remote_spawn_name(r->hash, name, sizeof name))
                 continue;
+            // Never clear all local bats just because a host is nearby.
+            // Wait until the matching copy has actually entered follow mode.
+            struct Enemy *bat = NULL;
+            if (!strncmp(name, "Animal_", 7)) {
+                // A distant entry outside our spawn radius is not a visible replacement.
+                bool ready = false;
+                for (int j=0; j<enemy_count; j++) {
+                    struct Enemy *v = &enemies[j];
+                    if (v->hash == r->hash && !v->native && v->animal && v->following &&
+                        v->last > 0 && !strcmp(v->name, name) && enemy_alive(v)) { ready = true; break; }
+                }
+                if (!ready) continue;
+            }
+            if (!strncmp(name, "Enemy_Keese", 11)) {
+                static int keese_c = -1;
+                if (!env_on("SAVAGEWIND_COOP_KEESEHOST", &keese_c) || spawn_hold() || reload_guard()) continue;
+                for (int j = 0; j < enemy_count; j++) {
+                    struct Enemy *copy = &enemies[j];
+                    if (copy->hash != r->hash || copy->native || !copy->spawned || copy->dead ||
+                        copy->keese_paired || !enemy_alive(copy) || now < copy->born_ns) continue;
+                    if (keese_replacement(name, copy->name, copy->following,
+                         (int32_t)LD32(copy->actor + ENEMY_LIFE), now - copy->born_ns, age)) bat = copy;
+                    break;
+                }
+                if (!bat) continue;
+            }
             int best = -1;
             float bd = (yigasync_on() && yiga_name(name)) ? YIGA_DEDUP_R : SPAWN_DEDUP_R;
             for (int k = 0; k < enemy_count; k++) {
@@ -438,6 +463,7 @@ static void spawned_frame(Cpu *c, uint64_t now) {
             }
             if (best < 0) continue;
             struct Enemy *o = &enemies[best];
+            if (bat) bat->keese_paired = true;
             LOG("[coop] run-time enemy %s %08x: ours, %.1f m from the host's %08x, removed (the host's is shown)\n",
                 o->name, o->hash, bd, r->hash);
             despawn_now(c, o->actor, ACTOR_DELETE_REASON);
@@ -445,26 +471,6 @@ static void spawned_frame(Cpu *c, uint64_t now) {
             twin[twin_w++ % 128] = (typeof(twin[0])){r->hash, now};  // (ring: the oldest is overwritten)
             if (twin_n < 128) twin_n++;
         }
-    }
-    // (2026-11-21, KEESEHOST; 11-20 play: "the bats are different for each of us") Keese swarms are spawned at run time
-    // by each game's own spawner around its own player, at other spots than the host's (> SPAWN_DEDUP_R), so the twin
-    // rule above rarely matched and each game showed its own swarm plus the other's. Guest, with the host within
-    // KEESE_HOST_R: our own untouched run-time Keese are removed at once (before the host's 3 s wait copies them), and
-    // only the host's swarms (copied below) fly for both. SAVAGEWIND_COOP_KEESEHOST=0: off.
-    static int keese_c = -1;
-    if (peer_here && !coop_net_is_host() && env_on("SAVAGEWIND_COOP_KEESEHOST", &keese_c)) {
-        float dx = rs.pos[0] - me[0], dy = rs.pos[1] - me[1], dz = rs.pos[2] - me[2];
-        if (dx * dx + dy * dy + dz * dz < KEESE_HOST_R * KEESE_HOST_R)
-            for (int k = 0; k < enemy_count; k++) {
-                struct Enemy *o = &enemies[k];
-                if (!(o->spawned && o->native && o->actor) || strncmp(o->name, "Enemy_Keese", 11) || o->own ||
-                    coop_net_remote_damage(o->hash) || !enemy_alive(o))
-                    continue;
-                LOG("[coop] run-time enemy %s %08x: ours, the host is near: removed (the host's swarms are shown)\n",
-                    o->name, o->hash);
-                despawn_now(c, o->actor, ACTOR_DELETE_REASON);
-                o->actor = 0, o->following = false;
-            }
     }
     // (2026-11-28, STALNIGHT) Guest, with the host within STAL_HOST_R: remove our own untouched ambient run-time
     // Stal bodies (_Bone, not _Head, not Enemy_Giant_Bone* Stalnox) so both games don't spawn double night packs.
@@ -592,6 +598,9 @@ static void spawned_frame(Cpu *c, uint64_t now) {
         if (!there || !near || (e && (e->dead || now < e->retry_ns)) || spawn_hold()) continue;
         char name[COOP_SPAWN_NAME_LEN];
         if (!coop_net_remote_spawn_name(r->hash, name, sizeof name)) continue;  // (comes with a later packet)
+        if (!strncmp(name, "Animal_", 7) && !coop_net_remote_damage(r->hash) &&
+            (!wildlife_spawn_fresh(age, heard[i]) || !wildlife_follow_range(sqrtf(dx*dx + dy*dy + dz*dz), false,
+                e && e->animal_unload_ns && now - e->animal_unload_ns < 60000000000ull))) continue;
         if (strncmp(name, "Enemy_", 6) && !(spawnanimals_on() && animal_name(name))) continue;  // (no birds/fish here)
         if (dedup && coop_net_is_host()) {  // (SPAWNDEDUP) a guest spawn with a twin of ours: give the guest time
             int t = 0;
@@ -632,7 +641,7 @@ static void spawned_frame(Cpu *c, uint64_t now) {
             e->spawned = true;
         }
         if (!a) {
-            e->retry_ns = now + 5000000000ull;
+            e->retry_ns = now + (!strncmp(name, "Enemy_Keese", 11) ? 750000000ull : 5000000000ull);
             LOG("[coop] run-time enemy %s %08x: the game did not create a copy\n", name, r->hash);
             continue;
         }
@@ -857,6 +866,7 @@ static void enemies_frame(Cpu *c) {
     for (int i = 0; i < enemy_count; i++) {
         struct Enemy *e = &enemies[i];
         if (e->actor && !enemy_alive(e)) {
+            if (e->animal && e->last > 0) e->animal_unload_ns = now;
             LOG("[coop] enemy %s %u gone (own damage %u)\n", e->name, e->hash, e->own);
             // (issue #5, STALRESET; fight test sk_fate3: P1 killed one Stal body, which was wearing the OTHER body's
             // head there; the game removed both bodies and that head, and made both again buried at their spawn spots,

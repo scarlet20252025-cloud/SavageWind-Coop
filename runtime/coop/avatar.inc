@@ -667,6 +667,7 @@ static bool local_chest_opening(uint64_t window_ns) {
 static int local_anim_now = -1;         // our Link's anim as last sent (gate.inc: the get-item window waits for calm)
 static void magbeam_publish(CoopState *s);
 static void stasisfx_publish(Cpu *c, CoopState *s);
+#include "social_visual.inc"
 static void publish_local(Cpu *c) {
     CoopState s;
     memset(&s, 0, sizeof s);
@@ -751,6 +752,12 @@ static void publish_local(Cpu *c) {
         s.anim = (uint16_t)classify(as, all, last_local.ground, last_local.vertical, last_local.lateral);
         s.anim = (uint16_t)idle_variant(s.anim, as, all);
         s.anim_upper = (uint16_t)classify_upper(as, all, holding_carried);
+        // Demo001_0 often reports Move instead of a scene AS. Use the existing
+        // overlay cooking loop, without sharing the event or granting a dish.
+        if (s.anim != COOP_ANIM_DIE && framepace_in_event() && pot_scene(framepace_event_name())) {
+            s.anim = strstr(all, "GetCookingBad") ? COOP_ANIM_COOK_BAD : COOP_ANIM_COOK_GOOD;
+            s.anim_upper = COOP_ANIM_UPPER_NONE;
+        }
         if (s.anim == COOP_ANIM_BOW || s.anim == COOP_ANIM_BOW_SHOOT || s.anim_upper == COOP_ANIM_UPPER_BOW ||
             s.anim_upper == COOP_ANIM_UPPER_BOW_SHOOT || s.anim_upper == COOP_ANIM_UPPER_BOW_RELOAD)
             arrows_bow_ns = now;
@@ -786,8 +793,9 @@ static void publish_local(Cpu *c) {
             last_action_upper_anim = -1;
         }
         s.anim_upper_seq = local_anim_upper_seq;
-        s.face = local_face(c, pa);
-        local_aim(c, pa, &s);  // (coop/aim.inc)
+        bool pot_pose = s.anim == COOP_ANIM_COOK_GOOD || s.anim == COOP_ANIM_COOK_BAD;
+        s.face = pot_pose ? 0 : local_face(c, pa);
+        if (!pot_pose) local_aim(c, pa, &s);  // (coop/aim.inc)
         if (boltwarn_on() && boltwarn_ns && plat_now_ns() - boltwarn_ns < 500000000ull) s.aim_flags |= COOP_AIM_BOLTWARN;
 
         local_look(c, pa, &s);
@@ -4404,7 +4412,8 @@ static void avatar_frame(Cpu *c) {
     // Keep the whole body visible until `coop outfit` can also render the clothes.
     if (avatar.frames == 5 || avatar.frames == 120) outfit_apply(c);  // (again once its model settled)
     const char *as = avatar_as(rs.anim, rs.gear[COOP_GEAR_WEAPON].name);
-    bool restart = coop_anim_is_action(rs.anim) && rs.anim_seq != avatar.anim_seq;
+    bool pot_pose = rs.anim == COOP_ANIM_COOK_GOOD || rs.anim == COOP_ANIM_COOK_BAD;
+    bool restart = !pot_pose && coop_anim_is_action(rs.anim) && rs.anim_seq != avatar.anim_seq;
     // Two body layers, like the player (seen live 2026-11-10: the player always plays an AS in BOTH: "0.0=Wait
     // 1.0=Wait"). Slot 0 only moves the legs and root, slot 1 the body from Spine_1 up: a slot 1 left empty leaves
     // the upper body in its bind pose. So without an upper-body action slot 1 plays the same AS as slot 0, started in
@@ -4420,7 +4429,7 @@ static void avatar_frame(Cpu *c) {
     bool play1 = strcmp(want_u, avatar.as_upper) || restart_u || armor_resync || (!upper_on && play0);
     if (!upper_on && play1) play0 = true;  // (back from an upper-body action: both layers restart together)
     // (protocol 29) tree mode: the other player's own AS with their inputs (coop/astree.inc); else the classified states
-    bool tree = avatar.frames >= 6 && astree_frame(c, armor_resync);
+    bool tree = avatar.frames >= 6 && astree_frame(c, armor_resync, pot_pose);
     avatarfx_frame(c, &rs);
     if (tree) {
         play0 = play1 = false;
@@ -4444,7 +4453,7 @@ static void avatar_frame(Cpu *c) {
     }
     if (avatar.frames >= 6) armor_resync = false;
     if (avatar.frames >= 6 && face_on() && !tree) {  // (protocol 25) the face, in AS slot 3, on the avatar only
-        const char *fa = avatar_face_as(rs.face);
+        const char *fa = avatar_face_as(pot_pose ? 0 : rs.face);
         if (strcmp(fa, avatar.as_face)) {
             play_anim(c, avatar.actor, avatar_as_alias(fa), 3);  // (CoopX<name>: coop/astree.inc)
             if (coop_look_log()) LOG("[coop] avatar face %s\n", fa);

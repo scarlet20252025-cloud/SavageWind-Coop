@@ -143,6 +143,7 @@ static struct Obj {
     float put[3];           // where we put it last frame (following)
     bool have_put;
     ObjectMotion motion;
+    SocketLanding landing;
     bool matched;           // following: resting where they have it, and let go of
     // carried objects (protocol 30)
     bool carried;           // our player holds it overhead
@@ -1267,6 +1268,8 @@ static void objects_frame(Cpu *c) {
             if (d < other_d) other_d = d;
         }
         float owner_d = o->owner == 2 ? dist3(pos, obj_player_pos(&nr, o->opid)) : other_d;
+        bool seated_ball = socket_guard(&o->landing, pos, holding || mag_holding || frozen || gyro_driving);
+        if (seated_ball && (now - o->landing.at < 850000000ull || my_d > 2.2f)) calm = false;
         bool active_interact = holding || mag_holding || frozen || gyro_driving ||
                                (my_d < 2.2f && my_d + 2.0f < other_d);
         // (2026-12-01, ICECHEST, Reddit report: a chest raised from the water with Cryonis "flew away") The partner's ice
@@ -1461,15 +1464,25 @@ static void objects_frame(Cpu *c) {
                 }
             } else if (claim_hold) {
                 // (HINGE: our resting copy left its spot; not put back while the claim waits for OBJ_HINGE_FRAMES)
+            } else if (seated_ball && socket_near(&o->landing, ro.pos) &&
+                       now - o->landing.at < 850000000ull && dist3(ro.vel, zero) < 0.15f) {
+                // Let the artificial lift fall through the trigger instead of
+                // snapping it back to the owner's resting pose next frame.
+                o->matched = true;
+                o->have_put = false;
+                memcpy(o->rest, pos, sizeof o->rest);
             } else if (dist3(pos, ro.pos) < settle_m && dist3(ro.vel, zero) < 0.05f) {
                 // Already where they have it, and resting there: let go of it (holding a resting object wakes it
                 // up, and in a stack the others then push it around).
                 static const float maze_socket[3] = {-32.5f, -22.0f, 46.0f};
-                if (!o->matched && obj_is_ball(o->name) && (!maze_ball || dist3(pos, maze_socket) < 2.0f)) {
+                if (!o->matched && !seated_ball && obj_is_ball(o->name) && (!maze_ball || dist3(pos, maze_socket) < 2.0f)) {
                     // A ball put into a socket by our following does not count there: the socket's ActorObserverTag
                     // notices a ball that moves into its Area by physics, not one set in place (2026-11-08, Dungeon033:
                     // the copy at the owner's exact spot left the socket dark until lifted 0.6 m and dropped). So a
                     // ball we let go of drops the last 0.4 m by itself (calm period: the drop is not our player's).
+                    o->landing.at = now;
+                    memcpy(o->landing.anchor, pos, sizeof o->landing.anchor);
+                    LOG("[coop] socket: %s %u one physics landing (claim %u)\n", o->name, o->hash, o->gen);
                     float m[12], up[3] = {pos[0], pos[1] + 0.4f, pos[2]}, q[4];
                     memcpy(q, (void *)(uintptr_t)(o->body + 0x1d0), 16);
                     quat_mtx(q, up, m);
@@ -1498,8 +1511,20 @@ static void objects_frame(Cpu *c) {
                 static int objang_c = -1;
                 bool objang = env_on("SAVAGEWIND_COOP_OBJANG", &objang_c);
                 object_follow(&o->motion, &ro, sample_ns, now, (float)age, delay, dvel, to, qlead, spin);
-                quat_mtx(objang ? qlead : ro.rot, to, m);
-                rb_set_transform(c, o->rb, m);
+                static int deck_c = -1;
+                bool deck = objang && env_on("SAVAGEWIND_COOP_RAFTDECK", &deck_c) &&
+                    raft_drive(o->name, me, pos, rot, to, qlead, (float)age, dvel, spin);
+                if (!deck) {
+                    quat_mtx(objang ? qlead : ro.rot, to, m);
+                    rb_set_transform(c, o->rb, m);
+                } else {
+                    static uint64_t report_ns;
+                    if (now > report_ns) {
+                        LOG("[coop] RAFTDECK %u: gap %.2f m, speed %.2f m/s, sample %.0f ms, feet %.2f m\n",
+                            o->hash, dist3(pos, to), hypotf(dvel[0], dvel[2]), age*1000, me[1]-pos[1]);
+                        report_ns = now + 2000000000ull;
+                    }
+                }
                 rb_set_linvel(c, o->rb, dvel);
                 if (objang) rb_set_angvel(c, o->rb, spin);
                 // (FPSFAIR) where it should be at our next frame: it moves along that velocity until then. The
@@ -1507,7 +1532,7 @@ static void objects_frame(Cpu *c) {
                 float fdt = o->driven_ns && now > o->driven_ns ? (float)((now - o->driven_ns) / 1e9) : 1.0f / 60.0f;
                 if (fdt < 0.004f || fdt > 0.1f) fdt = 1.0f / 60.0f;
                 o->driven_ns = now;
-                for (int k = 0; k < 3; k++) o->put[k] = to[k] + dvel[k] * fdt;
+                for (int k = 0; k < 3; k++) o->put[k] = (deck ? pos[k] : to[k]) + dvel[k] * fdt;
                 o->have_put = true;
             }
         } else if (o->owner == 0) {
@@ -1595,7 +1620,7 @@ static struct {
     bool on, parked, said;
     float last[3], rs_last[3];  // (the avatar's drawn position, and the last received one)
     bool rs_have;
-    uint64_t last_ns, off_until_ns;
+    uint64_t last_ns, off_until_ns, pin_ns;
 } col;
 static struct { volatile uint64_t until_ns; volatile int nodrive; uint64_t next_ns; } coltrace_dev;
 static bool ice_mine_near(const float p[3]);  // (runes.inc, n6)
@@ -1712,6 +1737,9 @@ static void collide_frame(Cpu *c) {
                     : now < col.off_until_ns ? "jump" : NULL;
     float dx = me[0] - pos[0], dz = me[2] - pos[2], dyy = me[1] - pos[1];
     bool overlap = sqrtf(dx * dx + dz * dz) < 0.85f && dyy > -1.9f && dyy < 1.9f;
+    if (contact_pinned(&col.pin_ns, now, col.on && !why,
+                       overlap && dx*dx + dz*dz < 0.36f*0.36f && fabsf(dyy) < 1.25f))
+        why = "deep overlap";
     if (!why && !col.on && overlap) why = "overlaps us";
     // (n6, ICESAFE) Off on / beside one of our Cryonis blocks: the body touching it broke our real block when the
     // other player stood on its copy (probe 2026-11-17: broke at once; with SAVAGEWIND_COOP_COLLIDE=0 it held).
@@ -1758,7 +1786,7 @@ static void collide_frame(Cpu *c) {
 // SAVAGEWIND_COOP_HORSECOLLIDE=0: off.
 #define HORSE_BODY_ACTOR "Dm_CoopHorseBody"
 static struct Pup hbody_pup;
-static struct { uint64_t bactor, rb, body, look_ns, last_ns, off_until_ns; bool on, parked, said; float last[3]; } hcol;
+static struct { uint64_t bactor, rb, body, look_ns, last_ns, off_until_ns, pin_ns; bool on, parked, said; float last[3]; } hcol;
 // Horizontal distance from p to the partner horse's capsule axis (chest z 1.1 to rump z -0.8 in the horse's frame).
 static float hcol_axis_dist(const float m[12], const float p[3]) {
     float a[3], b[3], ab[3], ap[3];
@@ -1825,6 +1853,9 @@ static void horse_body_frame(Cpu *c) {
     else if (hcol.on && now >= hcol.off_until_ns && contact_sweep(hcol.last, pos, me, 2.2f, 2.5f, 25, dt))
         hcol.off_until_ns = now + 180000000ull;
     const char *why = !fresh ? "stale" : evcalm_held() ? "event" : now < hcol.off_until_ns ? "jump" : NULL;
+    if (contact_pinned(&hcol.pin_ns, now, hcol.on && !why,
+                       fabsf(me[1]-pos[1]) < 1.45f && hcol_axis_dist(m, me) < 0.55f))
+        why = "horse overlap";
     if (!why && !hcol.on) {
         float dy = me[1] - pos[1];
         if (hcol_axis_dist(m, me) < 1.1f && dy > -1.5f && dy < 2.5f) why = "overlaps us";

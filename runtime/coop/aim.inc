@@ -327,7 +327,9 @@ static void aim_frame(Cpu *c) {
     double age;
     if (live && aim_on()) {
         if (aim_dev_pitch <= 360) pitch = (int)aim_dev_pitch, fl = COOP_AIM_ON | COOP_AIM_PITCH | COOP_AIM_YAW;
-        else if (coop_net_get_remote(&rs, &age) && age < 0.5) pitch = rs.aim_pitch, yaw = rs.aim_yaw, fl = rs.aim_flags;
+        else if (coop_net_get_remote(&rs, &age) && age < 0.5 &&
+                 rs.anim != COOP_ANIM_COOK_GOOD && rs.anim != COOP_ANIM_COOK_BAD)
+            pitch = rs.aim_pitch, yaw = rs.aim_yaw, fl = rs.aim_flags;
     }
     if (!live) {
         // A new actor can reuse the address; its modifier list belongs to a different lifetime.

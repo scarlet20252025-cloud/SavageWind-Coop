@@ -21,6 +21,7 @@ static struct Sw {
     uint32_t unit_id, hash;
     char name[40];
     float rest_y;          // the plate's highest height seen while not held (it rests at the top)
+    bool finished;
     bool pressed_sent;     // what we last told the other player
     bool holding;
     bool hit;              // a hit switch (no plate: rb/body are 0)
@@ -37,7 +38,7 @@ static struct Sw {
 static int sw_n;
 static uint32_t sw_area;
 static bool sw_probe;  // (`coop switch` was used: look for switches even when playing alone)
-static struct { uint32_t hash; uint64_t until; } sw_remote[SW_MAX];  // pressed in their game (by hash)
+static PlateLease sw_remote[SW_MAX];  // pressed in their game (by hash)
 static bool switch_on(void) {
     static int on = -1;
     if (on < 0) on = !(getenv("SAVAGEWIND_COOP_SWITCH") && !strcmp(getenv("SAVAGEWIND_COOP_SWITCH"), "0"));
@@ -378,15 +379,7 @@ static void switch_ev(const uint8_t *data, int len) {
     char area[96];
     if (!switch_on() || e.area != local_area(area, sizeof area) || e.on > 1) return;
     uint64_t now = plat_now_ns();
-    int k = -1;
-    for (int i = 0; i < SW_MAX; i++)
-        if (sw_remote[i].hash == e.hash) { k = i; break; }
-    if (k < 0)
-        for (int i = 0; i < SW_MAX; i++)
-            if (!sw_remote[i].hash || sw_remote[i].until < now) { k = i; break; }
-    if (k < 0) return;
-    if (!e.on) { sw_remote[k].hash = 0, sw_remote[k].until = 0; }
-    else sw_remote[k].hash = e.hash, sw_remote[k].until = now + SW_HOLD_NS;
+    plate_update(sw_remote, SW_MAX, e.hash, world_ev_origin, now, e.on ? SW_HOLD_NS : 0);
     LOG("[coop] switch %u: the other player's is %s\n", e.hash, e.on ? "pressed" : "released");
 }
 static void switches_frame(Cpu *c) {
@@ -457,7 +450,14 @@ static void switches_frame(Cpu *c) {
         float y =*(const float *)(uintptr_t)(s->body + 0x1a4);
         bool theirs = false;
         for (int k = 0; k < SW_MAX; k++)
-            theirs |= sw_remote[k].hash == s->hash && sw_remote[k].until > now;
+            theirs |= sw_remote[k].hash == s->hash && plate_active(&sw_remote[k], now);
+        bool once = strstr(s->name, "Once") != NULL;
+        s->finished = plate_finished(once, once && sw_signal(s->actor), s->finished);
+        if (s->finished) {
+            if (together && (!s->pressed_sent || now - s->sent_ns > SW_REFRESH_NS))
+                sw_send(s, true, here, now);
+            continue;
+        }
         bool hold = (together && theirs) || now < s->dev_until;
         if (hold != s->holding) {
             LOG("[coop] switch %s %u: %s (plate %.2f, rest %.2f)\n", s->name, s->hash,
