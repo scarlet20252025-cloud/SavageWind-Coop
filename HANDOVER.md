@@ -2,7 +2,8 @@
 
 > 面向：外部 AI/人工审查者（例如“丢给 GPT 检查”）。目标：让审查者在**不重做一遍摸索**的前提下，准确判断本次工作做了什么、为什么这么做、哪些已验证、哪些没验证、哪些需要重点挑刺。
 > 仓库：`E:\肥鱼不乐园\SavageWind-Coop`（用户 fork，`origin` = `https://github.com/scarlet20252025-cloud/SavageWind-Coop`，`upstream` = `https://github.com/Jaumjvrs/SavageWind-Coop`）。
-> 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**。
+> 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**（HEAD `ab1c8e6`）。
+> **最新更新（21:30）**：已合入 GPT/Codex 审查后的 Motion 优化（`ef7d917` → cherry-pick `06bf1aa`：RECON 按请求者发送/`recon_transfer.inc`、远端 avatar 预测/`avatar_motion.inc`、`pending_routes.inc`、构建协议号修正、`tests/test_coop_sync.inc`）与中文 README（`02ca5ed`）；build 16 已部署（`savagewind.exe` SHA-256 `2da5c8fb…`）。**§4 中关于 RECON“全房广播、每个 guest 一份队列”的描述是 build 15 的旧实现；以 `git diff v0.6.6..HEAD` 与 `审查与验证.md` 为准。** 外部审查报告原文在 `E:\作业\交付\SavageWind-0.6.6-Motion\审查与验证.md`。
 
 ---
 
@@ -39,7 +40,10 @@
   - `9939195` 0.6.6 integration + sync round 6（WPREJOIN / EXTRAP / OBJANG）
   - `c7b4637` STORYMULTI
   - `44186d2` RECON（`recon_journal.inc`、新事件 56/57、`tests/test_recon.c`）
-  - 之后还有文档/整理提交（`WORK-SUMMARY.md`、`COOP-UNDERSTANDING.md`、`HANDOVER.md` 等；以 `git log` 为准）。
+  - `fa93a29` 交接文档（WORK-SUMMARY/COOP-UNDERSTANDING/HANDOVER）
+  - `02ca5ed` 中文 README（README.zh-CN.md）
+  - `06bf1aa` Motion：GPT 审查优化（cherry-pick 自 `codex/coop-motion-replay` 的 `ef7d917`；`recon_transfer.inc`/`avatar_motion.inc`/`pending_routes.inc`/`test_coop_sync.inc`/build 协议号修正）
+  - `ab1c8e6` 文档：Motion 整合记录与 build 16 摘要
 - 查看代码差异（只含源码，不含文档）：
   ```
   git diff --stat v0.6.6..HEAD
@@ -147,8 +151,8 @@
 
 - 工具链：MSYS2 UCRT64 在 `E:\msys64`（junction `C:\msys64`）；Python 3.12 在 `E:\Python312`；clang 23.1.7；`build_coop.sh` 需要 `PY312`。
 - 构建命令见 §5；产物 `build/coop-dist/Co-op/`、`build/coop-dist/SavageWind-Coop.zip`。
-- 部署：`cp -r build/coop-dist/Co-op/. "<游戏目录>/Co-op/"`（游戏目录 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\`；保留 `play`、`local`、`mods`；不能只替换 `savagewind.exe`）。
-- 回滚：`Co-op/savagewind.exe.official-0.6.4.bak`（官方 0.6.4，改回名覆盖）、`savagewind.exe.fix-0.6.4-build10.bak`、`savagewind.exe.fix-0.6.5-build11.bak`、`savagewind.exe.fix-0.6.6-build14.bak`。
+- 部署：`cp -r build/coop-dist/Co-op/. "<游戏目录>/Co-op/"`（游戏目录 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\`；保留 `play`、`local`、`mods`；不能只替换 `savagewind.exe`）。当前已部署 build 16（含 Motion），`savagewind.exe` SHA-256 `2da5c8fb…`；manifest `protocol: 126`。
+- 回滚：`Co-op/savagewind.exe.official-0.6.4.bak`（官方 0.6.4，改回名覆盖）、`savagewind.exe.fix-0.6.4-build10.bak`、`savagewind.exe.fix-0.6.5-build11.bak`、`savagewind.exe.fix-0.6.6-build14.bak`、`savagewind.exe.fix-0.6.6-build15.bak`。
 - 注意：启动器启动时若上游又发新版会弹“Update now?”——**不要点 Update**（会覆盖修复版）；当前 0.6.6 已是最新（updater.log：current 0.6.6, latest 0.6.6）。
 - 交付物（最新）：`E:\作业\交付\旷野之息联机修复版-0.6.6-RECON\` 与同名 zip（`01-先看这里.txt`、`修复说明.md`、`VERIFICATION.md`、`FIXES-PROGRESS.md`、`savagewind.exe`、`SavageWind-Coop-0.6.6-修复版.zip`、`退出游戏后双击更新本机.bat`、`给队友的更新步骤.txt`）。旧桌面交付已移到 `E:\作业\交付\旷野之息-桌面整理归档\`。
 - 朋友包（含 Linkle，Co-op build 14）：`E:\作业\交付\旷野之息-桌面整理归档\旷野之息联机包-0.6.6含Linkle\`（及同名 zip）；朋友要带 RECON 的话用新 `SavageWind-Coop-0.6.6-修复版.zip` 替换其 Co-op zip。
