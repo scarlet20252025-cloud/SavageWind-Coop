@@ -81,6 +81,13 @@
 **验证**　2026-12-17 14:07 构建 `Co-op/build_coop.sh` exit 0；`build/coop-dist/Co-op/savagewind.exe` SHA-256 `40a883cc8df4b0085d0a5e4387addacdb9feb6b3c0be063d244c1f7c61ccf301`，`SavageWind-Coop.zip` SHA-256 `e37fded8803b5fe69b6a246df37d30d4f1aefc2f7de89385f79dcaad8a61a228`（0.6.7，protocol 127）；`tests/test_coop_net.c` 17 模式全 PASS。已覆盖本机游戏目录的 Co-op 文件（保留 play/local；`savagewind.ini` 已是 Direct、39.108.93.52:10010、code 233）。
 **未测/下一步**　双端都需更新到同一新构建（含本提交）才能共同生效；三机/真实画面验证待做。真正的房门状态同步有待研究门 AI/碰撞接口（不是 play_anim）；朋友闪退需取回其日志再定位。开关 `SAVAGEWIND_COOP_DOORS=1` 仅用于对比旧行为，不建议日常开启。
 
+## 10 地图传送到队友 + 遥控炸弹导致 host 崩溃（MAPTPBOMB，2026-12-17，提交 3721213）
+
+**证据（朋友主机端日志 `savagewind(1).log`）**　14:00 前后：`maptp: A on player 1's arrow: teleport asked for, closing the map` → `avatar despawn 72ec3c0600 -> 1`（队友状态包 stale 3.0 s）→ `tpbuddy: refused (no other player)` → 关闭地图同一帧 `spawn Dm_CoopW_RemoteBombCube ...` 占用 spawn gap → `avatar Dm_CoopLinkS_M ... -> 0`（`spawn_gap_busy` 拦下 = `avatar.actor` 为 NULL）→ `[plat] access violation: read at 0x3a4` → `exception c0000005 accessing 0x3a4`，backtrace `savagewind+10bbb3 (pup_need) ← +d1c90 (bombsnd_frame) ← +59771`。与代码一致：`avatar.inc::pup_need` 在 `p->actor` 为空时直接读 `avatar.actor + ACTOR_MTX`；`pvp.inc::bombsnd_frame` 的 `want` 未检查 `avatar.actor/avatar_alive`。本机 guest 端日志在 14:00:13 记 `objects: BoxWater ... let go`，14:00:14 起 state stale，14:00:21 `host lost (no state packet for 10 s)`，无 FATAL。
+**改动**　`avatar.inc::pup_need` 在创建 puppet 前加 `!avatar.actor || !avatar_alive()` 直接返回 false（失败帧重试由调用方下次调用处理；`retry_ns` 未设置故不会等 2 秒）；`pvp.inc::bombsnd_frame` 的 `want` 加 `avatar.actor && avatar_alive()`。两者防御性覆盖同一类“avatar 暂时 despawn（地图传送/状态 stale/读档）而其他每帧 helper 仍被调用”的解引用。房门的 `doors.inc` 默认关闭（DOORSTATE）也随本构建生效。
+**验证**　2026-12-17 14:14 完整构建 exit 0；exe SHA-256 `b7db6baca1d3a8b07c9e907cf8476a510b1fc62a7ba9c7f6d1977e7b01a922a7`；zip SHA-256 `96333dff1c0866608c61171370fde657f6f0bae13b4cca9d5b90372a78668222`（0.6.7，protocol 127）；17 模式全 PASS；已覆盖本机 Co-op（保留 play/local）。
+**未测**　该崩溃路径为单机日志 + 代码推断，未在双端重现（需 host 做“地图箭头传送到 stale 队友 + 队友同时放置遥控炸弹”）；朋友端需更新到包含 3721213 的同一构建；真正的房门状态同步仍未实现（仅禁用动画假同步避免堵门/困人）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

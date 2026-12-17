@@ -1,5 +1,7 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-17 · MAPTPBOMB（3721213）：地图传送到 stale 队友导致 avatar 暂时 despawn，队友遥控炸弹占 spawn gap 使 avatar 重建返回 0；`pup_need` 无空检查读 `avatar.actor+ACTOR_MTX` → host `0xC0000005 @0x3a4`（朋友日志 backtrace `pup_need ← bombsnd_frame`）。已在 `pup_need` 加 `avatar.actor && avatar_alive()` 守卫、`bombsnd_frame` 的 want 加同样检查。构建 exe `b7db6bac…` / zip `96333dff…`，17 模式 PASS，已装本机（保留 play/local）；朋友需更新同一构建。详见 [contact-decisions §10](docs/contact-decisions.md)。
+
 ## 2026-12-17 · CUCCOVIEW / DOORSTATE（459784c，基于 c1f20a6）
 - CUCCOVIEW：`animal_name()` 恢复 `Kokko`，咕咕鸡/反击鸡群重新按动物同步（可见）；`Demo013_0` 仍由 `local_reaction()` 保持本机，不恢复阻塞等待。
 - DOORSTATE：`doors.inc` 仅动画同步存在两端门碰撞/AI 不一致导致被关；改为默认关闭，`SAVAGEWIND_COOP_DOORS=1` 才启用旧行为。

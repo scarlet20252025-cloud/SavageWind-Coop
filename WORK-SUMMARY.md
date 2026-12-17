@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 · MAPTPBOMB（3721213）：朋友日志定位 host 闪退为地图传送队友 + 遥控炸弹的 NULL avatar 解引用（`0xC0000005 @0x3a4`，`pup_need ← bombsnd_frame`）；已在 `pup_need` 和 `bombsnd_frame` 加 avatar 存在/存活守卫。含此前的 CUCCOVIEW（恢复咕咕鸡共享可见、过场仍本机）与 DOORSTATE（默认关闭仅动画的门同步，避免堵门）。构建 exe `b7db6bac…` / zip `96333dff…`，17 模式 PASS，本机已覆盖安装；朋友需更新同一构建。详见 [contact-decisions §09–§10](docs/contact-decisions.md)。
+
 ## 2026-12-17 · CUCCOVIEW / DOORSTATE（459784c）
 
 联机实测发现：咕咕鸡过场已不再卡死，但队员看不到咕咕鸡围攻（`Kokko` 此前从共享动物列表移除且 `Demo013_0` 本机化）；已恢复 `Kokko` 共享（保留 `local_reaction("Demo013_0")` 本机过场，不恢复阻塞等待），让反击鸡群可见。另房门仅播动画不搬碰撞，出现一端开一端堵/出不来；已默认关闭 `doors.inc` 的纯动画同步（`SAVAGEWIND_COOP_DOORS=1` 可开回），待实现真正的门 AI/碰撞状态同步。构建 exe `40a883cc…`、zip `e37fded8…`；17 模式 PASS；本机已覆盖安装 Co-op（保留 play/local）；朋友需同步更新同一新构建。详见 [contact-decisions §09](docs/contact-decisions.md)。
