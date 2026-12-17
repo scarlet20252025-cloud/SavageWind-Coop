@@ -173,6 +173,9 @@
 ## 25 重进玩家会话击杀状态同步（KILLS-REJOIN，2026-12-18 00:23）
 
 用户反馈：一名玩家击杀怪物后，另一名玩家回去仍看到该怪，而击杀者看不到。原因：SESSIONKILLS 原本只在玩家位图出现新 id 时重发；同 id 的玩家死亡读档、重连或离开后返回，位图不变，收不到击杀列表；且其它玩家重进世界时没有重新请求。修改 gate.inc::sk_frame：跟踪每个其它玩家的 COOP_FLAG_IN_WORLD（通过 coop_net_view(pid)/coop_net_get_remote），当有人从不在世界→在世界时重发 sk_list；并加 15 秒周期兜底重发（仅在有其他玩家在世界且有击杀记录时），接收端幂等（已有旗标直接返回/sk_record 去重）。同时合并上游 v0.6.8 后保留本地 owner 投票与 GuardLock。构建 exit 0，exe SHA-256 65dcb5039dd746689ebe11327d8bc2f36611069054e90a819456ae181387bda6，已热替换游戏目录；17 模式网络测试 ALL_OK。**未实机验证**；上游 guardian 单测仍因本地依赖未适配未能编译。
+## 26 Guardian 单测与本地 beam recovery 语义差异（2026-12-18 00:28）
+
+为适配上游 tests/test_coop_guardian.c 补了临时桩（beam_watch.inc、Enemy 新字段、local_paused/reload_guard/strike_live/world_ev_origin/coop_net_is_host）。测试可编译，但在断言 `!beam_guardian_aiming(1001u)`（发射后立即释放 pre-shot 锁定）处失败：本地 branch 的光束 recovery 窗口（`beam_recovery(beam_launch_ns/end_ns)`）按设计在发射后仍保持瞄准锁定；上游 v0.6.8 单测期望发射后释放。这是本地上游合并的行为差异，不是已验证的崩溃修复；暂不修改本地锁定语义，测试文件恢复上游原样并记录。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
