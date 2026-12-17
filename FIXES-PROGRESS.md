@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-17 20:22 · CUCCOVIEW 2
+- 任务咕咕鸡（地图放置 Kokko，Kakariko 鸡圈十只）改回各端本地独立，不再共享，避免一方丢进鸡圈删除 actor 导致队友视角立即消失/任务鸟被带走；实现：animal_name 移除 Kokko，仅 spawned_seen/enemies_frame 的运行时生成路径放行 Animal_Kokko_*（反击鸡群仍可见，Demo013_0 仍本机）。
+- 新 exe SHA `f9c59a89…` 已热替换游戏目录（含 DOORSLIDE 回滚），运行中进程需退出重开；双端复测待做。详见 contact-decisions §14。
 ## 2026-12-17 19:55 · DOORSLIDE 回归与回滚
 - 实机回归：DOORSLIDE 默认 ON 后，远端开关门触发本地 `play_anim("Slide"/"Close_Slide")` + 刚体移动，用户进入盔甲店后门内无法打开本地门（无交互提示；日志见 contact-decisions §13）。判定手动动画破坏了门交互/AI 状态一致性。
 - 回滚：`SAVAGEWIND_COOP_DOORS` 必须显式 `=1` 才启用（默认关闭 DOORSLIDE 与旧动画路径）；`DOORAI` 仍默认关闭。新 exe SHA `96db668b…` 已热替换本机游戏目录，运行中旧进程需重启；门状态随重载/重开恢复。详见 contact-decisions §13。

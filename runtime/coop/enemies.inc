@@ -390,12 +390,13 @@ static bool animals_on(void) {
 }
 static bool animal_name(const char *n) {
     static const char *const kinds[] = {"Boar", "Deer", "Doe", "Elk", "WildGoat", "Fox", "Wolf", "Bear", "Rhino",
-                                        "Bull", "Squirrel", "RupeeRabbit", "Kokko", "Sunazarashi", "Goat", "Sheep",
+                                        "Bull", "Squirrel", "RupeeRabbit", "Sunazarashi", "Goat", "Sheep",
                                         "Cow", "Dog", "Cat", "Bear", "Hedgehog", "Rabbit",
                                         "Cassowary"};  // (2026-11-19 fauna: in AreaData's Animal list)
-    // (2026-12-17, CUCCOVIEW) Cuccos (Animal_Kokko_*) are shared again so the flock that attacks one player is seen
-    // by the other too; the retaliation cutscene itself stays local (sync_policy.h local_reaction("Demo013_0")), so
-    // the old blocking story wait does not come back.
+    // (2026-12-17, CUCCOVIEW 2) Map-placed cuccos (Animal_Kokko_*, the ten Kakariko quest birds / pen) are NOT shared:
+    // one player returning a bird to the pen deletes its actor, which used to make the other player's bird vanish.
+    // Run-time cuccos spawned during a retaliation (spawned_seen / enemy_frame below) are still shared so the flock
+    // that attacks one player is seen by the partner; Demo013_0 itself stays local (sync_policy.h).
     if (strncmp(n, "Animal_", 7)) return false;
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (!strncmp(n + 7, kinds[i], strlen(kinds[i])) && n[7 + strlen(kinds[i])] == '_') return true;
@@ -475,7 +476,8 @@ static uint32_t rt_new_id(void) {
 }
 static void spawned_seen(uint64_t a, const char *name, int32_t life) {
     if (!spawned_on()) return;
-    if (!strncmp(name, "Animal_", 7) && !(spawnanimals_on() && animal_name(name))) return;  // (each game's own)
+    // (CUCCOVIEW 2) run-time Kokko flocks (retaliation) are shared even though map-placed Kokko are local.
+    if (!strncmp(name, "Animal_", 7) && !(spawnanimals_on() && (animal_name(name) || !strncmp(name, "Animal_Kokko_", 13)))) return;  // (each game's own)
     for (int i = 0; i < enemy_count; i++)
         if (enemies[i].actor == a) return;  // (known: one of ours, or a copy we made)
     uint32_t id = rt_new_id();

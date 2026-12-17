@@ -602,7 +602,7 @@ static void spawned_frame(Cpu *c, uint64_t now) {
         if (!strncmp(name, "Animal_", 7) && !coop_net_remote_damage(r->hash) &&
             (!wildlife_spawn_fresh(age, heard[i]) || !wildlife_follow_range(sqrtf(dx*dx + dy*dy + dz*dz), false,
                 e && e->animal_unload_ns && now - e->animal_unload_ns < 60000000000ull))) continue;
-        if (strncmp(name, "Enemy_", 6) && !(spawnanimals_on() && animal_name(name))) continue;  // (no birds/fish here)
+        if (strncmp(name, "Enemy_", 6) && !(spawnanimals_on() && (animal_name(name) || !strncmp(name, "Animal_Kokko_", 13)))) continue;  // (no birds/fish here; run-time Kokko flocks shared)
         if (dedup && coop_net_is_host()) {  // (SPAWNDEDUP) a guest spawn with a twin of ours: give the guest time
             int t = 0;
             while (t < twin_n && twin[t].id != r->hash) t++;
