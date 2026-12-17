@@ -40,6 +40,14 @@
 
 **下一步**　分别比较单人、联机、队友离开和区域重载。建议在恢复操作前后记录过场等待、输入许可、位置修正、接地状态、动作切换和滑翔伞持有标记。输入正常且每帧被拉回时优先查位置写入。输入被禁且过场没有退出时优先查等待清理。已有滑翔伞却退出动作时，先查动作取消条件，避免反复补发奖励或强制传送。
 
+## 06 咕咕鸡过场（Demo013_0）：阻塞等待与远端启动路径（2026-12-17 复查，程序 f615e83）
+
+**证据**　2026-12-17 00:53 本机旧版（Travel 构建 `26e4d07`，protocol 126）日志 `Co-op/play/savagewind.log`：`[coop] event now: ... Demo013_0 / Demo013_0` → `[coop] story: waiting for the other player(s) before Demo013_0 / Demo013_0 (mask 03)` → `[hang-watch] no frame for 10 s` → 57.8 秒后 `[coop] story: stopped waiting before Demo013_0 / Demo013_0 after 57.8 s: the other player is gone`，之后才恢复。阻塞等待把模拟线程卡住数十秒属实。
+`48bc95a` 起：删除 `story_hold`（`STORY_HOLD_NS`/`wait_mask` 等待循环）；`sync_policy.h` 的 `local_reaction()`（仅 `Demo013_0`）在 `story_shared()` 中返回 false，发送（`story_started` 与 called-cutscene 路径）和接收（`story_ev`）两侧都拒绝，接收侧对旧版发来的 Demo013_0 回 ACK not started；`Kokko` 已从 `animal_name()` 的共享动物列表移除（`enemy_name`/`spawned_seen` 均随之排除）。`story_inbox.inc` 改为 4 槽异步收件箱，满则拒绝并回 not-started；`STORY_WAIT_NS` 为帧驱动的异步超时，不是线程阻塞。
+**已跑测试**　2026-12-17 11:52 在当前 `codex/coop-contact` HEAD 的代码（`f615e83`）重新编译 `tests/test_coop_net.c` 并跑 17 个模式全 PASS；其中 `contact` 的 `scenes` 场景测试通过，并断言 `local_reaction("Demo013_0") && !local_reaction("Demo013_01")`。`runtime/` 中已无 `story_hold`/`STORY_HOLD_NS`/`wait_mask` 残留，也没有 `usleep`/`nanosleep`/条件变量等待。
+**未测边界**　没有三机实机复测。**本机游戏目录当前安装的仍是旧 Travel 构建**（`Co-op/savagewind.exe` SHA-256 `216b58a8…`，manifest 0.6.6 / protocol 126），不是 0.6.7 Contact（protocol 127，`build/savagewind.exe` SHA-256 `91d515e7…`）；在旧版上复测仍会复现等待。要验证需全员更新到同一新包。现有崩溃日志 `build/crash2332`（23:34）发生在 `Demo331_0` 做饭过场之后、avatar 头部 puppet 重建时（`FATAL: no function at f800000070010965`），没有 Demo013_0 记录，不能归因咕咕鸡；一般性闪退仍未结案。
+**下一步**　在 0.6.7 Contact 构建上做三机实机：打鸡触发反击、队友在过场中离开/重连/对话中触发，确认无 `hang-watch`、无 `story: waiting`、无 FATAL；同时观察 `story: ... told the other player` 不应再为 Demo013_0 出现。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
