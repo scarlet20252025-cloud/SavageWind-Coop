@@ -2542,10 +2542,17 @@ bool coop_net_enemy_candidate(bool incumbent, int pid, uint32_t hash, uint32_t a
     int L = pid_link(pid);
     int k = L > 0 ? link_find(&wl[L], hash) : -1;
     uint64_t now = plat_now_ns();
-    bool ok = k >= 0 && views[L].at_ns && now - views[L].at_ns <= 1000000000ull &&
+    // (LYNELHOLD) The host's owner vote must use the same 3 s freshness as ENEMY_FOLLOW_MAX_AGE: with a 1 s view /
+    // 750 ms non-incumbent window one dropped packet or a 16-enemy slot rotation flipped Lynels between owners
+    // (AI off/on, weapon hand-over, running in place). SAVAGEWIND_COOP_OWNERHOLD=0 keeps the old 1 s behaviour.
+    static int ownerhold_c = -1;
+    if (ownerhold_c < 0) { const char *v = getenv("SAVAGEWIND_COOP_OWNERHOLD"); ownerhold_c = !(v && !strcmp(v, "0")); }
+    uint64_t view_age = ownerhold_c ? 3000000000ull : 1000000000ull;
+    uint64_t heard_age = ownerhold_c ? 3000000000ull : (incumbent ? 3000000000ull : 750000000ull);
+    bool ok = k >= 0 && views[L].at_ns && now - views[L].at_ns <= view_age &&
               coop_enemy_player_ready(&views[L].st) && views[L].st.area == area &&
-              (wl[L].en[k].flags & COOP_ENEMY_LOADED) && wl[L].heard[k] && now - wl[L].heard[k] < (incumbent ? 3000000000ull : 750000000ull);
-    if (ok && wl[L].pos_at[k] && now - wl[L].pos_at[k] < 1000000000ull &&
+              (wl[L].en[k].flags & COOP_ENEMY_LOADED) && wl[L].heard[k] && now - wl[L].heard[k] < heard_age;
+    if (ok && wl[L].pos_at[k] && now - wl[L].pos_at[k] < view_age &&
         !strncmp(wl[L].en[k].as, "Die", 3)) ok = false;
     if (ok) {
         memcpy(player, views[L].st.pos, 3 * sizeof(float));

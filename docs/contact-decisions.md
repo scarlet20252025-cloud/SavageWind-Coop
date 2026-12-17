@@ -229,6 +229,9 @@
 - **门状态**：发现原生门 AI 函式（1.9.0）：`0x700082790c(ai, owner, SafeString*)` Open、`0x7000827e38` Close，内部构造 DynOwner/DynASKey 参数表再 `A_AI_CHANGE_CHILD("Open"/"Close")`；owner 取 `0x700151ec28`，侧别由门矩阵 Z 列与玩家位置决定，SInst +0x48/+0x58（Open）和 +0x68/+0x78（Close）为 AS 键。待实现为 opt-in 原生动作并实测（需验证是否真移碰撞/关回与本地玩家交互）。
 - **重进对账审查**：换房会残留 SESSIONKILLS/fardead → 已在 `progress_room_reset` 清 `sk_clear` 与 fardead；`enemies_frame` fardead_take 顺序改为 fdval 先判再消费；host/guest 发送、RECON 不记击杀、sk 上限淘汰等仍待继续。
 本轮同时修正 `objects_ev` 速度校验为模长比较（与发送侧一致）、`enemy_takeover_clean` 等。构建 exit 0，17 模式与 test_coop_crate ALL_OK，exe SHA-256 88144317d2f796d539d15b876247c00da9b19fa230aaf7f21f5416a6448f59b8，已热替换；未实机验证。
+## 38 owner 选主宽限统一与 handback 冷却（LYNELHOLD，2026-12-18 01:38）
+
+按 lynelsync/rejoincheck 审查：`coop_net_enemy_candidate` 的 view 新鲜度阈值为 1s、非现任客机 heard 为 750ms，与 `ENEMY_FOLLOW_MAX_AGE=3s` 不一致，丢一个包就能让 host 的 owner 投票切主；`bad_guest` 2s 宽限收回后 `no_handoff_until` 未设置，aggro 规则 1.2s 后又能交回。修改：`coop_net.c` 在 `SAVAGEWIND_COOP_OWNERHOLD`（默认开，=0 恢复旧值）下把 view/pos 与 heard 统一为 3s；`enemies.inc` handback 成功收回时设 `no_handoff_until=now+5s`。构建 exit 0，17 模式 ALL_OK，exe SHA-256 c20b72a35846a103b76f5d3730e84476dc3279466f82223af586cb0d7457150b，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

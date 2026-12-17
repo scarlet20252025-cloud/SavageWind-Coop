@@ -3618,7 +3618,12 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         // runner for up to 2 s while the condition is transient; take back only if it stays bad.
         if (e->guest_runs) {
             if (!e->handback_ns) e->handback_ns = now;
-            if (now - e->handback_ns >= 2000000000ull) e->guest_runs = false, e->handback_ns = 0;
+            if (now - e->handback_ns >= 2000000000ull) {
+                e->guest_runs = false, e->handback_ns = 0;
+                // (LYNELHOLD) Do not hand the same enemy straight back to the guest by aggro/alert rules after a
+                // failed hand-over: allow 5 s for the guest's packets to recover first.
+                e->no_handoff_until = now + 5000000000ull;
+            }
         } else e->guest_runs = false;  // (the guest is not there, or does not have it loaded; LOADHOLD: or not loaded yet)
     } else if ((e->handback_ns = 0), hand_failed(e, gid, now) && !e->guest_runs) {
         // (HANDFAIL: this guest's copy could not run it last time: the host keeps it)
