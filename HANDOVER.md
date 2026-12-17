@@ -4,6 +4,8 @@
 
 当前工作线为 origin/codex/coop-contact，已推送的程序基线为 f615e83。先执行 git status -sb 和 git log --first-parent -12 --oneline 检查后续变化。下方 build 16 和旧分支状态仅供追溯。
 
+优先阅读 [技术决策与待验证假设](docs/contact-decisions.md)，其中列出各项判断的证据、适用边界和验证办法。
+
 1. 先看 [当前摘要](WORK-SUMMARY.md) 和 [构建台账](FIXES-PROGRESS.md)。[旧问题逐项回顾](docs/COOP-CONTACT-REVIEW.md) 涵盖动物、NPC、做饭、木筏、剧情、存档与旅行。[战斗验收](docs/contact-battle-067.md) 给出参数、限制和实机步骤。
 2. 优先处理卡死、死亡循环和战斗物理。用户报告打鸡后原地走、房主退出后恢复，高空收伞在传送后恢复。这些是复现线索，尚无因果证明。取同一时段三端日志，检查过场退出、角色控制恢复、重载及房主离开。直连排查按用户要求暂缓。
 3. 战斗排查按 runtime/coop 下 enemies_frame.inc → strike_runtime.inc / strike.inc → pvp.inc 或 shots.inc / arrows.inc → coop_net.c（位于 runtime）→ gate.inc 追踪。守护者另看 beams.inc 和 beam_watch.inc。交接时按区域、敌人哈希、来源、攻击序号、受击者和射弹 ID 对齐，禁止直接比较两台机器的本地时钟。
