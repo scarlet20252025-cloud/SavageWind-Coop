@@ -190,6 +190,9 @@
 3. **改动单一、文档明确验证边界**：CHANGELOG 把修复、issue 号、作者、协议兼容性（同 protocol 127 可连接但双方应更新）和“未在真机测试”分开写；配置都有 `SAVAGEWIND_COOP_*=0` 关闭开关。
 4. **不扩大改动面**：修 Guardian/Stal 时顺手修正了跟随副本的 beam 生命周期（copysrc），但未改消息布局/协议；macOS 作为独立实验目标加 CI 与单独文档，不混入主路径假设。
 后续本地修复应尽量按此模式：先用最小纯函数/合成测试复现，再在唯一锁/条件处改动，并明确回滚开关与未测项。
+## 30 独立卢比拾取共享（RUPEE_SHARE，2026-12-18 00:40）
+
+针对“箱子掉落的卢比不同步”：新增 `COOP_EV_RUPEE_SHARE 58`（`CoopRupeeShare{count,pad}`，未知类型旧版忽略；protocol 127 不变）。发送端 `gate.inc::world_frame` 在 `!acq.open`、非场景/非暂停/非 spawn_hold 且未开启 Share rupees 时，累计钱包增量（破箱/敌人掉落/地上卢比）到 `stand_pending`，等待 2 秒确认没有 chest/quest 的 acq 旗标认领后，经 `coop_net_send_event` 发送（host 广播给所有 guest，或 guest→host relay）；acq 打开即清零防止与 FOUNDRUPEES 重复，队列满/无对端时最多保留 10 秒。接收端在事件分发中校验 count 1..9999、foundrupees_on 且 !shared_rupees_on，通过 `sinv_rupee_now/set` 加钱包并同步 `rupee_prev/rupee_buf_base`。构建 exit 0，17 模式 ALL_OK，exe SHA-256 36f0d990a114733f21002d5fba1576136649cb3ac9d9723f610969c08e05749e，已热替换游戏目录。**未实机验证**；若售卖/任务在特殊菜单外发钱仍可能被视作独立卢比共享，需按实测日志调整阈值。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

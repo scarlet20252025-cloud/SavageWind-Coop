@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · RUPEE_SHARE
+- 新增独立卢比共享事件（COOP_EV_RUPEE_SHARE=58）：非 acq 钱包增益缓冲 2s 后发送，接收端加到钱包；17 模式通过；exe 36f0d990…。未实机验证，见 §30。
 ## 2026-12-18 · 崩溃点与官方方法学习
 - swgame.dll+c276336 反汇编为向 `[rcx]` 指向处写入 vtable/函数表指针，rcx 首字段为 0 时崩溃；Linkle 卓拉服、Lynel ewloose 都落此点，来源未定（§28）。
 - 记录官方 v0.6.8 #133 的修复方法论：统一锁覆盖所有 owner 交接分支、纯函数 guardlock_active + 合成单测、单一主题/可回滚配置/明确未测边界（§29）。

@@ -1200,6 +1200,10 @@ bool coop_enemy_pose_ok(const CoopEnemyPose *p);               // (the receiver'
 // (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol 126 unchanged)
 #define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
 #define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
+// (RUPEE_SHARE) standalone rupee pickup (broken chest / enemy drop / ground rupees, no chest or quest flag): share the
+// wallet gain like FOUNDRUPEES does for chest/quest rupees. Old builds ignore the unknown event type.
+#define COOP_EV_RUPEE_SHARE 58
+typedef struct { int32_t count; int32_t pad; } CoopRupeeShare;
 typedef struct { float pos[3]; uint32_t hashid; char flag[96]; uint32_t area; } EvWorld;  // area: local_area() crc
 typedef struct { int32_t count; char name[64]; } EvItem;
 #define FOUND_RUPEE_NAME "CurrentRupee"

@@ -1376,7 +1376,21 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
         }
     } else if (type == COOP_EV_WORLD_REPLAY) recon_replay_ev(c, data, len);
     else if (type == COOP_EV_WORLD_REQ) recon_req_ev(origin);
-    else world_event(c, type, data, len);
+    else if (type == COOP_EV_RUPEE_SHARE && len == (int)sizeof(CoopRupeeShare)) {
+        CoopRupeeShare e;
+        memcpy(&e, data, sizeof e);
+        if (e.count > 0 && e.count <= 9999 && foundrupees_on() && !shared_rupees_on()) {
+            int32_t before = 0, after = -1;
+            if (sinv_rupee_now(&before)) {
+                sinv_rupee_set(c, before + e.count, &after);
+                int32_t got = after > before ? after - before : 0;
+                if (rupee_prev >= 0) rupee_prev += got;
+                if (rupee_buf_ns) rupee_buf_base += got;
+                LOG("[coop] share from the other player: standalone rupees x%d (wallet %d -> %d)\n", (int)e.count,
+                    (int)before, (int)after);
+            }
+        }
+    } else world_event(c, type, data, len);
     world_ev_origin = -1;
     if (other) coop_net_view(-1);
 }
@@ -1989,10 +2003,22 @@ static void world_frame(Cpu *c) {
     // held "before"), later looks what came on top.
     int32_t wallet = -1;
     bool wallet_ok = foundrupees_on() && sinv_rupee_now(&wallet) && wallet >= 0;
+    // (RUPEE_SHARE) wallet gains outside a chest/quest acquisition (broken chest rupees, enemy/ground rupees): keep the
+    // amount for 2 s (a quest/chest flag may still open and claim it); if none opens, send it as a standalone share.
+    static int32_t stand_pending;
+    static uint64_t stand_last_ns;
+    if (acq.open) stand_pending = 0, stand_last_ns = 0;
     if (wallet_ok && rupee_prev >= 0) {
         if (!acq.open && wallet > rupee_prev) {
             if (!rupee_buf_ns || now - rupee_buf_ns > 2000000000ull) rupee_buf_base = rupee_prev;
             rupee_buf_ns = now;
+            if (!local_paused() && !framepace_in_event() && !spawn_hold() && !shared_rupees_on() &&
+                wallet - rupee_prev <= 9999) {
+                if (!stand_pending) stand_pending = 0;
+                stand_pending += wallet - rupee_prev;
+                if (stand_pending > 9999) stand_pending = 9999;
+                stand_last_ns = now;
+            }
         } else if (acq.open) {
             int32_t from = rupee_prev;
             if (!acq.rupee_seen && rupee_buf_ns && now - rupee_buf_ns <= 2000000000ull && rupee_buf_base >= 0 &&
@@ -2015,6 +2041,18 @@ static void world_frame(Cpu *c) {
     static uint64_t event_end_ns;
     if (framepace_in_event()) event_end_ns = now;
     bool scene_recent = now - event_end_ns < 2000000000ull;
+    if (stand_pending && !acq.open && now - stand_last_ns > 2000000000ull && !scene_recent && !local_paused() &&
+        !spawn_hold() && !shared_rupees_on()) {
+        CoopRupeeShare e = {stand_pending, 0};
+        if (coop_net_send_event(COOP_EV_RUPEE_SHARE, &e, sizeof e)) {
+            LOG("[coop] share: standalone rupees x%d (wallet %d)\n", (int)e.count, (int)wallet);
+            stand_pending = 0;
+        } else if (now - stand_last_ns > 10000000000ull) {
+            stand_pending = 0;
+        }
+    } else if (stand_pending && now - stand_last_ns > 10000000000ull) {
+        stand_pending = 0;
+    }
     if (cn >= 0 && (acq.open || !scene_recent || pouch_prev_n < 0))
         memcpy(pouch_prev, cur, sizeof *cur * (size_t)cn), pouch_prev_n = cn;
     if (!wallet_ok) rupee_prev = -1;

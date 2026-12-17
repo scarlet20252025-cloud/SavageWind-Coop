@@ -1,5 +1,7 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · RUPEE_SHARE
+- 新增 COOP_EV_RUPEE_SHARE 58，独立卢比钱包增益在 2s 无 acq 确认后共享（破箱/敌人掉落/地上卢比），接收端加钱包；17 模式 ALL_OK，exe 36f0d990…，已热替换。未实机验证，见 contact-decisions §30。
 ## 2026-12-18 · 崩溃点反汇编与官方方法学习
 - 用 capstone 反汇编共同崩溃点 swgame.dll+c276336：`mov rax,[rcx]; mov [rax],rdx`（rcx 对象首指针为 0 时写 0 崩溃），Linkle 卓拉服与 Lynel ewloose 日志同落此点；尚未定位 rcx 来源（§28）。
 - 学习官方 v0.6.8 #133：单一 stal_lock 覆盖全部 owner 交接分支（NOTICE/AGGRO/ALERTSWAP/FIGHTSWAP/LOSTFIGHT/LOOKOUT/CAMPMATES）；guardlock_active 纯函数 + tests/test_coop_guardian.c 合成单测；CHANGELOG 标明协议/未测边界；配置可回滚（§29）。合并后的本地 enemies.inc 已确认这些 `!stal_lock` 检查齐全。
