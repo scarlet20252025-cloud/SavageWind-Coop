@@ -146,9 +146,9 @@
 
 ## 19 磁力铁箱与 Stasis 高速物体同步（MAGNECHEST / STASISLAUNCH，2026-12-17 22:14）
 
-**现象**　磁力控制铁箱（TBox_Field_Iron）不同步；Stasis 冻结物体飞出后队友视角直接消失。
-**证据/原因**　日志 TBox_Field_Iron 971003604 反复 ：RIVERFLOAT 把慢速（<1.5 m/s）的铁箱当漂流物，用 rb_fix 固定我方副本并跟随对方姿态，破坏磁力跟随。Stasis 释放瞬间速度超过 OBJ_VEL_MAX=25，objects_frame 把速度清零且 moved_ns 不再刷新，该物体失去优先发包资格/位置更新，远端副本过期后消失。
-**修改**　RIVERFLOAT 明确排除所有 TBox_*（铁箱走普通物理对象跟随）；OBJ_VEL_MAX 25→120 m/s（覆盖 Stasis 发射速度），并在清零前保存 raw_speed 用于更新 moved_ns 优先级。构建 exit 0，exe SHA-256 5c5332bca8798eb2714cfb24d61e30b357c9d0989bc3512472e3d30b1b627914，已热替换本机（旧进程需重启）。**未实测**；箱子卢比掉落同步未修改（仍需日志：FOUNDRUPEES 钱包/drops 行）。
+**现象** 磁力控制铁箱（TBox_Field_Iron）不同步；Stasis 冻结物体飞出后队友视角直接消失。
+**原因** 日志 TBox_Field_Iron 971003604 反复 drifts in the other game: our copy held at their pose (RIVERFLOAT)：RIVERFLOAT 把慢速（<1.5 m/s）的铁箱当漂流物，用 rb_fix 固定我方副本并跟随对方姿态，破坏磁力跟随。Stasis 释放瞬间速度超过 OBJ_VEL_MAX=25，objects_frame 把速度清零且 moved_ns 不再刷新，该物体失去优先发包资格/位置更新，远端副本过期后消失。
+**修改** RIVERFLOAT 明确排除所有 TBox_*（铁箱走普通物理对象跟随）；OBJ_VEL_MAX 25→120 m/s（覆盖 Stasis 发射速度），并在清零前保存 raw_speed 用于更新 moved_ns 优先级。构建 exit 0，exe SHA-256 5c5332bca8798eb2714cfb24d61e30b357c9d0989bc3512472e3d30b1b627914，已热替换本机（旧进程需重启）。**未实测**；箱子卢比掉落同步未修改（仍需日志：FOUNDRUPEES 钱包/drops 行）。
 
 ## 后续追加格式
 
