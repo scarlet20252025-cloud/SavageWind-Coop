@@ -1,5 +1,36 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-17 · codex/coop-contact
+
+| 代码提交 | 工作 |
+|---|---|
+| 221cf6c、3693b49、0bd47c8 | 按连接缓冲奖励，延迟物理补偿，碰撞保护，木箱破坏与掉落分离 |
+| 7064bbe、bb35e47、f49a86b | 迟加入敌人存档核对、守护者卡弹、骷髅散架和重组 |
+| 421c9a7、26e4d07 | 漏发滑翔伞补偿与旅行失败链保护 |
+| 48bc95a、e227730 | 汇总战斗、物理、剧情修复并清理重启残留。细节见 [回顾](docs/COOP-CONTACT-REVIEW.md) |
+| 2eddbb8 | 合并 v0.6.7，整合奖励队列与重放 |
+| f615e83 | 攻击窗口、接触保护、射弹标记和激光目标稳定。已核实远端分支 |
+
+最终验证环境为 Windows MSYS2 UCRT64，仓库根目录执行以下命令。构建有警告，退出码为零。两个独立测试及 17 个模式通过。flow 包含换主、重复死亡、射弹去重、队列边界及 99999 卢比重放。contact 包含激光目标阈值。未进行三机实战或完整通关。
+
+~~~bash
+set -e
+make -j4 -W runtime/coop.c -W runtime/coop_net.c -W runtime/ui/coop_menu.mm build/savagewind.exe
+for t in plateau kill_probe; do
+  clang -O1 -Iruntime tests/test_$t.c -o build/audit-$t.exe
+  build/audit-$t.exe
+done
+clang -O1 -Iruntime tests/test_coop_net.c -lws2_32 -liphlpapi -o build/audit.exe
+for m in contact multi-target multi-target-guest multi-handover flow multi-objects multi-world sync events sim rejoin multi-objects-guest multi-world-guest multi-dish multi-dish-guest multi multi-guest; do
+  timeout 30 build/audit.exe $m
+done
+~~~
+
+本地交付 SavageWind-Coop-0.6.7-Contact-Battle-战斗统一测试版.zip，25460957 字节，SHA-256 为 eb0e49c4cc9b601d663933ed7a4caa2b3459c32a6439cd13c6b9261e30ecf719。以官方 v0.6.7 ZIP 为底包，替换 Co-op/savagewind.exe，更新 manifest.json 中相应 SHA-256，添加中文安装与验证说明。已检查 DLL 依赖、两个游戏库标识、ZIP CRC、清单 15 项及其余官方文件一致性。未安装此版，未发布 GitHub Release。后续复测见 [三人验收清单](docs/contact-battle-067.md)。
+
+## 历史台账
+
+
 > **当前状态（2026-12-16 21:40）**：最终版本 = 0.6.6 + 全部修复 + RECON + Motion，build 16（exe SHA-256 `2da5c8fb…`），分支 `fix/coop-sync-0.6.6`（HEAD `7279388`）已推送到 origin 的 `fix/coop-sync-0.6.6` 与 `main`；详细设计与逐项校验以 `VERIFICATION.md` 与 `HANDOVER.md` 为准（下方"待办清单"中多条已在 build 3–16 落实，仅作历史记录）。
 
 > **校验**：28 项修复已逐项校验（见 `VERIFICATION.md`）：发现并修正 7 处问题（V1–V7），最终构建 build 10（SHA `7113c8b9…`）。

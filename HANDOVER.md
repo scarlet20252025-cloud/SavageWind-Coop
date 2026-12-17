@@ -1,5 +1,17 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
+## 2026-12-17 · Contact Battle 接手入口
+
+当前工作线为 origin/codex/coop-contact，已推送的程序基线为 f615e83。先执行 git status -sb 和 git log --first-parent -12 --oneline 检查后续变化。下方 build 16 和旧分支状态仅供追溯。
+
+1. 先看 [当前摘要](WORK-SUMMARY.md) 和 [构建台账](FIXES-PROGRESS.md)。[旧问题逐项回顾](docs/COOP-CONTACT-REVIEW.md) 涵盖动物、NPC、做饭、木筏、剧情、存档与旅行。[战斗验收](docs/contact-battle-067.md) 给出参数、限制和实机步骤。
+2. 优先处理卡死、死亡循环和战斗物理。用户报告打鸡后原地走、房主退出后恢复，高空收伞在传送后恢复。这些是复现线索，尚无因果证明。取同一时段三端日志，检查过场退出、角色控制恢复、重载及房主离开。直连排查按用户要求暂缓。
+3. 战斗排查按 runtime/coop 下 enemies_frame.inc → strike_runtime.inc / strike.inc → pvp.inc 或 shots.inc / arrows.inc → coop_net.c（位于 runtime）→ gate.inc 追踪。守护者另看 beams.inc 和 beam_watch.inc。交接时按区域、敌人哈希、来源、攻击序号、受击者和射弹 ID 对齐，禁止直接比较两台机器的本地时钟。
+4. 下一轮重点测旧控制端延迟发包、同名连续攻击、队列满载和跨区重连。记录丢弃原因及原生扣血与补偿扣血的先后顺序。先复现再调整保护时间。未经实机确认的项目保持待验。
+
+## 历史交接记录
+
+
 > 面向：外部 AI/人工审查者（例如“丢给 GPT 检查”）。目标：让审查者在**不重做一遍摸索**的前提下，准确判断本次工作做了什么、为什么这么做、哪些已验证、哪些没验证、哪些需要重点挑刺。
 > 仓库：`E:\肥鱼不乐园\SavageWind-Coop`（用户 fork，`origin` = `https://github.com/scarlet20252025-cloud/SavageWind-Coop`，`upstream` = `https://github.com/Jaumjvrs/SavageWind-Coop`）。
 > 时间：2026-12-16；基于上游 **v0.6.6**（`e8d7cc6`）；当前分支 **`fix/coop-sync-0.6.6`**（HEAD `5b011ee`；2026-12-16 21:39 已推送到 origin 的 `fix/coop-sync-0.6.6` 与 `main`）。**接手继续优化请看 `TAKEOVER.md`**（完整接手包，含架构细节清单、WIP 快照、待办路线与操作命令）。
