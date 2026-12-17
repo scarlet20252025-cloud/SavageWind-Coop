@@ -193,6 +193,9 @@
 ## 30 独立卢比拾取共享（RUPEE_SHARE，2026-12-18 00:40）
 
 针对“箱子掉落的卢比不同步”：新增 `COOP_EV_RUPEE_SHARE 58`（`CoopRupeeShare{count,pad}`，未知类型旧版忽略；protocol 127 不变）。发送端 `gate.inc::world_frame` 在 `!acq.open`、非场景/非暂停/非 spawn_hold 且未开启 Share rupees 时，累计钱包增量（破箱/敌人掉落/地上卢比）到 `stand_pending`，等待 2 秒确认没有 chest/quest 的 acq 旗标认领后，经 `coop_net_send_event` 发送（host 广播给所有 guest，或 guest→host relay）；acq 打开即清零防止与 FOUNDRUPEES 重复，队列满/无对端时最多保留 10 秒。接收端在事件分发中校验 count 1..9999、foundrupees_on 且 !shared_rupees_on，通过 `sinv_rupee_now/set` 加钱包并同步 `rupee_prev/rupee_buf_base`。构建 exit 0，17 模式 ALL_OK，exe SHA-256 36f0d990a114733f21002d5fba1576136649cb3ac9d9723f610969c08e05749e，已热替换游戏目录。**未实机验证**；若售卖/任务在特殊菜单外发钱仍可能被视作独立卢比共享，需按实测日志调整阈值。
+## 31 RUPEE_SHARE 重复累计修复（2026-12-18 00:44）
+
+自查发现 RUPEE_SHARE 初版在 `scene_recent` 为真且无 acq 时，`rupee_prev` 按设计保持旧值，几帧内 `wallet - rupee_prev` 相同却被逐帧累加到 `stand_pending`（可能重复/放大卢比）。已把 `event_end_ns/scene_recent` 计算移到钱包块之前，并在独立卢比累计条件加入 `!scene_recent`；2 秒后无 acq 才发送，接收端逻辑不变。构建 exit 0，17 模式 ALL_OK，exe SHA-256 3d66e2d8d70b19b2c0a65ca56b916416e0933bdfdd590553d511de0130bece06，已热替换；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

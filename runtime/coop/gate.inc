@@ -2001,6 +2001,9 @@ static void world_frame(Cpu *c) {
     // (FOUNDRUPEES) the wallet, diffed like the pouch. A gain with no acquisition open is kept 2 s (a quest's pay can
     // come just before its Finish flag); the first look of an acquisition takes the gain since then (or since the
     // held "before"), later looks what came on top.
+    static uint64_t event_end_ns;
+    if (framepace_in_event()) event_end_ns = now;
+    bool scene_recent = now - event_end_ns < 2000000000ull;
     int32_t wallet = -1;
     bool wallet_ok = foundrupees_on() && sinv_rupee_now(&wallet) && wallet >= 0;
     // (RUPEE_SHARE) wallet gains outside a chest/quest acquisition (broken chest rupees, enemy/ground rupees): keep the
@@ -2012,7 +2015,7 @@ static void world_frame(Cpu *c) {
         if (!acq.open && wallet > rupee_prev) {
             if (!rupee_buf_ns || now - rupee_buf_ns > 2000000000ull) rupee_buf_base = rupee_prev;
             rupee_buf_ns = now;
-            if (!local_paused() && !framepace_in_event() && !spawn_hold() && !shared_rupees_on() &&
+            if (!scene_recent && !local_paused() && !framepace_in_event() && !spawn_hold() && !shared_rupees_on() &&
                 wallet - rupee_prev <= 9999) {
                 if (!stand_pending) stand_pending = 0;
                 stand_pending += wallet - rupee_prev;
@@ -2038,9 +2041,6 @@ static void world_frame(Cpu *c) {
     // flag came with no item after it). So during a scene (and 2 s after it) the "before" snapshot stays the one from
     // before the scene: a flag turning on at the scene's end still gets the items the scene gave. The window also
     // stays open while a scene runs (at most 40 s) and closes 1 s after the scene or the last item.
-    static uint64_t event_end_ns;
-    if (framepace_in_event()) event_end_ns = now;
-    bool scene_recent = now - event_end_ns < 2000000000ull;
     if (stand_pending && !acq.open && now - stand_last_ns > 2000000000ull && !scene_recent && !local_paused() &&
         !spawn_hold() && !shared_rupees_on()) {
         CoopRupeeShare e = {stand_pending, 0};
