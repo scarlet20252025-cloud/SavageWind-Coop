@@ -12,9 +12,13 @@
 #define DOOR_OPEN_NS 3500000000ull
 #define DOOR_MAX 4
 static struct { uint64_t actor; unsigned id; uint64_t close_ns; char close_as[16]; } doors[DOOR_MAX];
+// (2026-12-17, DOORSTATE) Off by default: this is animation-only (the door's AI and collision stay local), so the
+// remote side can look open while its real door is still closed and the local player cannot pass or gets stuck inside.
+// A real state sync needs the door AI/collision, not play_anim. SAVAGEWIND_COOP_DOORS=1 brings the old look back.
 static bool doors_on(void) {
     static int c_ = -1;
-    return env_on("SAVAGEWIND_COOP_DOORS", &c_);
+    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORS") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS"), "1");
+    return c_;
 }
 static bool door_name(const char *n) { return !strncmp(n, "TwnObj_", 7) && strstr(n, "Door"); }
 struct DoorFind { float p[3], best; uint64_t a; char name[48]; };

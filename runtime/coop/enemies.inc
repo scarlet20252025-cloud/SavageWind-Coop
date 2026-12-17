@@ -390,9 +390,12 @@ static bool animals_on(void) {
 }
 static bool animal_name(const char *n) {
     static const char *const kinds[] = {"Boar", "Deer", "Doe", "Elk", "WildGoat", "Fox", "Wolf", "Bear", "Rhino",
-                                        "Bull", "Squirrel", "RupeeRabbit", "Sunazarashi", "Goat", "Sheep",
+                                        "Bull", "Squirrel", "RupeeRabbit", "Kokko", "Sunazarashi", "Goat", "Sheep",
                                         "Cow", "Dog", "Cat", "Bear", "Hedgehog", "Rabbit",
                                         "Cassowary"};  // (2026-11-19 fauna: in AreaData's Animal list)
+    // (2026-12-17, CUCCOVIEW) Cuccos (Animal_Kokko_*) are shared again so the flock that attacks one player is seen
+    // by the other too; the retaliation cutscene itself stays local (sync_policy.h local_reaction("Demo013_0")), so
+    // the old blocking story wait does not come back.
     if (strncmp(n, "Animal_", 7)) return false;
     for (size_t i = 0; i < sizeof kinds / sizeof *kinds; i++)
         if (!strncmp(n + 7, kinds[i], strlen(kinds[i])) && n[7 + strlen(kinds[i])] == '_') return true;
