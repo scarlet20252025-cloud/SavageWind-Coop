@@ -269,6 +269,9 @@
 ## 47 host 对象合并公平配额（OBJ4P，2026-12-18 02:43）
 
 `coop_net.c::build_objects_for` 原来先把 host 本地对象填满最多 16 条，再轮到其他 guest 的对象；3-4 人房若 host 共享对象多，guest 的 Magnesis 对象永远到不了另外的 guest。修改：检测到其他 world guest 有对象时给 host 本地对象预留 4 槽（local_cap=max-4），并对本地对象也按 turns[G] 轮转，避免固定的前 12 个长期占用。构建 exit 0，17 模式 ALL_OK，exe SHA-256 e5fe7649b880f9499340062f322b39032eb6a4b8071f31d0be3887597bf9eb74，已装本机；未实机验证。
+## 48 story ACK 可靠队列满重试（STORYACK，2026-12-18 02:47）
+
+`story_ack()` 用 `coop_net_send_event` 发送 EV_STORY_ACK，失败即丢；虽然当前 peer 不再阻塞等 ACK，旧版 peer 仍可能等。新增 4 槽 `story_ack_pend`：首次发送失败则保存，`story_frame` 每 150ms 重试、最长 1s，成功即清除。构建 exit 0，17 模式 ALL_OK，exe SHA-256 86bce826c39a87297e298d9c9e04c1148fe84c2ce62eff2b707d7510bf884e66，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

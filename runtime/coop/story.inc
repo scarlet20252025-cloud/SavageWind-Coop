@@ -384,11 +384,31 @@ static void storyreq_ev(const uint8_t *data, int len) {
 #define EV_STORY_ACK 13
 typedef struct EvStoryAck { char flow[48], entry[48]; uint32_t started; } EvStoryAck;
 _Static_assert(sizeof(EvStoryAck) <= COOP_EVENT_DATA && sizeof(EvStory) <= COOP_EVENT_DATA, "story events fit an event");
+// (STORYACK) An ACK that found the reliable queue full was lost; keep up to 4 and retry for 1 s (older peers may
+// still wait on it; current peers treat the ACK as informational).
+static struct { EvStoryAck a; uint64_t at, next_ns; bool active; } story_ack_pend[4];
+static void story_ack_send(const EvStoryAck *a) {
+    if (coop_net_send_event(EV_STORY_ACK, a, sizeof *a)) return;
+    int k = 0;
+    while (k < 4 && story_ack_pend[k].active) k++;
+    if (k == 4) k = 0;
+    story_ack_pend[k].a = *a, story_ack_pend[k].active = true, story_ack_pend[k].at = plat_now_ns(), story_ack_pend[k].next_ns = 0;
+}
+static void story_ack_frame(uint64_t now) {
+    for (int i = 0; i < 4; i++) {
+        if (!story_ack_pend[i].active) continue;
+        if (now - story_ack_pend[i].at > 1000000000ull) { story_ack_pend[i].active = false; continue; }
+        if (now < story_ack_pend[i].next_ns) continue;
+        bool ok = coop_net_send_event(EV_STORY_ACK, &story_ack_pend[i].a, sizeof story_ack_pend[i].a);
+        story_ack_pend[i].next_ns = now + 150000000ull;
+        if (ok) story_ack_pend[i].active = false;
+    }
+}
 static void story_ack(const char *flow, const char *entry, bool started) {
     EvStoryAck a = {{0}, {0}, started};
     snprintf(a.flow, sizeof a.flow, "%s", flow);
     snprintf(a.entry, sizeof a.entry, "%s", entry);
-    coop_net_send_event(EV_STORY_ACK, &a, sizeof a);
+    story_ack_send(&a);
 }
 static void story_ack_ev(const uint8_t *data, int len) {  // (an answer that came after we stopped waiting: nothing to do)
     if (len != (int)sizeof(EvStoryAck)) return;
@@ -502,6 +522,7 @@ static void story_frame(Cpu *c) {
     if (!story_on()) return;
     uint64_t now = plat_now_ns();
     story_pend_frame(now);
+    story_ack_frame(now);
     uint64_t mgr = g_site.event_mgr ? LD64(g_site.event_mgr) : 0, ev = in_guest(mgr) ? LD64(mgr + 0x1d2b8) : 0;
     char area[96];
     uint32_t here = local_area(area, sizeof area);
