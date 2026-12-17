@@ -88,6 +88,7 @@ static void enemy_death_share(Cpu *c, struct Enemy *e) {
     char area[96];
     uint32_t here = local_area(area, sizeof area);
     if (strcmp(area, "MainField")) return;
+    if (e->spawned) return;  // (BIGKILL guard) run-time enemies have no placed revival flag; their removal uses SPAWNED
     for (int k = 0; k < 64; k++) if (sent[k] == e->hash) return;
     EvWorld w;
     memset(&w, 0, sizeof w);

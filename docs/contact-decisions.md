@@ -150,6 +150,10 @@
 **原因** 日志 TBox_Field_Iron 971003604 反复 drifts in the other game: our copy held at their pose (RIVERFLOAT)：RIVERFLOAT 把慢速（<1.5 m/s）的铁箱当漂流物，用 rb_fix 固定我方副本并跟随对方姿态，破坏磁力跟随。Stasis 释放瞬间速度超过 OBJ_VEL_MAX=25，objects_frame 把速度清零且 moved_ns 不再刷新，该物体失去优先发包资格/位置更新，远端副本过期后消失。
 **修改** RIVERFLOAT 明确排除所有 TBox_*（铁箱走普通物理对象跟随）；OBJ_VEL_MAX 25→120 m/s（覆盖 Stasis 发射速度），并在清零前保存 raw_speed 用于更新 moved_ns 优先级。构建 exit 0，exe SHA-256 5c5332bca8798eb2714cfb24d61e30b357c9d0989bc3512472e3d30b1b627914，已热替换本机（旧进程需重启）。**未实测**；箱子卢比掉落同步未修改（仍需日志：FOUNDRUPEES 钱包/drops 行）。
 
+## 20 BIGKILL 复查修正（2026-12-17 22:26）
+
+复查 §17 发现两处问题并修正：① enemy_death_share 在复活旗标缺失时也会对 e->spawned 的运行时敌人广播 EV_WORLD（它们本由 SPAWNED 同步移除），已加 `if (e->spawned) return;` 限制只对地图放置敌人；② 接收端 gate.inc 的 wfv<0 分支原来放在“本地敌人已激活则交给敌人同步”的检查之后，晚到玩家大怪已经激活时会提前 return 不杀；已把 wfv<0 的按 hash fardead_add 提前到最前。重新构建并热替换：exe SHA-256 a99a239f555fa776deda1b5fde522513f34a64218a77a8e871d022d9c3265e22（旧进程需重启）。其余近期改动复核：MAGNECHEST 仅排除 TBox_* 的 RIVERFLOAT，走正常 owner 跟随；STASISLAUNCH 将 OBJ_VEL_MAX 提到 120 并在清零前用 raw_speed 更新 moved_ns；MINERALFIX 将无 life 地址矿石的 vanish 视为未受伤；TUTORIALOWN 过滤 Enemy_Guardian_Mini_Practice；CUCCOVIEW2 地图 Kokko 本地、仅运行期 Kokko 共享。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

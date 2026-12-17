@@ -857,6 +857,16 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             // at 1-3 life: dead there, alive and fighting here) An enemy that is set up and alive here, which the
             // partner hit in the last 5 s, dies here too (enemies_frame.inc: as a hit when we run it, else its life).
             // SAVAGEWIND_COOP_PEERKILL=0: off (left to the enemy sync, as before).
+            // (BIGKILL) no gamedata revival flag for this placed monster (Enemy_Giant_Middle observed): kill our
+            // local copy by its map hash even if it is alive/set up now; SESSIONKILLS keeps it dead for the session.
+            if (wfv < 0) {
+                struct HashHit hh = {w.hashid, 0};
+                if (w.hashid) walk_actors(c, fardeath_enemy_name, find_hashid, &hh);
+                if (hh.a) fardead_add(w.hashid);
+                LOG("[coop] enemy flag %s from the partner (died there): no such game flag; local copy %s\n", w.flag,
+                    hh.a ? "killed by hash" : "not loaded here yet (SESSIONKILLS)");
+                return;
+            }
             static int peerkill_c = -1;
             for (int k = 0; k < enemy_count && !replay; k++) {
                 struct Enemy *pk = &enemies[k];
@@ -878,16 +888,6 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
                 }
             bool ok = wfv == 0 ? gdt_set_bool(c, w.flag, true) : false;
             if (ok) gone_quiet(w.flag);  // (the partner's kill: not theirs to hear back)
-            if (wfv < 0) {
-                // (BIGKILL) no gamedata flag for this placed monster (Enemy_Giant_Middle observed): kill our local
-                // copy by its map hash; SESSIONKILLS keeps it dead for this session (flag cannot be set).
-                struct HashHit hh = {w.hashid, 0};
-                if (w.hashid) walk_actors(c, fardeath_enemy_name, find_hashid, &hh);
-                if (hh.a) fardead_add(w.hashid);
-                LOG("[coop] enemy flag %s from the partner (died there): no such game flag; local copy %s\n", w.flag,
-                    hh.a ? "killed by hash" : "not loaded here yet (SESSIONKILLS)");
-                return;
-            }
             // (the game may already have created it here, far from us, not set up yet: the flag only stops the next
             // placing, and a removed copy was placed again; it dies the game's way once set up, enemies_frame.inc)
             struct HashHit hit = {w.hashid, 0};
