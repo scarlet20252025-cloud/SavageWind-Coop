@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · TBOXDROP 与知识迁移
+- 破箱卢比按“箱子破坏+掉落物”修复：obj_breakable 纳入 TBox_*，crate_source/crate_watched 支持 TBox，drops.inc 对 Rupee 使用钱包基线判定拾取；新增 tests/test_coop_crate.c 通过；exe aa0e6523…（未实机验证，§33）。
+- 将官方 v0.6.8 #133 与本地 Guardian 锁定修复关联，总结统一 owner 锁/授权日志重放等迁移模式（§34）。
+
 ## 2026-12-18 · RUPEE_SHARE
 - 新增独立卢比共享事件（COOP_EV_RUPEE_SHARE=58）：非 acq 钱包增益缓冲 2s 后发送，接收端加到钱包；17 模式通过；exe 36f0d990…。未实机验证，见 §30。
 ## 2026-12-18 · 崩溃点与官方方法学习

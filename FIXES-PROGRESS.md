@@ -1,5 +1,9 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · TBOXDROP / 单测 / 守卫者知识迁移
+- 箱子破坏（TBox_*）纳入 EV_OBJ_GONE + loot_watch/drop 管线，Rupee 掉落用钱包差额判定拾取；新增 tests/test_coop_crate.c（通过）；exe aa0e6523…（未实机验证），§33。
+- 关联既有 Guardian 锁定修复与官方 v0.6.8 #133，归纳“单一权威锁贯穿所有交接分支”的知识迁移方向（§34）；RUPEE_SHARE 钱包捷径默认关闭 opt-in（§32）。
+
 ## 2026-12-18 · RUPEE_SHARE
 - 新增 COOP_EV_RUPEE_SHARE 58，独立卢比钱包增益在 2s 无 acq 确认后共享（破箱/敌人掉落/地上卢比），接收端加钱包；17 模式 ALL_OK，exe 36f0d990…，已热替换。未实机验证，见 contact-decisions §30。
 ## 2026-12-18 · 崩溃点反汇编与官方方法学习
