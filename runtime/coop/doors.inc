@@ -282,6 +282,54 @@ static void door_body_shift(const float base[12], float shift, float out[12]) {
     for (int r = 0; r < 3; r++) out[r * 4 + 3] += base[r * 4] * shift;  // local X column in the 3x4 matrix
 }
 
+// (DOORNATIVE, experimental opt-in) The game's own DoorRoot action start (1.9.0 main): Open = 0x700082790c,
+// owner = 0x700151ec28. Guarded by first-instruction checks; disabled unless SAVAGEWIND_COOP_DOORS_NATIVE=1.
+#define DOOR_FN_OPEN32  0x700082790cull
+#define DOOR_FN_OWNER   0x700151ec28ull
+static bool door_native_on(void) {
+    static int c_ = -1;
+    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORS_NATIVE") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS_NATIVE"), "1");
+    return c_;
+}
+static bool door_native_ok(void) {
+    static int ok = -1;
+    if (ok < 0) {
+        ok = LD32(DOOR_FN_OPEN32) == 0xa9ba7bfdu && LD32(DOOR_FN_OWNER) == 0xf0004ba0u;
+        if (!ok) LOG("[coop] doors: native door code check failed (1.9.0 addresses); native open disabled\n");
+    }
+    return ok != 0;
+}
+static uint64_t door_native_mem;
+static bool door_native_call(Cpu *c, uint64_t ai, const char *as) {
+    if (!door_native_ok() || !in_guest(ai) || !as || !as[0]) return false;
+    if (!door_native_mem) door_native_mem = (uint64_t)(uintptr_t)hle_alloc(0x100);
+    if (!door_native_mem) return false;
+    ST64(door_native_mem, LD64(A_SAFESTRING_VT_SLOT) + 0x10);
+    ST64(door_native_mem + 8, door_native_mem + 0x40);
+    snprintf((char *)(uintptr_t)(door_native_mem + 0x40), 0x40, "%s", as);
+    Cpu saved = *c;
+    c->x[0] = door_native_mem;
+    guest_call(c, DOOR_FN_OWNER);
+    uint64_t owner = c->x[0];
+    *c = saved;
+    if (!in_guest(owner)) return false;
+    c->x[0] = ai, c->x[1] = owner, c->x[2] = door_native_mem;
+    guest_call(c, DOOR_FN_OPEN32);
+    *c = saved;
+    return true;
+}
+static bool door_native_open(Cpu *c, uint64_t actor, const char *as) {
+    uint64_t ais[16];
+    int n = door_ai_find(actor, ais, 16);
+    const char *open = "Slide";
+    if (strstr(as, "Double")) open = "In";
+    else if (strstr(as, "Push")) open = strstr(as, "R") || strstr(as, "Right") ? "Push_R" : "Push_L";
+    else if (strstr(as, "Pull")) open = strstr(as, "R") || strstr(as, "Right") ? "Pull_R" : "Pull_L";
+    bool done = false;
+    for (int i = 0; i < n; i++) if (door_native_call(c, ais[i], open)) done = true;
+    if (done) LOG("[coop] doors: native DoorRoot Open(%s) called for %s\n", open, as);
+    return done;
+}
 // (diagnostic, SAVAGEWIND_COOP_DOORAI_TEST=1) open the nearest door once and follow the game's AI/AS after it.
 static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now);
 static void doors_frame(Cpu *c, uint64_t avatar_actor);
@@ -373,6 +421,7 @@ static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now) 
     }
     for (int i = 0; i < DOOR_MAX; i++)
         if (doors[i].actor == f.a) return;  // (open already)
+    if (door_native_on() && door_native_open(c, f.a, as)) return;
     // (DOORAI) The game's own door AI: real animation + collision + automatic close. Only if it cannot be found does the
     // old look-only path below run (and only with SAVAGEWIND_COOP_DOORS=1, never by default).
     if (door_ai_on()) {

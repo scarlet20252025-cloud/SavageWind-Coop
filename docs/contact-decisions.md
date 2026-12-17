@@ -232,6 +232,9 @@
 ## 38 owner 选主宽限统一与 handback 冷却（LYNELHOLD，2026-12-18 01:38）
 
 按 lynelsync/rejoincheck 审查：`coop_net_enemy_candidate` 的 view 新鲜度阈值为 1s、非现任客机 heard 为 750ms，与 `ENEMY_FOLLOW_MAX_AGE=3s` 不一致，丢一个包就能让 host 的 owner 投票切主；`bad_guest` 2s 宽限收回后 `no_handoff_until` 未设置，aggro 规则 1.2s 后又能交回。修改：`coop_net.c` 在 `SAVAGEWIND_COOP_OWNERHOLD`（默认开，=0 恢复旧值）下把 view/pos 与 heard 统一为 3s；`enemies.inc` handback 成功收回时设 `no_handoff_until=now+5s`。构建 exit 0，17 模式 ALL_OK（`tests/test_coop_contact.inc` 的 candidate 新鲜度断言同步更新为 3s 语义，并在 3.1s 断言失效），exe SHA-256 c20b72a35846a103b76f5d3730e84476dc3279466f82223af586cb0d7457150b，已装本机；未实机验证。
+## 39 原生门 Open 动作 opt-in 实现（DOORNATIVE，2026-12-18 01:45）
+
+按 doorstate 逆向结果，在 `doors.inc` 新增实验路径（默认关闭，`SAVAGEWIND_COOP_DOORS_NATIVE=1` 启用）：门 AI 对象 `door_ai_find`（actor+0x558 树中 AI 页 vtable）→ `door_native_call` 构造 SafeString AS 名（Slide/In/Push_L/R/Pull_L/R，按旧门型/玩家 AS 映射）→ 调用 1.9.0 原生 Open `0x700082790c(ai, owner, SafeString*)`，owner 由 `0x700151ec28()` 获取；首指令校验 `LD32(0x700082790c)==0xa9ba7bfd && LD32(0x700151ec28)==0xf0004ba0`，失败则禁用。未实现 Close 远端同步（依赖门 AI 自身 CloseWaitFrame）；未在真机/分屏验证（需确认 0x82790c 是否真正移动碰撞、是否依赖本地玩家/owner、不同门型 AS 是否正确）。构建 exit 0，17 模式 ALL_OK，exe SHA-256 767f1a25cef6d96706cfe8642942f64fbc98fdbeebadc2174d55fd876fc191f0，已装本机。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
