@@ -319,10 +319,13 @@ static void enemyloot_frame(Cpu *c) {
                                                                     : "the copy is here, ours could NOT be deleted";
             }
         }
-        if (!end && unmatched)
+        if (!end && unmatched && strncmp(o->foe, "TBox_", 5) != 0)
             end = despawn_now(c, o->actor, ACTOR_DELETE_REASON)
                       ? "no copy (the other game dropped no such item, or it was taken there): ours deleted"
                       : "no copy, and ours could NOT be deleted";
+        // (TBOXONE) A TBox broken by a guest while the host has it unloaded: the host never opened a share watch, so no
+        // copy will come; keep the guest's own loot rather than deleting it after LOOT_NEAR_WAIT_NS. If the host later
+        // breaks it and shares, the copy match above still deletes this local roll.
         if (!end) continue;
         LOG("[coop] enemyloot: our %s of %s: %s\n", o->name, o->foe, end);
         loot_own[i--] = loot_own[--loot_own_n];

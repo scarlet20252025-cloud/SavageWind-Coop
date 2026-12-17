@@ -296,6 +296,9 @@ recent-review 子代理复审 c56bbaf..e1c9e78 发现并修复：
 - **Lynel 接管 layer1 清理未应用到主分支**：`enemy_takeover_clean()` 之前只插到 STAL fate 分支（1302 行），主接管分支（1834+）没调用；已补上。
 - **STORYRETRY 成功仍每 150ms 重发**：`story_pend_frame` 在 sent!=0 时未清 active，导致重复 EV_STORY/ACK 拥塞；已改为成功即 inactive；story_reset_room 清 story_pend（ACK 队列因声明顺序暂未在 reset 清，可由 1s TTL 自愈）。
 - 未改/已知限制：TBox guest 破坏且 host 未加载时，guest 的 share=false 掉落等待 6s 会 unmatched 删除；`build_objects_for` 预留 4 槽因 max=32、local≤16 实际不影响首包（guest 对象仍在第二包）；wildlife 单 roster 跨 guest 切换会令 poll.previous 失配；记录为后续。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 0ff8b19a0f91784c5dfb2deccb9de55a1e9f4a265625519936979ab077afab32，已装本机；未实机验证。
+## 54 guest 破坏 TBox 且 host 未加载时保留本地掉落（TBOXKEEP，2026-12-18 03:30）
+
+recent-review 指出：guest 破坏 TBox 时 open 的 `loot_own` watch 是 `share=false`，若 host 根本未加载该 TBox，则 host 不会 `brk_apply`->`loot_break(true)` 生成共享副本，guest 的本地掉落在玩家 25m 内等待 6s 后会被 `unmatched` 路径删掉。修复：`enemyloot_frame` 的 `unmatched` 删除条件对 `o->foe` 以 `TBox_` 开头的本地掉落不再删除（继续保留在本地）；若 host 后续确实共享副本，现有副本匹配逻辑仍会删除本地重复。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 66a70b97401f768886d096dbabac5fab4d77a17d1e4e3638bb3f13d2d3982a83，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
