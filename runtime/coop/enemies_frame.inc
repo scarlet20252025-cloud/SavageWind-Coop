@@ -648,6 +648,7 @@ static void spawned_frame(Cpu *c, uint64_t now) {
         }
         e->actor = a, e->unit = LD64(a + PROC_UNIT), e->unit_id = LD32(a + PROC_ID);
         e->following = false, e->seen_ns = now, e->playing[0] = 0, e->born_ns = now;
+        e->keese_paired = false;  // (a new copy of the same table slot may pair with one local bat again)
         memcpy(e->born_pos, at, sizeof e->born_pos);
         if (stalnight_on() && stal_body_name(name)) enemy_scan_ns = 0;  // (pair its _Head before the body walks off)
         e->hp_pct = 0;  // (ENEMYHP) a new actor

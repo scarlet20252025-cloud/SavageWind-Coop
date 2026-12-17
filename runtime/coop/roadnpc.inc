@@ -310,6 +310,35 @@ static uint32_t road_host_id(const char *want) {
     }
     return 0;
 }
+// (NPCMULTI) host: is guest pid in this area, and with near within ROAD_HOST_R of our player? Used instead of the
+// single partner state (coop_net_get_remote) so that extra guests' travellers are copied and kept too.
+static bool road_guest_here(int pid, uint32_t here, const float *me, bool near) {
+    CoopState rs;
+    double age = 99;
+    coop_net_view(pid);
+    bool ok = coop_net_get_remote(&rs, &age);
+    coop_net_view(-1);
+    if (!ok || age >= 1.0 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != here) return false;
+    if (near) {
+        float dx = rs.pos[0] - me[0], dy = rs.pos[1] - me[1], dz = rs.pos[2] - me[2];
+        return dx * dx + dy * dy + dz * dz < ROAD_HOST_R * ROAD_HOST_R;
+    }
+    return true;
+}
+// (NPCMULTI) A traveller's talk lock may come from any guest (host) or the host (guest): find the link that reports
+// COOP_ENEMY_LOOK for this id, and read its pose together with those flags (the merged flags can come from another
+// guest's non-talking copy of the same traveller).
+static bool road_talk_pose(uint32_t id, float pos[3], float rot[4], double *age) {
+    bool host = coop_net_is_host();
+    for (int p = host ? 1 : 0; p < (host ? COOP_MAX_PLAYERS : 1); p++) {
+        uint32_t fl = 0;
+        double fa = 99;
+        if (!coop_net_enemy_flags_of(p, id, &fl, &fa) || fa >= 1.0 || !(fl & COOP_ENEMY_LOOK)) continue;
+        if (!coop_net_enemy_pos_of(p, id, pos, rot, age) || *age >= ROAD_MAX_AGE) continue;
+        return true;
+    }
+    return false;
+}
 static int road_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
     static bool was_on;
     static uint64_t scan_ns, copy_ns;
@@ -461,14 +490,17 @@ static int road_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
             copy_ns = now + 500000000ull;
             static CoopEnemyDamage rem[ROAD_LIST_MAX];
             static double heard[ROAD_LIST_MAX];
-            int n = peer_here ? coop_net_remote_spawned(rem, heard, ROAD_LIST_MAX) : 0;
-            // our copies the host stopped reporting, or far away: removed
+            // (NPCMULTI: the host reads every guest's spawned travellers, not only while the world partner is here)
+            int n = (host || peer_here) ? coop_net_remote_spawned(rem, heard, ROAD_LIST_MAX) : 0;
+            // our copies the owner stopped reporting, or far away: removed
             for (int i = 0; i < road_count; i++) {
                 struct Road *r = &roads[i];
                 if (r->native) continue;
                 uint32_t fl = 0;
                 double fage = 99;
-                bool there = peer_here && coop_net_remote_enemy_flags(r->id, &fl, &fage) && fage < 3.0 &&
+                bool owner_here = host ? (coop_net_id_origin(r->id) > 0 &&
+                                           road_guest_here(coop_net_id_origin(r->id), here, me, false)) : peer_here;
+                bool there = owner_here && coop_net_remote_enemy_flags(r->id, &fl, &fage) && fage < 3.0 &&
                              (fl & COOP_ENEMY_LOADED) && (fl & COOP_ENEMY_SPAWNED);
                 float q[3];
                 bool far = actor_dist(r->actor, me, q) > road_near(r->name) + (road_animal(r->name) ? 15.0f : 40.0f);
@@ -481,9 +513,13 @@ static int road_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
                 road_drop(i--);
             }
             static struct { uint32_t id; uint64_t ns; } retry[32];
-            for (int i = 0; i < n && peer_near; i++) {
+            for (int i = 0; i < n; i++) {
                 const CoopEnemyDamage *e = &rem[i];
                 if (heard[i] >= 3.0 || !(e->flags & COOP_ENEMY_LOADED) || (coop_net_id_origin(e->hash) == 0) == host) continue;
+                if (host) {  // (NPCMULTI) host copies each guest's traveller while that guest is here and near
+                    int o = coop_net_id_origin(e->hash);
+                    if (!(o > 0 && road_guest_here(o, here, me, true))) continue;
+                } else if (!peer_near) continue;
                 char name[COOP_SPAWN_NAME_LEN];
                 if (!coop_net_remote_spawn_name(e->hash, name, sizeof name) || !road_name(name)) continue;
                 int k = 0;  // (host: none next to our own of that name either: the guest's will follow ours)
@@ -526,15 +562,13 @@ static int road_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         int pub = 0;
         for (int i = 0; i < road_count; i++) {
             struct Road *r = &roads[i];
-            uint32_t tfl = 0;
-            double tage = 99;
-            // (the other player talks to this traveller, and ours is not in an event)
-            bool ptalk = road_hold_on() && !in_event && peer_here && r->id && !road_animal(r->name) &&
-                         coop_net_remote_enemy_flags(r->id, &tfl, &tage) && tage < 1.0 && (tfl & COOP_ENEMY_LOOK);
+            float tp[3], trot[4];
+            double ta = 99;
+            // (another player talks to this traveller, and ours is not in an event)
+            bool ptalk = road_hold_on() && !in_event && r->id && !road_animal(r->name) &&
+                         road_talk_pose(r->id, tp, trot, &ta);
             if (r->native) {  // ours: stands where the other player's copy is being talked to
-                float tp[3], trot[4];
-                double ta = 99;
-                if (ptalk && coop_net_remote_enemy_pos(r->id, tp, trot, &ta, NULL, 0) && ta < ROAD_MAX_AGE) {
+                if (ptalk) {
                     float tl = trot[0] * trot[0] + trot[1] * trot[1] + trot[2] * trot[2] + trot[3] * trot[3];
                     if (tl > 0.8f && tl < 1.2f) {
                         road_follow(c, r, tp, trot, "");
@@ -664,7 +698,9 @@ static int road_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         }
         if (t) talk_actor = t->actor;
         // a copy: the owner's game gets its place (no SPAWNED flag: it is the owner's traveller, not a new one)
-        if (t && !t->native && t->id && peer_here && m < max) {
+        bool copy_here = t && t->id && (host ? (coop_net_id_origin(t->id) > 0 &&
+                         road_guest_here(coop_net_id_origin(t->id), here, me, false)) : peer_here);
+        if (t && !t->native && t->id && copy_here && m < max) {
             CoopEnemyDamage *o = &out[m++];
             *o = (CoopEnemyDamage){.hash = t->id, .flags = COOP_ENEMY_LOADED | COOP_ENEMY_POS | COOP_ENEMY_MTXPOS |
                                                            COOP_ENEMY_LOOK};

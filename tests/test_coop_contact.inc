@@ -431,6 +431,22 @@ static int contact_main(void) {
     assert(!road_sync_name("Npc_Road_026") && !road_sync_name("Npc_Road_005"));
     assert(road_sync_name("Npc_Road_001") && road_sync_name("Animal_Donkey_A"));
     assert(!road_sync_name("GameRomHorse04"));
+    float nd[COOP_MAX_PLAYERS] = {0};
+    nd[1] = 20, nd[2] = 10;
+    assert(npc_owner_choice(6, nd, 60, 0, 0, 20000000000ull, false) == 2);  // nearest loaded guest takes a far host's NPC
+    assert(npc_owner_choice(6, nd, 25, 0, 0, 20000000000ull, false) == 0);  // inside NPC_MARGIN: host keeps it
+    assert(npc_owner_choice(6, nd, 60, 0, 0, 100, false) == 0);             // host->guest change waits NPC_HOLD_NS
+    assert(npc_owner_choice(6, nd, 60, 1, 0, 20000000000ull, false) == 1);  // current guest owner is sticky
+    assert(npc_owner_choice(6, nd, 60, 1, 0, 100, false) == 1);             // sticky inside hold
+    nd[1] = 30, nd[2] = 5;
+    assert(npc_owner_choice(6, nd, 60, 1, 0, 10000000001ull, false) == 2);  // clearly nearer guest wins after hold
+    assert(npc_owner_choice(6, nd, 60, 1, 0, 100, false) == 1);             // not before hold
+    assert(npc_owner_choice(6, nd, 1, 0, 0, 100, true) == 2);               // paused host hands it over at once
+    assert(npc_owner_choice(0, nd, 60, 1, 0, 100, false) == 0);             // no guest has it: host
+    nd[1] = 2, nd[2] = 30;
+    assert(npc_owner_choice(6, nd, 5, 0, 0, 100, false) == 1);              // guest about to talk
+    assert(npc_owner_choice(6, nd, 2, 0, 0, 100, false) == 0);              // host about to talk, no less near
+    assert(npc_owner_choice(4, nd, 60, 1, 0, 100, false) == 2);             // current owner lost it: another guest at once
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

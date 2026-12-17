@@ -26,12 +26,8 @@
 #define NPC_SYNC_MAX 16
 #define NPC_SEND_MAX 10
 #define NPC_RADIUS 60.0f
-#define NPC_TALK_R 4.0f          // our player this close: our NPC runs its own AI (talk, shop)
-#define NPC_TALK_LEAVE_R 5.0f    // ... until our player is this far again
-#define NPC_MARGIN 20.0f         // the other player must be this much nearer to take an NPC over (2026-11-21: was 3 m;
-                                 // players walking together flipped the owner every few s and each new owner's AI
-                                 // walked the NPC off on its own schedule: "NPCs in different places")
-#define NPC_HOLD_NS 10000000000ull  // (2026-11-21: was 2 s, see NPC_MARGIN)
+// NPC_TALK_R / NPC_TALK_LEAVE_R / NPC_MARGIN / NPC_HOLD_NS and npc_owner_choice() live in sync_policy.h (testable;
+// NPCMULTI: all world guests are candidates, not only the world partner).
 #define NPC_SCAN_NS 2000000000ull
 #define NPC_MAX_AGE 1.0          // s: an older position and the copy runs its own AI again
 static bool npc_on(void) {
@@ -73,8 +69,9 @@ static struct Npc {
     uint64_t actor, unit;
     uint32_t unit_id;
     float dist;           // from our player at the last scan / frame
-    bool guest_runs;      // host's decision: the guest's player is nearer, the guest runs it
-    uint64_t owner_ns;    // host: when guest_runs last changed
+    bool guest_runs;      // host's decision: a guest's player is nearer, that guest runs it
+    int8_t owner_pid;     // host's decision: which guest runs it (0 = none/the host; NPC entries carry it as OWNER)
+    uint64_t owner_ns;    // host: when guest_runs/owner_pid last changed
     bool mine;            // our game runs its AI now
     bool lock;            // our player is close / in an event: never followed (own AI)
     bool following;       // AI off, moved to the owner's pose
@@ -150,16 +147,19 @@ typedef struct { uint64_t actor; float dist; char name[48]; } NpcSeen;
 static struct { NpcSeen s[64]; int n; } npc_seen;
 // (2026-11-21, 11-20 play: "NPCs in different places", log: the same NPCs tracked again and again at 55-60 m) The
 // distance is from the NEARER player (an NPC by the partner but over 60 m from us ran its own schedule here), and a
-// known NPC stays tracked up to NPC_KEEP_R (no drop / re-track at the edge). SAVAGEWIND_COOP_NPCBOTH=0: the old rule.
+// known NPC stays tracked up to NPC_KEEP_R (no drop / re-track at the edge). (NPCMULTI) On the host every world guest
+// is considered, not only the world partner: the extra guests' NPCs near them must be tracked and reported too.
+// SAVAGEWIND_COOP_NPCBOTH=0: the old rule.
 #define NPC_KEEP_R (NPC_RADIUS + 15.0f)
-static float npc_partner_pos[3];
-static bool npc_partner_have;
+static float npc_world_pos[COOP_MAX_PLAYERS][3];
+static bool npc_world_have[COOP_MAX_PLAYERS];
 static bool npc_known_actor(uint64_t a);
 static void npc_seen_one(Cpu *c, uint64_t a, const char *name, void *ctx) {
     (void)c, (void)ctx;
     float p[3], d = actor_dist(a, (const float *)(uintptr_t)(player_info_ptr() + 0x88), p);
-    if (npc_partner_have) {
-        float dp = actor_dist(a, npc_partner_pos, p);
+    for (int w = 0; w < COOP_MAX_PLAYERS; w++) {
+        if (!npc_world_have[w]) continue;
+        float dp = dist3(p, npc_world_pos[w]);
         if (dp < d) d = dp;
     }
     if (d > (npc_known_actor(a) ? NPC_KEEP_R : NPC_RADIUS) || npc_seen.n >= 64) return;
@@ -171,11 +171,22 @@ static void npc_scan(Cpu *c) {
     npc_seen.n = 0;
     static int both_c = -1;
     static char npc_area_buf[96];
-    CoopState rs;
-    double age = 99;
-    npc_partner_have = env_on("SAVAGEWIND_COOP_NPCBOTH", &both_c) && coop_net_get_remote(&rs, &age) && age < 2 &&
-                       (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == local_area(npc_area_buf, sizeof npc_area_buf);
-    if (npc_partner_have) memcpy(npc_partner_pos, rs.pos, sizeof npc_partner_pos);
+    memset(npc_world_have, 0, sizeof npc_world_have);
+    uint32_t here = local_area(npc_area_buf, sizeof npc_area_buf);
+    if (env_on("SAVAGEWIND_COOP_NPCBOTH", &both_c)) {
+        uint32_t w = coop_net_world_players(2.0);
+        for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+            if (!(w & (1u << p)) || p == coop_net_my_id()) continue;
+            CoopState rs;
+            double age = 99;
+            coop_net_view(p);
+            bool ok = coop_net_get_remote(&rs, &age);
+            coop_net_view(-1);
+            if (!ok || age >= 2.0 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != here) continue;
+            memcpy(npc_world_pos[p], rs.pos, sizeof npc_world_pos[p]);
+            npc_world_have[p] = true;
+        }
+    }
     walk_actors(c, npc_name, npc_seen_one, NULL);
     // nearest first (insertion sort, a few dozen at most)
     for (int i = 1; i < npc_seen.n; i++) {
@@ -214,7 +225,7 @@ static void npc_scan(Cpu *c) {
 }
 
 // ---- who runs it
-static void npc_owner(struct Npc *n, const CoopState *rs, bool partner_here, bool in_event, bool paused, uint64_t now) {
+static void npc_owner(struct Npc *n, uint32_t area, bool in_event, bool paused, uint64_t now) {
     const float *me = (const float *)(uintptr_t)(player_info_ptr() + 0x88);
     float p[3], dh = actor_dist(n->actor, me, p);
     n->dist = dh;
@@ -229,22 +240,27 @@ static void npc_owner(struct Npc *n, const CoopState *rs, bool partner_here, boo
         n->mine = !host_runs || lock;
         return;
     }
-    bool was = n->guest_runs;
-    if (!partner_here || !(known && age < 3.0 && (f & COOP_ENEMY_LOADED))) {
-        n->guest_runs = false;  // (the guest is not there, or does not have it loaded)
-    } else {
-        float dg = actor_dist(n->actor, rs->pos, p);
-        bool want = n->guest_runs, now_too = false;
-        if (paused) want = true, now_too = true;  // (our game is paused: its NPCs stand frozen, see npc_frame)
-        else if (dh < NPC_TALK_R && dh <= dg) want = false, now_too = true;  // (the host talks to it)
-        else if (dg < NPC_TALK_R && dg < dh) want = true, now_too = true;    // (the guest talks to it)
-        else if (dg + NPC_MARGIN < dh) want = true;
-        else if (dh + NPC_MARGIN < dg) want = false;
-        if (want != n->guest_runs && (now_too || now - n->owner_ns > NPC_HOLD_NS)) n->guest_runs = want;
+    // (NPCMULTI) Any world guest in this area that reports this NPC loaded is a candidate; pick by distance and
+    // ownership is sent per guest through the existing OWNER bits (build_enemies_for turns them into that guest's
+    // GUEST_RUNS, or relays the owner's pose to the others).
+    unsigned mask = 0;
+    float d[COOP_MAX_PLAYERS] = {0};
+    for (int g = 1; g < COOP_MAX_PLAYERS; g++) {
+        float gp[3];
+        uint64_t sample = 0;
+        bool incumbent = n->guest_runs && g == n->owner_pid;
+        if (!coop_net_enemy_candidate(incumbent, g, n->hash, area, gp, &sample)) continue;
+        mask |= 1u << g;
+        d[g] = dist3(gp, p);
     }
-    if (n->guest_runs != was) {
+    int cur = n->guest_runs && n->owner_pid > 0 ? n->owner_pid : 0;
+    int want = npc_owner_choice(mask, d, dh, cur, n->owner_ns, now, paused);
+    if (want != cur || n->guest_runs != (want > 0)) {
         n->owner_ns = now;
-        LOG("[coop] npc %s %u: the %s runs it now\n", n->name, n->hash, n->guest_runs ? "guest" : "host");
+        n->guest_runs = want > 0;
+        n->owner_pid = (int8_t)want;
+        if (want > 0) LOG("[coop] npc %s %u: guest %d runs it now\n", n->name, n->hash, want);
+        else LOG("[coop] npc %s %u: host runs it now\n", n->name, n->hash);
     }
     n->mine = !n->guest_runs || lock;
 }
@@ -255,9 +271,13 @@ static void npc_follow(Cpu *c, struct Npc *n) {
     double age = 99;
     char as[32] = "";
     uint32_t f = 0;
-    double fage = 99;
-    bool fresh = coop_net_remote_enemy_pos(n->hash, p, rot, &age, as, sizeof as) && age < NPC_MAX_AGE &&
-                 coop_net_remote_enemy_flags(n->hash, &f, &fage) && (f & COOP_ENEMY_MTXPOS);
+    uint64_t stamp = 0;
+    int source = -1;
+    // (NPCMULTI) The host must read the running guest's own link: the merged link_for() could pick another guest's
+    // LOADED-only report of the same NPC (no MTXPOS), which released the follower. A guest reads the host's packet.
+    int runner = coop_net_is_host() && n->guest_runs && n->owner_pid > 0 ? n->owner_pid : 0;
+    bool fresh = coop_net_enemy_pose(n->hash, runner, p, rot, &age, as, sizeof as, &stamp, &source, &f) &&
+                 age < NPC_MAX_AGE && (f & COOP_ENEMY_MTXPOS);
     if (!fresh) { npc_release(n, "no position from the other side"); return; }
     // Moving a traveller independently of its local mount detaches the rider.
     if (horse_rider_name(n->name)) {
@@ -330,9 +350,7 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         npc_scan_ns = now + NPC_SCAN_NS;
         npc_scan(c);
     }
-    CoopState rs;
-    double rage = 99;
-    bool partner_here = coop_net_get_remote(&rs, &rage) && rage < 1.0 && (rs.flags & COOP_FLAG_IN_WORLD);
+    // (NPCMULTI: npc_owner checks every world guest as a candidate through coop_net_enemy_candidate.)
     // (NPCEVENT, GitHub #22, 2026-12-14: the road to Zora's Domain, both players stuck for good in GotoZoraVillage /
     // Ready_Npc_Zora025_Call.) An NPC's own event (it calls Link over, then turns, talks, points: actions on the NPC with
     // IsWaitFinish) needs the NPC's AI running until the event ends. "Our Link held" alone dropped out whenever his AS
@@ -359,7 +377,7 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
             n->actor = 0, n->following = false;
             continue;
         }
-        npc_owner(n, &rs, partner_here, in_event, paused, now);
+        npc_owner(n, here, in_event, paused, now);
         if (n->mine) {
             if (n->following) npc_release(n, n->lock ? "our player is close / in an event" : "this side runs it now");
         } else {
@@ -382,7 +400,10 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         if (!n->actor) continue;
         CoopEnemyDamage *o = &out[m++];
         *o = (CoopEnemyDamage){.hash = n->hash, .flags = COOP_ENEMY_LOADED};
-        if (coop_net_is_host() && n->guest_runs) o->flags |= COOP_ENEMY_GUEST_RUNS;
+        if (coop_net_is_host() && n->guest_runs) {
+            o->flags |= COOP_ENEMY_GUEST_RUNS;
+            if (n->owner_pid > 0) o->flags |= (uint32_t)(n->owner_pid & 7) << COOP_ENEMY_OWNER_SHIFT;
+        }
         if (n->mine && !n->following) {
             const float *mt = (const float *)(uintptr_t)(n->actor + ACTOR_MTX);
             o->flags |= COOP_ENEMY_POS | COOP_ENEMY_MTXPOS;
