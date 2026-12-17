@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 20:55 · TUTORIALOWN
+- 卡卡利科战斗教学神殿机器人 `Enemy_Guardian_Mini_Practice` 改回各端本地独立（不共享）：此前作为 follower AI off 不攻击导致教学卡死；新 exe SHA `fa79bf9c…` 已热替换，旧进程需重启；详见 contact-decisions §16。
 ## 2026-12-17 20:34 · DEATHLOOP
 - 长距离 tp 到雪地后反复死亡：默认 respawn-to-partner 把玩家送回仍在危险区域的伙伴处 → 冷/敌营再次致死循环；新增 90 秒内连续死亡保护（第二次死亡留在存档点，不再送回伙伴），构建 exe SHA `aa9dc282…` 已热替换；需重启进程。详见 contact-decisions §15；未双端实测。
 ## 2026-12-17 20:22 · CUCCOVIEW 2

@@ -123,6 +123,13 @@
 **修改**　`avatar.inc::revive_died` 记录 90 秒内连续死亡次数；`gate.inc::revive_frame` 在默认 partner 重生模式下若 90 秒内第二次死亡，不再把玩家送回伙伴位置，留在存档点并重置 streak。日志 `[coop] revive: died again within 90 s, staying at the save point to break the death loop`。构建 exe SHA-256 `aa9dc2828ddff56b508fef41e69bbe22463ae882945477bba3337f6a71081326` 已热替换本机游戏目录（运行中旧进程需重启）；协议 127。**未双端实测**。
 **规避**　主机可在 Options > Co-op 选择 respawn 模式为 last save；或去雪地前穿防寒服/带火把，避免传送后循环。
 
+## 16 卡卡利科战斗教学神殿机器人不攻击/卡关（TUTORIALOWN，2026-12-17 20:55）
+
+**现象**　4 人联机（本机 player 3 guest）进入卡卡利科战斗教学神殿：截图显示“横跳”教学弹窗，`Enemy_Guardian_Mini_Practice` 站立不攻击，教学无法推进。日志：`TutorialDungeon / SideStepWarning_Npc_TutorialDungeon_StepStart`（仅触发方本机事件）与 `enemy Enemy_Guardian_Mini_Practice 373343272` 被当作共享敌人（多次 `plays the host's Wait/Turn`、`looks at ... avatar`，AI off 跟随），机器人 AI 被共享归属冻结。
+**原因**　教学机器人由触发者本机的 `TutorialDungeon` 事件流驱动（`story_shared` 不共享 TutorialDungeon），但 `Enemy_Guardian_Mini_Practice` 进入通用敌人共享表，远端玩家/主机拥有其 AI；触发方本机副本只是 follower（AI off），攻击动作永远不会发生，教学卡死。`Demo026_0`（Test of Strength Guardian 登场）仍是各端本机（STORYOWN2），不冲突。
+**修改**　`enemy_name()` 排除 `Enemy_Guardian_Mini_Practice`（地图放置/运行期均不共享）；`spawned_seen()` 与 `enemies_frame` spawned 接收路径跳过该名称：每个玩家保留自己的教学机器人，各自触发 TutorialDungeon 时本地 AI 正常攻击。正常 Test of Strength 的 Guardian（非 _Practice）仍共享。
+**验证/边界**　构建 exit 0，exe SHA-256 `fa79bf9c63bf69110e89669e4ac5f3236b747a3c3b0e5a818707e362a668cc39`，已热替换本机（旧进程需重启），协议 127；未做多人实机复测，需重启后进入教学神殿确认机器人攻击、弹窗可推进。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

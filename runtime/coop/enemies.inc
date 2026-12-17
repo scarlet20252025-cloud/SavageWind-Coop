@@ -403,6 +403,10 @@ static bool animal_name(const char *n) {
     return false;
 }
 static bool enemy_name(const char *name) {
+    // (TUTORIALOWN, 2026-12-17) The Kakariko combat-tutorial robot (Enemy_Guardian_Mini_Practice) is driven by each
+    // player's own TutorialDungeon event flow (Try to dodge / side hop). Shared and frozen as another game's follower
+    // it never attacks and the tutorial cannot be advanced: keep this practice robot local per player.
+    if (!strncmp(name, "Enemy_Guardian_Mini_Practice", 28)) return false;
     return !strncmp(name, "Enemy_", 6) || (animals_on() && animal_name(name));
 }
 
@@ -476,6 +480,7 @@ static uint32_t rt_new_id(void) {
 }
 static void spawned_seen(uint64_t a, const char *name, int32_t life) {
     if (!spawned_on()) return;
+    if (!strncmp(name, "Enemy_Guardian_Mini_Practice", 28)) return;  // (TUTORIALOWN) local combat-tutorial robot
     // (CUCCOVIEW 2) run-time Kokko flocks (retaliation) are shared even though map-placed Kokko are local.
     if (!strncmp(name, "Animal_", 7) && !(spawnanimals_on() && (animal_name(name) || !strncmp(name, "Animal_Kokko_", 13)))) return;  // (each game's own)
     for (int i = 0; i < enemy_count; i++)
