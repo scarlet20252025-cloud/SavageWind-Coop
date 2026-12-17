@@ -139,10 +139,10 @@
 
 ## 18 矿石可见但全部打不掉（MINERALFIX，2026-12-17 21:40）
 
-**现象**　用户截图：一片未挖过的矿石（Obj_Mineral_C_01 发光矿）所有玩家都看得到，但无人能挖/打不动。
-**证据/原因**　 的 FARBREAK 监测在 breakable 的 life 地址读不到（brk_life_addr=0，部分矿石）时， 条件要求 life_at 非零，于是对象因卸载/重载消失就被当作“被破坏”广播（日志 ）；接收端对远端 break 的  会写入 life 0（），随后 1.5s 清理失败/重载回来的副本保留 life 0，于是模型仍可见但所有伤害无效。日志可见多组  与 。
-**修改**　 的  将  也算作“未受伤”（只有紧贴本机 Link 的消失 by_us 或 game gone 旗标才算破坏），无 life 地址的矿石卸载/重载不再误发 break 事件。构建 exit 0；exe SHA-256 ，已热替换本机（旧进程需重启）。
-**边界**　未做多人实机复测；已出现 life 0 的旧矿石副本需重载/重开恢复；真正被挖的矿石仍走 by_us/gone 旗标/farbreak 事件路径。
+**现象**　用户截图：一片未挖过的发光矿石（Obj_Mineral_C_01）所有玩家都看得到，但无人能挖/打不动。
+**原因**　objects.inc 的 FARBREAK 监测在 breakable 的 life 地址读不到（brk_life_addr=0，部分矿石）时，unhurt 条件要求 life_at 非零，于是对象因卸载/重载消失就被当作被破坏广播（farbreak: ... gone, partner not near）；接收端 brk_apply 写入 life 0，随后清理失败/重载回来的副本保留 life 0，模型可见但伤害无效（日志可见多组 Obj_Mineral_A/C life 0 与 still here...removed）。
+**修改**　farbrk_frame 的 unhurt 把 !w->life_at 也算作未受伤（只有紧贴本机 Link 的消失 by_us 或 game gone 旗标才算破坏），无 life 地址的矿石卸载/重载不再误发 break。构建 exit 0；exe SHA-256 9765a9c01d1ad1fa6fd5314d4dd4a894c725e1b03cf5580df95a499fd6a3a79f，已热替换本机（旧进程需重启）。
+**边界**　未多人实机复测；已 life 0 的旧矿石副本需重载/重开恢复。
 
 ## 后续追加格式
 
