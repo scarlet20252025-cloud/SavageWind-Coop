@@ -553,8 +553,12 @@ static void ew_hold_frame(Cpu *c) {
     if (!ewloose_on() || !local_in_world()) return;
     for (int i = 0; i < enemy_count && i < ENEMY_TABLE; i++) {
         struct EwState *s = &ew[i];
-        if (!s->lo_hold || s->hash != enemies[i].hash) continue;
         struct Enemy *e = &enemies[i];
+        if (!e->following || e->mine) {  // (LYNELSTABLE) never use stale loose pointers after a hand-over
+            s->lo_hold = 0, s->lo_new = 0, s->lo_ground = 0;
+            continue;
+        }
+        if (!s->lo_hold || s->hash != e->hash) continue;
         uint64_t w = s->lo_hold;
         char nm[32];
         bool ok = e->actor && e->following && !e->mine && enemy_alive(e) && in_guest(w) && LD32(w + PROC_ID) == s->lo_hold_id &&

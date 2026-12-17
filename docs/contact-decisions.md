@@ -220,6 +220,15 @@
 ## 36 本机自测方法文档与日志汇总工具（2026-12-18 01:05）
 
 新增 `docs/LOCAL-COOP-TEST.md`：说明官方分屏可作本机 localhost guest 联机自测（`runtime/coop_split.cpp` 给子进程 `SAVAGEWIND_COOP_PEER=127.0.0.1:port`，P2 存档在 `split-player2`；需要第二个真实控制器），以及双实例/自动测试的边界与日志检查点；新增只读工具 `tools/analyze_coop_log.py` 汇总崩溃、TBox 掉落、session kills、Lynel/ewloose、Linkle/LOOKCRASH、网络掉线日志。
+## 37 子代理深挖结论与审查修复批次（2026-12-18 01:33）
+
+子代理报告（只读）关键结论：
+- **TBOXDROP 审查**：① 开箱 flag 会让 gone.inc 把 TBox 开箱当破坏并远程删除宝箱（高危）→ 已修复 `gone_name` 排除 TBox；② 0.25s 破坏 debounce 晚于卢比自动拾取 → 已在 `brk_vanished` 当帧为 TBox 提前 `loot_break`，`brk_pend_flush` 不再重复；③ TBox 打开后 `gone_flag_on` 会让 unhurt 误判 → 已在 unhurt 中排除 TBox；④ `crate_source` 的 fast(CRATEFIX) 门控把 TBox 绑到 CRATEFIX → 改为仅木箱受 fast 限制，`test_coop_crate` 断言同步更新；⑤ `dropNew`  rupee `wallet_base` 未先置 -1 → 已修；⑥ loot_own/race/钱包多源等更长尾问题记录待继续。
+- **Lynel/owner 审查**：owner 抖动来自 host 当前 runner 1s 状态包超时导致 `enemy_pick_guest` 无宽限换主、handback 后无 cooldown；原地跑步有代码证据：follower 镜像留下 slot0 layer1 Move_*，接管时 `enemy_wake` 只重播 layer0 不清 layer1。本轮已加 `enemy_takeover_clean()`（接管清 Move_* layer1 + body_src/body_as）、`enemy_wake`/`enemy_wake_check`/`enemy_kick` 有效性检查，`ew_hold_frame` 顶部对非 following/mine 清 `lo_hold/lo_new/lo_ground`；更长的 owner 1s→3s 统一宽限/cooldown 待继续。
+- **Lookle 崩溃**：capstone 追踪到 `swgame.dll+c276336` 对应 guest `0x70014bfea8`（把 vtable 写入 `[x0]`），由 `0x70014ae9f0` 的 `operator new(0x18)` **未判空**后调用构造导致空 this；根因更像堆耗尽/损坏而非纹理槽直接写坏；`hair_tex_bind` 已在崩溃前返回，LOOKCRASH2 仅是可能减少 dye holder 重绑/堆压力，未证实。下一步需按 env HAIRTEX=0 A/B、以及分配/堆诊断（dye holder/其他 HLE 泄漏）定位；当前保留 LOOKCRASH2 但如实标注未验证。
+- **门状态**：发现原生门 AI 函式（1.9.0）：`0x700082790c(ai, owner, SafeString*)` Open、`0x7000827e38` Close，内部构造 DynOwner/DynASKey 参数表再 `A_AI_CHANGE_CHILD("Open"/"Close")`；owner 取 `0x700151ec28`，侧别由门矩阵 Z 列与玩家位置决定，SInst +0x48/+0x58（Open）和 +0x68/+0x78（Close）为 AS 键。待实现为 opt-in 原生动作并实测（需验证是否真移碰撞/关回与本地玩家交互）。
+- **重进对账审查**：换房会残留 SESSIONKILLS/fardead → 已在 `progress_room_reset` 清 `sk_clear` 与 fardead；`enemies_frame` fardead_take 顺序改为 fdval 先判再消费；host/guest 发送、RECON 不记击杀、sk 上限淘汰等仍待继续。
+本轮同时修正 `objects_ev` 速度校验为模长比较（与发送侧一致）、`enemy_takeover_clean` 等。构建 exit 0，17 模式与 test_coop_crate ALL_OK，exe SHA-256 88144317d2f796d539d15b876247c00da9b19fa230aaf7f21f5416a6448f59b8，已热替换；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

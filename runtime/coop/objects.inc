@@ -610,6 +610,10 @@ static struct { uint32_t hash; uint16_t gen; float pos[3]; uint64_t at_ns; char 
 static int brk_pend_n, brk_pend_over;
 static void brk_vanished(uint32_t hash, uint16_t gen, const char *name, const float pos[3], uint64_t now,
                          const char *why) {
+    // (TBOXDROP) start the loot watch on the frame the chest is seen gone: the 0.25 s GONE debounce otherwise lets
+    // auto-collected rupee actors vanish before enemyloot_frame can see them.
+    if (!strncmp(name, "TBox_", 5)) loot_break(name, hash, pos, true);
+
     if (!hash) return;
     if (reload_guard()) {  // (RELOADGUARD: the save's teardown, not a break)
         LOG("[coop] break: %s %u vanished while a save loads: not sent\n", name, hash);
@@ -643,7 +647,8 @@ static void brk_pend_flush(uint64_t now) {
         memcpy(e.pos, brk_pend[i].pos, 12);
         bool ok = coop_net_send_event(EV_OBJ, &e, sizeof e);
         LOG("[coop] break: %s %u broken here: sent%s\n", brk_pend[i].name, brk_pend[i].hash, ok ? "" : " - NOT queued");
-        if (ok) loot_break(brk_pend[i].name, brk_pend[i].hash, brk_pend[i].pos, true);  // (ENEMYLOOT: our loot is shared)
+        if (ok && strncmp(brk_pend[i].name, "TBox_", 5) != 0)  // TBox watch already opened in brk_vanished
+            loot_break(brk_pend[i].name, brk_pend[i].hash, brk_pend[i].pos, true);  // (ENEMYLOOT: our loot is shared)
         brk_pend[i--] = brk_pend[--brk_pend_n];
     }
 }
@@ -926,8 +931,9 @@ static void objects_ev(Cpu *c, const uint8_t *data, int len) {
     EvObj e;
     memcpy(&e, data, sizeof e);
     bool ok = e.hash && (e.kind == EV_OBJ_RELEASE || e.kind == EV_OBJ_GONE);
-    for (int k = 0; k < 3 && ok; k++)
-        ok = isfinite(e.pos[k]) && fabsf(e.pos[k]) < 100000.0f && isfinite(e.vel[k]) && fabsf(e.vel[k]) <= OBJ_VEL_MAX;
+    float ev[3] = {e.vel[0], e.vel[1], e.vel[2]};
+    for (int k = 0; k < 3 && ok; k++) ok = isfinite(e.pos[k]) && fabsf(e.pos[k]) < 100000.0f && isfinite(e.vel[k]);
+    if (ok && dist3(ev, (const float[3]){0, 0, 0}) > OBJ_VEL_MAX) ok = false;  // send side clamps magnitude
     float qn = 0;
     for (int k = 0; k < 4 && ok; k++) ok = isfinite(e.rot[k]), qn += e.rot[k] * e.rot[k];
     if (!ok || qn < 0.9f || qn > 1.1f) { LOG("[coop] objects: bad EV_OBJ dropped\n"); return; }
@@ -1101,7 +1107,7 @@ static void objects_frame(Cpu *c) {
                     LD64(o->unit + UNIT_ACTOR) == o->actor && (int32_t)LD32(o->life_at) < o->life_first)
                     o->hit = true;
                 bool unhurt = farbrk_hit_on() && o->life_at && !o->hit && !released && dist3(o->last, me) >= FB_HIT_M &&
-                              !gone_flag_on(o->name, o->hash);
+                              !gone_flag_on(o->name, o->hash) && strncmp(o->name, "TBox_", 5) != 0;
                 if (unhurt)
                     LOG("[coop] break: %s %u vanished with its life untouched (%.1f m from us): an unload, not sent\n",
                         o->name, o->hash, dist3(o->last, me));

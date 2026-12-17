@@ -971,7 +971,7 @@ static void enemies_frame(Cpu *c) {
             // (only while its flag is still set: a blood moon clears it and the enemy lives again)
             char fdflag[96];
             int32_t fdval = snprintf(fdflag, sizeof fdflag, "MainField_%s_%u", e->name, e->hash) > 0 ? gdt_get_bool(fdflag) : 0;
-            if (life > 1 && !e->spawned && (fardead_take(e->hash) || sk_dead(e->hash)) && (fdval == 1 || fdval < 0)) {
+            if (life > 1 && !e->spawned && (fdval == 1 || fdval < 0) && (sk_dead(e->hash) || fardead_take(e->hash))) {
                 LOG("[coop] enemy %s %u: the partner killed it far away; set up here now (life %d): it dies here too\n",
                     e->name, e->hash, life);
                 ST32(e->actor + ENEMY_LIFE, 0);
@@ -1299,6 +1299,7 @@ static void enemies_frame(Cpu *c) {
                 }
                 enemy_ai(e, true);
                 e->following = false;
+                enemy_takeover_clean(c, e);
                 if (stalnight_on() && e->spawned && !e->native) {
                     // (STALNIGHT) Writing life=0 on a run-time copy loops ("dies too / got up again" every frame):
                     // despawn the copy (and its paired local head, if any) and mark it dead.

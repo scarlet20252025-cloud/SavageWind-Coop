@@ -453,6 +453,7 @@ static struct Drop *drop_new(uint64_t a, const char *name, bool ours, uint64_t n
     d->actor = a, d->unit = LD64(a + PROC_UNIT), d->pid = LD32(a + PROC_ID);
     if (strstr(name, "Rupee")) {
         int32_t wb = -1;
+        d->wallet_base = -1;
         if (sinv_rupee_now(&wb)) d->wallet_base = wb;
     }
     d->ours = ours, d->made_ns = d->moved_ns = d->frame_ns = now;

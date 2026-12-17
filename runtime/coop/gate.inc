@@ -1775,6 +1775,8 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
     }
 }
 static void progress_room_reset(void) {
+    sk_clear("room changed");  // (KILLS-REJOIN) old session kills must not leak into another room/save
+    memset(fardead_hash, 0, sizeof fardead_hash), fardead_n = 0;
     memset(flight_in,0,sizeof flight_in);
     for (int i=0; i<enemy_count; ++i) enemies[i].strike = (StrikeTrack){0};
     reward_reset();

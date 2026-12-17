@@ -13,7 +13,7 @@ int main(void) {
     assert(crate_watched("TBox_Field_Iron"));
     assert(crate_source("TBox_Field_Iron", true, true, true));
     assert(crate_source("TBox_Field_Iron", false, true, true));
-    assert(!crate_source("TBox_Field_Iron", true, false, true));
+    assert(crate_source("TBox_Field_Iron", true, false, true));  // TBox does not depend on CRATEFIX
     assert(!crate_source("Obj_Tree", true, true, true));
     // rupee loot actor names get through the crate/item filter
     assert(crate_item("Obj_Rupee_01", false));

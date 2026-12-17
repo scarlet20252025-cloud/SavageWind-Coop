@@ -59,7 +59,7 @@ static bool gone_on(void) {
     return on && enemyloot_on();
 }
 static bool gone_tag(const char *n) { return !strncmp(n, "LinkTag", 7); }
-static bool gone_name(const char *n) { return !strncmp(n, "Enemy_", 6) || farbrk_name(n); }
+static bool gone_name(const char *n) { return !strncmp(n, "Enemy_", 6) || (farbrk_name(n) && strncmp(n, "TBox_", 5) != 0); }
 static uint64_t gone_camp_tag(uint64_t enemy_mo, char *flag, size_t cap, uint64_t tp);
 // Received camp tags waiting for their enemy here (gone_tag_ready); GONE_TAG_WAIT_NS without one: just the flag on.
 #define GONE_TAGS 16

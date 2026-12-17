@@ -2641,6 +2641,7 @@ static bool kick_on(void) {
     return on;
 }
 static void enemy_kick(struct Enemy *e, uint64_t now) {
+    if (!e || !e->actor || !enemy_alive(e)) return;
     int32_t life = (int32_t)LD32(e->actor + ENEMY_LIFE);
     if (life <= 0 || !in_guest(LD64(e->actor + ENEMY_RECEIVER))) return;
     // (HITKIND) our player's hit that handed it to us, as its game took it here (a knock-down hit knocks it down)
@@ -2807,8 +2808,18 @@ static bool wake_on(void) {
     if (on < 0) on = !(getenv("SAVAGEWIND_COOP_ENEMY_WAKE") && !strcmp(getenv("SAVAGEWIND_COOP_ENEMY_WAKE"), "0"));
     return on;
 }
+// (BODYSLOT takeover) Clear a stale layer-1 Move_* loop left by the follower mirror before our own AI takes over:
+// otherwise the body keeps walking in place while the root is driven by AI/position (Lynel "running in place").
+static void enemy_takeover_clean(Cpu *c, struct Enemy *e) {
+    if (!e->actor || !enemy_alive(e)) return;
+    char l1[64] = "";
+    as_name_layer(c, e->actor, 0, 1, l1, sizeof l1);
+    if (!strncmp(l1, "Move_", 5)) stop_anim_l(c, e->actor, 0, 1);
+    e->body_src[0] = 0, e->body_as[0] = 0, e->body_try = 0;
+}
 // Just after enemy_ai(e, true) on a take-over (game thread).
 static void enemy_wake(Cpu *c, struct Enemy *e) {
+    if (!e->actor || !enemy_alive(e)) return;
     if (!wake_on() || !e->own_as[0]) return;
     char cur[64];
     player_as_name(c, e->actor, cur, sizeof cur);
@@ -2825,6 +2836,7 @@ static void enemy_wake(Cpu *c, struct Enemy *e) {
 }
 // Every frame for an enemy this side runs: still asleep after a take-over with a replayed hit -> hit it again.
 static void enemy_wake_check(Cpu *c, struct Enemy *e, uint64_t now) {
+    if (!e->actor || !enemy_alive(e)) return;
     if (!e->wake_ns || now - e->wake_ns < WAKE_RETRY_NS) return;
     char cur[64];
     player_as_name(c, e->actor, cur, sizeof cur);
