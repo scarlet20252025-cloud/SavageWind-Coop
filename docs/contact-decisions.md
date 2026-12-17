@@ -272,6 +272,9 @@
 ## 48 story ACK 可靠队列满重试（STORYACK，2026-12-18 02:47）
 
 `story_ack()` 用 `coop_net_send_event` 发送 EV_STORY_ACK，失败即丢；虽然当前 peer 不再阻塞等 ACK，旧版 peer 仍可能等。新增 4 槽 `story_ack_pend`：首次发送失败则保存，`story_frame` 每 150ms 重试、最长 1s，成功即清除。构建 exit 0，17 模式 ALL_OK，exe SHA-256 86bce826c39a87297e298d9c9e04c1148fe84c2ce62eff2b707d7510bf884e66，已装本机；未实机验证。
+## 49 wildlife 事件接受任意 world guest（WILDLIFE4P，2026-12-18 02:53）
+
+`wildlife.inc::wildlife_event` 原来以 `origin != coop_net_partner_id()` 过滤，host 只处理当前 partner 的 WILD_POLL/ROSTER，3-4 人房额外 guest 的昆虫同步请求被丢弃。改为 wrapper：host 接受任意 `coop_net_world_players(1.0)` 里的 origin，临时 `coop_net_view(origin)` 供 `wild_here`/`wild_scan` 读该 guest 状态，处理完恢复 `coop_net_view(-1)`；guest 仍只收 host origin=0 消息。内部 `wild` 仍是单个 roster/token 状态，`wild.peer != origin` 时重置 token，因此额外 guest 交替轮询时各自重试，不是完全并行独立状态（风险：频繁切换时 roster 可能反复失效，需实测）。构建 exit 0，17 模式 ALL_OK，exe SHA-256 a0dfca642d9cfe06725ec3f7cbb30e843067456538565ad878836baef01e0977，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

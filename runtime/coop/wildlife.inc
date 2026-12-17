@@ -215,11 +215,24 @@ static void wild_host_race(Cpu *c, const CoopWildPoll *poll, uint64_t now) {
         }
     }
 }
+static void wildlife_event_inner(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin);
+// (WILDLIFE4P) The host's event callback has no origin view: extra guests' polls used to be dropped by
+// origin != partner. Accept any world guest, temporarily view that guest for wild_here/wild_scan, then restore.
 static void wildlife_event(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
+    if (origin < 0) return;
+    bool host = coop_net_is_host();
+    if (host) {
+        if (origin <= 0 || !(coop_net_world_players(1.0) & (1u << origin))) return;
+        coop_net_view(origin);
+    }
+    wildlife_event_inner(c, type, data, len, origin);
+    if (host) coop_net_view(-1);
+}
+static void wildlife_event_inner(Cpu *c, uint16_t type, const uint8_t *data, int len, int origin) {
     uint32_t area;
     CoopState peer;
     uint64_t session = 0;
-    if (origin != coop_net_partner_id() || !wild_here(&peer, &area, &session) || session != wild.session) return;
+    if ((!coop_net_is_host() && origin != 0) || !wild_here(&peer, &area, &session) || session != wild.session) return;
     uint64_t now = plat_now_ns();
     const float *me = (const float *)(uintptr_t)(player_info_ptr() + 0x88);
     bool critters_near = dist3(me, peer.pos) <= 40 && !fauna_on() && !fauna_local();  // (fauna.inc shares them while on; FAUNALOCAL: nobody)
