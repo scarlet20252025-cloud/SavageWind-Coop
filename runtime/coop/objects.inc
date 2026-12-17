@@ -122,7 +122,7 @@ static bool rb_get_linvel(Cpu *c, uint64_t rb, float out[3]) {
 #define OBJ_MOVE_M 0.20f    // our copy moved this far from where it rested: ours now (when nobody owns it)
 #define OBJ_CLAIM_M 0.50f   // a followed copy ended a frame this far from where we put it: our player moved it
 #define OBJ_CALM_NS 1500000000ull  // after an object changed hands: no claim of ours for this long
-#define OBJ_VEL_MAX 25.0f   // m/s: a faster sample is a jump (a teleport, a reset), sent as 0
+#define OBJ_VEL_MAX 120.0f   // m/s (STASISLAUNCH: was 25: Stasis-launched boulders fly faster; zeroing their velocity stopped position updates and the follower lost them)
 #define OBJ_SETTLE_NS 3000000000ull  // after an object is found: no claims (spawn settling)
 #define OBJ_STALE_S 1.5     // the owner's pose this old: stop holding the copy
 static struct Obj {
@@ -1390,7 +1390,10 @@ static void objects_frame(Cpu *c) {
         // takes it over as it lies. Rafts (a rider needs the physics), balls and hinged things are left out.
         // SAVAGEWIND_COOP_RIVERFLOAT=0: as before.
         static int river_c = -1;
-        bool river = overworld && !hinged && !obj_is_ball(o->name) && !strstr(o->name, "Raft") && env_on("SAVAGEWIND_COOP_RIVERFLOAT", &river_c);
+        // (MAGNECHEST, 2026-12-17) TBox_* (iron chests etc.) are NOT river-floating objects: Magnesis moves them
+        // slowly (<1.5 m/s), and the RIVERFLOAT hold fixed our copy at their pose and broke the Magnesis follow.
+        bool river = overworld && !hinged && !obj_is_ball(o->name) && strncmp(o->name, "TBox_", 5) != 0 &&
+                     !strstr(o->name, "Raft") && env_on("SAVAGEWIND_COOP_RIVERFLOAT", &river_c);
         {
             static const float zero[3] = {0, 0, 0};
             float sp = theirs && o->owner == 2 ? dist3(ro.vel, zero) : 0;
@@ -1555,6 +1558,7 @@ static void objects_frame(Cpu *c) {
         else
             memset(o->vel, 0, sizeof o->vel);
         static const float zero[3] = {0, 0, 0};
+        float raw_speed = dist3(o->vel, zero);  // (STASISLAUNCH) keep the real movement signal for priority/moved tracking
         if (dist3(o->vel, zero) > OBJ_VEL_MAX) memset(o->vel, 0, sizeof o->vel);
         if (icechest_on() && !strncmp(o->name, "TBox_", 5)) {  // (ICECHEST) a chest's velocity is never sent as a fling
             float sp = dist3(o->vel, zero);
@@ -1568,7 +1572,7 @@ static void objects_frame(Cpu *c) {
             }
             if (o->life_at && (int32_t)LD32(o->life_at) < o->life_first) o->hit = true;
         }
-        if (o->owner == 1 && dist3(o->vel, zero) > 0.05f) o->moved_ns = now;
+        if (o->owner == 1 && (raw_speed > 0.05f || dist3(o->vel, zero) > 0.05f)) o->moved_ns = now;
         // Three frames after our player let go of it: its release pose and velocity (a throw's velocity shows in
         // the samples only two frames after the hold ended - probe 2026-11-11).
         if (o->release_wait > 0 && --o->release_wait == 0 && o->owner == 1) {

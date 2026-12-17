@@ -144,6 +144,12 @@
 **修改**　farbrk_frame 的 unhurt 把 !w->life_at 也算作未受伤（只有紧贴本机 Link 的消失 by_us 或 game gone 旗标才算破坏），无 life 地址的矿石卸载/重载不再误发 break。构建 exit 0；exe SHA-256 9765a9c01d1ad1fa6fd5314d4dd4a894c725e1b03cf5580df95a499fd6a3a79f，已热替换本机（旧进程需重启）。
 **边界**　未多人实机复测；已 life 0 的旧矿石副本需重载/重开恢复。
 
+## 19 磁力铁箱与 Stasis 高速物体同步（MAGNECHEST / STASISLAUNCH，2026-12-17 22:14）
+
+**现象**　磁力控制铁箱（TBox_Field_Iron）不同步；Stasis 冻结物体飞出后队友视角直接消失。
+**证据/原因**　日志 TBox_Field_Iron 971003604 反复 ：RIVERFLOAT 把慢速（<1.5 m/s）的铁箱当漂流物，用 rb_fix 固定我方副本并跟随对方姿态，破坏磁力跟随。Stasis 释放瞬间速度超过 OBJ_VEL_MAX=25，objects_frame 把速度清零且 moved_ns 不再刷新，该物体失去优先发包资格/位置更新，远端副本过期后消失。
+**修改**　RIVERFLOAT 明确排除所有 TBox_*（铁箱走普通物理对象跟随）；OBJ_VEL_MAX 25→120 m/s（覆盖 Stasis 发射速度），并在清零前保存 raw_speed 用于更新 moved_ns 优先级。构建 exit 0，exe SHA-256 5c5332bca8798eb2714cfb24d61e30b357c9d0989bc3512472e3d30b1b627914，已热替换本机（旧进程需重启）。**未实测**；箱子卢比掉落同步未修改（仍需日志：FOUNDRUPEES 钱包/drops 行）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
