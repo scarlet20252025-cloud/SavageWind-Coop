@@ -22,12 +22,13 @@ static struct {
 // (2026-12-17, DOORSTATE) Off by default: this is animation-only (the door's AI and collision stay local), so the
 // remote side can look open while its real door is still closed and the local player cannot pass or gets stuck inside.
 // A real state sync needs the door AI/collision, not play_anim. SAVAGEWIND_COOP_DOORS=1 brings the old look back.
-// (DOORSLIDE, 2026-12-17) Default ON for sliding TwnObj_*Door* doors: the look AS plus a keyframed move of the door's
-// own rigid body 0.9 m sideways (measured: both visual and collision body really move; the collision stays local otherwise).
-// SAVAGEWIND_COOP_DOORS=0 turns all door sync off.
+// (DOORSLIDE, 2026-12-17) DISABLED BY DEFAULT after a real regression: after remote opens/closes, playing the door's
+// look AS on the local door actor left the local player unable to open that door from inside (19:55 report, armor
+// shop). The old look-only path already had that hazard; the rigid-body shift did not cure the interaction state.
+// Keep the implementation behind SAVAGEWIND_COOP_DOORS=1 for experiments only; DOORAI stays off too.
 static bool doors_on(void) {
     static int c_ = -1;
-    if (c_ < 0) c_ = !(getenv("SAVAGEWIND_COOP_DOORS") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS"), "0"));
+    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORS") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS"), "1");
     return c_;
 }
 static bool door_name(const char *n) { return !strncmp(n, "TwnObj_", 7) && strstr(n, "Door"); }

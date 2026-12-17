@@ -193,3 +193,8 @@
 - `docs/coop-door-reverse-engineering.md` 记录了 DoorRoot AI/刚体/字段和真实开门探针；`docs/contact-decisions.md §12` 为决策与未测边界。
 - 当前门实现为 DOORSLIDE（滑动门视觉 AS + 刚体 1.5m 平移，3.5s 恢复；推拉/双开门保持本地），默认开启滑动门；`SAVAGEWIND_COOP_DOORS=0` 关闭。`DOORAI` 仍默认关闭（experimental）。
 - 最新构建 exe `11fa606ea49b03e1cb0d1e87...`（见构建日志/交付包）；17 模式 PASS；本机已安装。**双人实机走门未验证**，需要朋友更新到同一 exe 后测试。
+
+
+## 2026-12-17 19:59 · DOORSLIDE 回滚
+
+DOORSLIDE 实机出现本地门无法打开（contact-decisions §13）；`SAVAGEWIND_COOP_DOORS` 恢复为显式 `=1` 才启用，默认关闭所有门同步；DOORAI 仍默认关闭。最新 exe `96db668b…` 已安装，需重启游戏。

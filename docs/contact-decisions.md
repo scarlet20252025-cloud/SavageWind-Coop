@@ -102,6 +102,13 @@
 **验证**　单机自动测试（`SAVAGEWIND_COOP_DOORAI_TEST=1`）走完整 `doors_open`/`doors_frame`：刚体位置 `(1845.13,223.27,956.47)` → `(1846.52,223.27,955.96)`（≈1.5m），关闭后逐步恢复原值；actor 矩阵不变（网格动画驱动，碰撞由刚体移动）。最终构建 exe SHA-256 `11fa606ea49b03e1cb0d1e87...`、zip SHA-256 `45bcf7c083ecc1f90953074d...`，17 模式测试 PASS，已安装本机；探针生产默认关闭。
 **未测边界**　尚无双人实机走门验证；镜外推/推拉门/双开门未实现；真实 AttClient/Action 触发链仍需继续逆向（当前为看+碰撞体移动实现）。工作记录已提交：`docs/coop-door-reverse-engineering.md`、本文件、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`。
 
+## 13 DOORSLIDE 实机回归：本地门无法打开，回滚为默认关闭（2026-12-17 19:55）
+
+**现象/证据**　用户用 11fa606e（DOORSLIDE 默认 ON）联机，作为 guest 在卡卡利科村多次出现 `doors: the other player plays DoorSlideOpenL/R ... (Slide + body shift ±1.50 m, 0.9 m away)` 后 `closed again (Close_Slide, body restored)`（savagewind.log 1981/2003、2973/3011、3201/3237、3402/3414、3570/3593）。随后用户进入盔甲店（`Npc_Kakariko012 / SheikahSuitsDemo`）站在门内，截图显示门关闭且无交互提示，无法打开门。日志无 FATAL、无 host lost。
+**分析/风险**　手动 `play_anim(door,"Slide")` + `Close_Slide` 虽移动了刚体，但门 actor 的动画/交互状态不是由 DoorRoot AI 的 `Open` 动作启动，可能使门保持“假开/假关”交互状态，导致本地玩家无法触发 AttClient Open；之前的纯动画假同步已有同类风险，刚体平移没有消除交互状态问题。不能把它作为默认开启的修复。
+**决定**　`SAVAGEWIND_COOP_DOORS` 改为必须显式 `=1` 才启用（默认关闭 DOORSLIDE 与旧动画路径），`DOORAI` 仍默认关闭；默认行为恢复为各端本地门，不再干涉本地玩家开门。回滚构建 exe SHA-256 `96db668bdf5c707226c18d11de858a3cc7758ca09b835fcbd8708940387d9cb5`（0.6.7/127）；已热替换到本机游戏目录（运行中的旧进程需退出重开，门状态随重载/重开恢复）。
+**后续**　若再做门同步，必须从 DoorRoot AI 真正的 `Open` 动作启动（带参数/交互状态）或同步门 AI 状态，而不是只 `play_anim`+移刚体；未找到前不再默认启用门同步。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

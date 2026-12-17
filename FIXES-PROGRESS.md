@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-17 19:55 · DOORSLIDE 回归与回滚
+- 实机回归：DOORSLIDE 默认 ON 后，远端开关门触发本地 `play_anim("Slide"/"Close_Slide")` + 刚体移动，用户进入盔甲店后门内无法打开本地门（无交互提示；日志见 contact-decisions §13）。判定手动动画破坏了门交互/AI 状态一致性。
+- 回滚：`SAVAGEWIND_COOP_DOORS` 必须显式 `=1` 才启用（默认关闭 DOORSLIDE 与旧动画路径）；`DOORAI` 仍默认关闭。新 exe SHA `96db668b…` 已热替换本机游戏目录，运行中旧进程需重启；门状态随重载/重开恢复。详见 contact-decisions §13。
 ## 2026-12-17 · DOORPROBE + DOORSLIDE（提交待推）
 - 用户真实开门探针确认：DoorRoot AI Wait→Open + 动作字段，Open 短暂回 Wait 属正常；裸 A_AI_CHANGE_CHILD 只改子状态位、不移动刚体/不设动作字段，DOORAI 默认保持关闭。
 - 实现滑动门同步（默认 ON）：`play_anim("Slide")` + 门刚体经 `A_RB_MOVE_KEYFRAMED` 沿局部 X 平移 1.5m，3.5s 后恢复刚体并播 `Close_Slide`；推/拉/双开门保持本地；`SAVAGEWIND_COOP_DOORS=0` 关闭。
