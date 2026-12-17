@@ -179,6 +179,9 @@
 ## 27 箱子卢比不同步：代码路径复核（2026-12-18 00:30，尚未修改）
 
 复核 FOUNDRUPEES：`gate.inc` 只在 `acq.open == true`（由 chest/quest 的世界旗标采集窗口打开）时把 `wallet - from` 累加到 `acq.rupees` 并经 `coop_grant_wallet` 作为 `CurrentRupee` 项共享；无 acq 时钱包增益只写入 2 秒 `rupee_buf`，过期丢弃。`drops.inc` 的掉落跟踪由 pouch 数量 diff 触发，卢比直接进钱包不进 pouch，因此**被破坏箱子/怪物掉出的独立卢比拾取**不在共享路径内；铁箱被磁力破坏通常没有 chest 旗标/acq。未验证这块日志对应的具体箱子类型；修复需要为“世界内独立卢比 gain”增加不会与商店/出售混淆的 grant（例如带独立合成事件或 Item_Rupee actor 跟踪），在缺少日志验证前不改代码，以免重复发放。
+## 28 共同崩溃点 swgame.dll+c276336 的反汇编核查（2026-12-18 00:34）
+
+用 capstone 反汇编 RVA 0xc276336（文件偏移 0xc275736）附近：`mov rax,[rcx]; lea rdx,[rsi+0x89a52c]; mov [rax],rdx`，即把 `[rcx]` 当作指针写入一个 vtable/函数表指针；崩溃时 `[rcx]==0`（write at 0）。同一偏移既出现在 Linkle 卓拉服（Dm_CoopM_Armor_002_Head/Upper）崩溃，也出现在 Lynel ewloose/owner 切回本机后的崩溃（最后日志 `its weapon no longer carried (we run it now)`），说明两者都触发同一个游戏对象内部的空指针/未初始化指针写入，不能仅凭日志顺序归因到某一模型/武器调用。下一步需要捕获崩溃时 host 寄存器（rcx 来源）或按调用栈把该游戏函数映射到 guest 符号/增加参数校验；在未确认前不继续凭直觉改 LOOKCRASH/LYNELSTABLE。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
