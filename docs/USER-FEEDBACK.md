@@ -21,3 +21,13 @@
 | 15 | 教学机器人本地/同步 | P2 | TUTORIALOWN 排除 Enemy_Guardian_Mini_Practice | 未实机 |
 | 16 | 门/箱/Key item 等其他同步 | P2 | 按用户最新反馈排序，暂缓门 | — |
 | 17 | 用户体验/交付：桌面整洁、键位分享、README 汉化、文档、自测指南 | P2 | 已完成 README.zh-CN、键位分享、LOCAL-COOP-TEST、analyze_coop_log.py | 已交付 |
+
+## 2026-12-18 03:03 更新（round 23–28 对应修复）
+- #1 过场：STORYRETRY（开场通知队列满 2s 重试）、STORYBURST（inbox 4→8 满时淘汰最旧）、STORYACK（ACK 1s 重试）已实现；evanim/astree 动作帧一致性仍待实机。
+- #2 四人物理/Magnesis：对象包为其他 guest 预留 4 槽并轮转本地对象（OBJ4P）已实现；RIVERFLOAT 已排除 Iron/Metal/Steel/TBox；未实机。
+- #3 怪物：LYNELHOLD（owner 3s 新鲜度 + handback 5s 冷却）、enemy_takeover_clean（清 layer1 Move_*）、wake/kick 守卫；LYNELSTABLE 交接清 weapon loose 指针；未实机。
+- #4 动物：fauna 已按 world_players 循环；WILDLIFE4P 让 host 接受任意 world guest 的 poll（单 roster/token 限制仍存）；critters 默认关闭（SAVAGEWIND_COOP_CRITTERS=1 才开）；horse 由 multi_run 按 guest view 调用。未实机。
+- #5 掉落/卢比：TBOXDROP（TBox 入破坏/loot 管线、Rupee 钱包基线）、TBOXONE（host 单源共享，guest 只去重）、同区远距掉落进 far 队列、COOP_FRAG_SLOTS 32/敌包预留 4 槽已实现；未实机。
+- #7 Linkle：capstone 证实崩溃为 operator new(0x18) 未判空→空 this（HLE 堆耗尽/损坏假设）；LOOKCRASH2 只收窄非头部纹理绑定，未证实；HAIRTEX=0 可 A/B。
+- #13 读档 0xC0000409 崩溃：仍需新构建日志定位，未结论。
+- 以上最新构建 exe 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e，17 模式 + crate 单测通过，待明天实机验证。
