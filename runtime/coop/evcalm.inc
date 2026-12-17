@@ -90,7 +90,7 @@ static bool evcalm_hide(const float pos[3]) {
 // actor+0x518 gets bit 0x400, +0x524 bit 31. So for our avatars (and their armor puppets) the wrapper calls the
 // normal partner job instead of the paused one: 1->0, 2->3, 4->5. EVANIM_BITS = which paused jobs are swapped
 // (bit i = job i); SAVAGEWIND_COOP_EVANIM_BITS=<mask> / `coop evanim bits` override (tests).
-#define EVANIM_MAX (COOP_MAX_PLAYERS * 20)
+#define EVANIM_MAX (COOP_MAX_PLAYERS * 24)  // per avatar: avatar 1 + armor 3 + horse 4 + gear/held/glider/pouch/glidefx ~21+
 static int evanim_c = -1;
 static bool evanim_on(void) { return env_on("SAVAGEWIND_COOP_EVANIM", &evanim_c); }
 static uint32_t evanim_bits = 0x16;

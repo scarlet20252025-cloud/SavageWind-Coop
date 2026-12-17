@@ -282,6 +282,9 @@
 - `brk_apply` 收到远端破坏导致本地 `brk_kill` 成功：TBox 传 `share=coop_net_is_host()`（host 收到 guest 破坏时由 host 共享掉落；guest 收到 host 破坏时只开 share=false 本地去重 watch，等待 host 的副本并删除本地重复）。
 - 非 TBox（普通破坏物/木箱）行为不变。
 构建 exit 0，17 模式 + test_coop_crate ALL_OK，exe SHA-256 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e，已装本机；未实机验证。
+## 51 evanim 列表容量扩容（EVANIMCAP，2026-12-18 03:07）
+
+`EVANIM_MAX` 原为 `COOP_MAX_PLAYERS * 20`，但每个 avatar 实际要加入 avatar 1 + armor 3 + horse 4 + gear/held/glider/glidefx/pouch 等约 21+ 个 actor；满员/多额外 avatar 时会静默截断末尾 puppets，过场时冻结。改为 `COOP_MAX_PLAYERS * 24`。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 549166c12a46f9af833e7316566f068c7f170bf3a7e51e57742411a7acd6f432，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
