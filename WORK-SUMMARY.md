@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 · DOORPROBE + DOORSLIDE（提交待推）
+- 用户真实开门探针确认：DoorRoot AI Wait→Open + 动作字段，Open 短暂回 Wait 属正常；裸 A_AI_CHANGE_CHILD 只改子状态位、不移动刚体/不设动作字段，DOORAI 默认保持关闭。
+- 实现滑动门同步（默认 ON）：`play_anim("Slide")` + 门刚体经 `A_RB_MOVE_KEYFRAMED` 沿局部 X 平移 1.5m，3.5s 后恢复刚体并播 `Close_Slide`；推/拉/双开门保持本地；`SAVAGEWIND_COOP_DOORS=0` 关闭。
+- 自动单机测试测得刚体 (1845.13,223.27,956.47)→(1846.52,223.27,955.96) 并恢复；构建 exe SHA `11fa606e…` / zip `45bcf7c0…`，17 模式 PASS，已安装本机；探针默认关闭。双人实机走门待玩家验证。逆向记录：docs/coop-door-reverse-engineering.md、contact-decisions §12。
 **更正（18:08）**：§11 DOORAI 原生门 AI 方案实测失败（child Open 0.1s 内即回 Wait，门未真正打开），已默认关闭 `SAVAGEWIND_COOP_DOORAI`；旧动画门同步也默认关闭；本机当前构建为无门同步的安全版。此前“门已原生打开”的表述作废，详细证据见 [contact-decisions §11](docs/contact-decisions.md)。
 
 ## 2026-12-17 · DOORAI（原生门 AI）：`doors.inc` 通过 `actor+0x558` 控制块识别 DoorRoot AI（`+0x50..+0x80` 四个 AS 字段），调用 `A_AI_CHANGE_CHILD(ai,"Open")` 让原游戏 AI 真正开门（含碰撞与自动关闭，不再 `play_anim` 假同步）；真机验证 child Wait→Open（`DOORAI TEST result=OPENED`），17 模式 PASS，构建 exe `41b803ae…` / zip `7b8cc0c4…`；已安装本机（保留 play/local）。CUCCOVIEW/DOORSTATE/MAPTPBOMB 同包。详见 [contact-decisions §11](docs/contact-decisions.md)。

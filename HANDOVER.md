@@ -186,3 +186,10 @@
 ---
 
 *整理时间：2026-12-16 21:00（Asia/Shanghai）；记录以本仓库 `git log`/`VERIFICATION.md`/`FIXES-PROGRESS.md` 为准。*
+
+
+## 2026-12-17 晚 · 门同步最新状态
+
+- `docs/coop-door-reverse-engineering.md` 记录了 DoorRoot AI/刚体/字段和真实开门探针；`docs/contact-decisions.md §12` 为决策与未测边界。
+- 当前门实现为 DOORSLIDE（滑动门视觉 AS + 刚体 1.5m 平移，3.5s 恢复；推拉/双开门保持本地），默认开启滑动门；`SAVAGEWIND_COOP_DOORS=0` 关闭。`DOORAI` 仍默认关闭（experimental）。
+- 最新构建 exe `11fa606ea49b03e1cb0d1e87...`（见构建日志/交付包）；17 模式 PASS；本机已安装。**双人实机走门未验证**，需要朋友更新到同一 exe 后测试。

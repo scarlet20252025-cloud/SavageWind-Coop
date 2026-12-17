@@ -94,6 +94,14 @@
 **结论/当前状态**　`SAVAGEWIND_COOP_DOORAI` 探针**默认关闭**（仅 `=1` 时才调用 `A_AI_CHANGE_CHILD` 实验，且日志写“child switched (experimental)”不再声称打开）；`SAVAGEWIND_COOP_DOORS` 旧动画假同步仍默认关闭。默认行为=各端门各自本地开/关（不假装同步），避免卡死/被困。真正的门状态同步尚未解决：需要找回游戏自身开门时触发的信号/参数/碰撞对象（例如 `DoorOpenAndClose` 动作需要的 action params、玩家动作通知，或门碰撞障碍的关闭接口），单靠改 AI child 不够。下一步应在本地玩家实际开门时抓取 AI 对象/内存差异，再实现原生触发。
 **构建**　更正后的构建（默认无门同步、含 CUCCOVIEW/MAPTPBOMB/NPCMULTI）exe SHA-256 `7c7f579dd48b408fff63e5ec859e876744ed89e49f3b7cce9e1b126717e43189`，zip SHA-256 `0789d8bee13c13780ad3bdb7fc709a5ddb838f8542dd48d3694160924e9a2a4f`；`tests/test_coop_net.c` 17 模式 PASS。
 
+## 12 真实开门探针与滑动门碰撞同步（DOORSLIDE，2026-12-17）
+
+**证据（用户真实开门）**　18:28:03、18:32:30、18:33:00、18:33:09、18:36:02 本地 `savagewind.log` 探针记录：Link 播 `DoorSlideOpenR` 时 DoorRoot AI `Wait→Open`；约 1 秒后回 `Wait`（原生 `Open` 也是短暂状态，不能据此判失败）；关门 `Wait→Close→Wait`。AI 字段：`+0x18/+0x20` 子状态位，`+0xb0/+0xc8/+0xd0` 每次 Open 新指针，`+0xe8` 在 Wait 为 `0x4307000043070000`（两个 `135.0f` = `CloseWaitFrame`），`+0xf0=-1.0f`。Actor data 的 `AttClient Door_Open`（Action Open，Angle/AreaBox）证实由玩家动作触发。
+**对照实验**　`A_AI_CHANGE_CHILD(DoorRoot, "Open", NULL)`（含零参数缓冲）只产生 `Wait→Open→Wait` 与 `+0x18/+0x20` 改变；`+0xb0/+0xc8/+0xd0/+0xe8/+0xf0` 未出现，actor 矩阵/刚体位置不变（`1845.13,223.27,956.47`）。结论：裸切 AI child 不等于原生开门，`SAVAGEWIND_COOP_DOORAI` 保持默认关闭；见 `docs/coop-door-reverse-engineering.md`。
+**实现（DOORSLIDE）**　`runtime/coop/doors.inc` 对远端 avatar 的 `Door*` AS 找 3m 内门；仅同步滑动门（`Slide` AS / `Sheiker` 名）：`play_anim("Slide")` + 通过 `actor+0x190` → body `+0x78` → wrapper `+0x18` 取刚体，沿局部 X 轴归一化后平移 1.5m（`A_RB_MOVE_KEYFRAMED`），3.5s 后恢复刚体矩阵并播 `Close_Slide`。推/拉/双开门暂不做（避免再次仅动画假同步）；`SAVAGEWIND_COOP_DOORS=0` 可整体关闭，默认开启滑动门同步。
+**验证**　单机自动测试（`SAVAGEWIND_COOP_DOORAI_TEST=1`）走完整 `doors_open`/`doors_frame`：刚体位置 `(1845.13,223.27,956.47)` → `(1846.52,223.27,955.96)`（≈1.5m），关闭后逐步恢复原值；actor 矩阵不变（网格动画驱动，碰撞由刚体移动）。最终构建 exe SHA-256 `11fa606ea49b03e1cb0d1e87...`、zip SHA-256 `45bcf7c083ecc1f90953074d...`，17 模式测试 PASS，已安装本机；探针生产默认关闭。
+**未测边界**　尚无双人实机走门验证；镜外推/推拉门/双开门未实现；真实 AttClient/Action 触发链仍需继续逆向（当前为看+碰撞体移动实现）。工作记录已提交：`docs/coop-door-reverse-engineering.md`、本文件、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

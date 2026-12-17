@@ -11,13 +11,23 @@
 #define DOOR_NEAR_M 3.0f
 #define DOOR_OPEN_NS 3500000000ull
 #define DOOR_MAX 4
-static struct { uint64_t actor; unsigned id; uint64_t close_ns; char close_as[16]; } doors[DOOR_MAX];
+static struct {
+    uint64_t actor, rb;
+    unsigned id;
+    uint64_t close_ns;
+    char close_as[16];
+    float orig[12];
+    bool shifted;
+} doors[DOOR_MAX];
 // (2026-12-17, DOORSTATE) Off by default: this is animation-only (the door's AI and collision stay local), so the
 // remote side can look open while its real door is still closed and the local player cannot pass or gets stuck inside.
 // A real state sync needs the door AI/collision, not play_anim. SAVAGEWIND_COOP_DOORS=1 brings the old look back.
+// (DOORSLIDE, 2026-12-17) Default ON for sliding TwnObj_*Door* doors: the look AS plus a keyframed move of the door's
+// own rigid body 0.9 m sideways (measured: both visual and collision body really move; the collision stays local otherwise).
+// SAVAGEWIND_COOP_DOORS=0 turns all door sync off.
 static bool doors_on(void) {
     static int c_ = -1;
-    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORS") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS"), "1");
+    if (c_ < 0) c_ = !(getenv("SAVAGEWIND_COOP_DOORS") && !strcmp(getenv("SAVAGEWIND_COOP_DOORS"), "0"));
     return c_;
 }
 static bool door_name(const char *n) { return !strncmp(n, "TwnObj_", 7) && strstr(n, "Door"); }
@@ -124,22 +134,156 @@ static int door_ai_find(uint64_t actor, uint64_t *out, int max) {
 #undef DOOR_AI_TRY
     return n;
 }
+// The DoorRoot AI is the candidate whose children include Wait / Open / Close (only that one is touched).
+static bool door_ai_is_door(Cpu *c, uint64_t ai) {
+    return door_ai_is_child(c, ai, "Wait") || door_ai_is_child(c, ai, "Open") || door_ai_is_child(c, ai, "Close");
+}
+static uint64_t door_ai_pick(Cpu *c, uint64_t actor) {
+    uint64_t ais[16];
+    int n = door_ai_find(actor, ais, 16);
+    for (int i = 0; i < n; i++)
+        if (door_ai_is_door(c, ais[i])) return ais[i];
+    return 0;
+}
 // Make the game's own door AI play its Open child (animation + collision + auto close). False if no door AI was found.
 static bool door_ai_open(Cpu *c, uint64_t actor, bool verbose) {
-    uint64_t ais[8];
-    int n = door_ai_find(actor, ais, 8);
+    uint64_t ais[16];
+    int n = door_ai_find(actor, ais, 16);
     bool ok = false;
     for (int i = 0; i < n; i++) {
+        bool cand = door_ai_is_door(c, ais[i]);
+        if (verbose) LOG("[coop] doors: candidate %d/%d vt %llx door=%d\n", i, n, (unsigned long long)LD64(ais[i]), cand);
+        if (!cand) continue;
         bool was = door_ai_is_child(c, ais[i], "Open");
         if (!was) door_ai_change(c, ais[i], "Open");
         bool now = door_ai_is_child(c, ais[i], "Open");
-        if (verbose || now)
-            LOG("[coop] doors: door AI %d/%d vt %llx Open %d -> %d\n", i, n, (unsigned long long)LD64(ais[i]), was, now);
-        if (now) ok = true;
+        LOG("[coop] doors: door AI %d/%d vt %llx Open %d -> %d\n", i, n, (unsigned long long)LD64(ais[i]), was, now);
+        if (now || was) ok = true;
     }
     return ok;
 }
+// (DOORPROBE, SAVAGEWIND_COOP_DOORPROBE=1) read-only engine probe: while the local Link opens a door, log the local
+// Door* AS, each nearby DoorRoot AI child transition (Open/Close/Wait) and every qword that changes in the AI object
+// (first 0x180 bytes). This captures the real trigger chain (action params / flags / state) without changing the game.
+static bool door_probe_on(void) {
+    static int c_ = -1;
+    // Production default OFF; SAVAGEWIND_COOP_DOORPROBE=1 enables the read-only probe in test builds.
+    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORPROBE") && !strcmp(getenv("SAVAGEWIND_COOP_DOORPROBE"), "1");
+    return c_;
+}
+struct DoorProbeSeen { uint64_t a; char name[48]; float d; };
+static struct { struct DoorProbeSeen s[16]; int n; float p[3]; } dp_seen;
+static void dp_seen_cb(Cpu *c, uint64_t a, const char *name, void *ctx) {
+    (void)c, (void)ctx;
+    if (dp_seen.n >= 16) return;
+    float q[3];
+    float d = actor_dist(a, dp_seen.p, q);
+    if (d > 25.0f) return;
+    dp_seen.s[dp_seen.n].a = a, dp_seen.s[dp_seen.n].d = d;
+    snprintf(dp_seen.s[dp_seen.n].name, sizeof dp_seen.s[dp_seen.n].name, "%s", name);
+    dp_seen.n++;
+}
+struct DoorProbeState { uint64_t actor, ai, body; char name[48]; int state, frames; uint64_t snap[48]; bool snap_ok; float last_mtx[3], last_bpos[3]; int mtx_ok; };
+static struct DoorProbeState door_pr[16];
+static int door_pr_n;
+static void door_probe_frame(Cpu *c) {
+    if (!door_probe_on() || !player_info_ptr() || spawn_hold()) return;
+    uint64_t now = plat_now_ns();
+    uint64_t pi = player_info_ptr();
+    uint64_t pa = in_guest(pi) && in_guest(pi + 0x60) ? LD64(pi + 0x60) : 0;
+    char as[32] = "";
+    if (in_guest(pa)) as_name_slot(c, pa, 0, as, sizeof as);
+    static char last_as[32];
+    if (strcmp(as, last_as) == 0) { /* same */ }
+    else if (!strncmp(as, "Door", 4)) LOG("[coop] doors: PROBE local AS -> %s\n", as);
+    else if (!strncmp(last_as, "Door", 4)) LOG("[coop] doors: PROBE local AS %s -> %s\n", last_as, as[0] ? as : "(none)");
+    snprintf(last_as, sizeof last_as, "%s", as);
+    static uint64_t scan_ns;
+    if (now >= scan_ns) {
+        scan_ns = now + 500000000ull;
+        player_pos(dp_seen.p);
+        dp_seen.n = 0;
+        walk_actors(c, door_name, dp_seen_cb, NULL);
+        for (int i = 0; i < door_pr_n; i++) {
+            bool seen = false;
+            for (int k = 0; k < dp_seen.n; k++) if (dp_seen.s[k].a == door_pr[i].actor) seen = true;
+            if (!seen) { LOG("[coop] doors: PROBE untrack %s\n", door_pr[i].name); door_pr[i--] = door_pr[--door_pr_n]; }
+        }
+        for (int k = 0; k < dp_seen.n; k++) {
+            bool have = false;
+            for (int i = 0; i < door_pr_n; i++) if (door_pr[i].actor == dp_seen.s[k].a) have = true;
+            if (have || door_pr_n >= 16) continue;
+            struct DoorProbeState *d = &door_pr[door_pr_n++];
+            memset(d, 0, sizeof *d);
+            d->actor = dp_seen.s[k].a, d->ai = door_ai_pick(c, d->actor), d->state = -1;
+            d->body = enemy_body(d->actor);
+            snprintf(d->name, sizeof d->name, "%s", dp_seen.s[k].name);
+            LOG("[coop] doors: PROBE track %s dist=%.1f actor=%llx ai=%llx body=%llx\n", d->name, dp_seen.s[k].d,
+                (unsigned long long)d->actor, (unsigned long long)d->ai, (unsigned long long)d->body);
+        }
+    }
+    for (int i = 0; i < door_pr_n; i++) {
+        if (!door_pr[i].ai || !in_guest(door_pr[i].ai)) continue;
+        int st = door_ai_is_child(c, door_pr[i].ai, "Open") ? 1 :
+                 door_ai_is_child(c, door_pr[i].ai, "Close") ? 2 :
+                 door_ai_is_child(c, door_pr[i].ai, "Wait") ? 3 : 0;
+        if (st != door_pr[i].state) {
+            LOG("[coop] doors: PROBE %s actor=%llx ai=%llx AI state %d -> %d (%s) localAS=%s\n", door_pr[i].name,
+                (unsigned long long)door_pr[i].actor, (unsigned long long)door_pr[i].ai, door_pr[i].state, st,
+                st == 1 ? "Open" : st == 2 ? "Close" : st == 3 ? "Wait" : "other", as[0] ? as : "-");
+            door_pr[i].state = st;
+            uint64_t snap[48];
+            for (uint32_t o = 0; o < 48; o++) snap[o] = LD64(door_pr[i].ai + o * 8);
+            if (door_pr[i].snap_ok) {
+                for (uint32_t o = 0; o < 48; o++)
+                    if (snap[o] != door_pr[i].snap[o])
+                        LOG("[coop] doors: PROBE %s ai+0x%x: %llx -> %llx\n", door_pr[i].name, o * 8,
+                            (unsigned long long)door_pr[i].snap[o], (unsigned long long)snap[o]);
+            }
+            memcpy(door_pr[i].snap, snap, sizeof snap);
+            door_pr[i].snap_ok = true;
+        }
+        // (DOORPROBE) actor matrix and rigid-body position: shows when the door (and its collision body) really moves.
+        if (door_pr[i].body && in_guest(door_pr[i].body)) {
+            float mtx[3] = {LDF32(door_pr[i].actor + ACTOR_MTX + 12), LDF32(door_pr[i].actor + ACTOR_MTX + 28),
+                            LDF32(door_pr[i].actor + ACTOR_MTX + 44)};
+            float bp[3] = {LDF32(door_pr[i].body + 0x1a0), LDF32(door_pr[i].body + 0x1a4), LDF32(door_pr[i].body + 0x1a8)};
+            bool moved = !door_pr[i].mtx_ok;
+            for (int k = 0; k < 3 && !moved; k++)
+                if (fabsf(mtx[k] - door_pr[i].last_mtx[k]) > 0.02f || fabsf(bp[k] - door_pr[i].last_bpos[k]) > 0.02f) moved = true;
+            if (moved) {
+                LOG("[coop] doors: PROBE %s actor %.2f %.2f %.2f body %.2f %.2f %.2f\n", door_pr[i].name, mtx[0], mtx[1],
+                    mtx[2], bp[0], bp[1], bp[2]);
+                memcpy(door_pr[i].last_mtx, mtx, sizeof mtx), memcpy(door_pr[i].last_bpos, bp, sizeof bp);
+                door_pr[i].mtx_ok = 1;
+            }
+        }
+    }
+}
+// (DOORSLIDE experiment) the door's main rigid-body wrapper (havok body at actor+0x190 -> +0x78, wrapper +0x18) and
+// a keyframed shift of that body along the door actor's local X axis (same direction the door AS slides the mesh).
+static uint64_t door_body_rb(uint64_t actor) {
+    if (!in_guest(actor) || !in_guest(actor + 0x200)) return 0;
+    uint64_t pi = LD64(actor + 0x190), body = in_guest(pi) ? LD64(pi + 0x78) : 0;
+    if (in_guest(body) && LD64(body) == RIGID_BODY_VT) {
+        uint64_t rb = LD64(body + 0x18);
+        if (in_guest(rb) && LD64(rb + 0x78) == body) return rb;
+    }
+    body = enemy_body(actor);
+    if (in_guest(body) && LD64(body) == RIGID_BODY_VT) {
+        uint64_t rb = LD64(body + 0x18);
+        if (in_guest(rb) && LD64(rb + 0x78) == body) return rb;
+    }
+    return 0;
+}
+static void door_body_shift(const float base[12], float shift, float out[12]) {
+    memcpy(out, base, 48);
+    for (int r = 0; r < 3; r++) out[r * 4 + 3] += base[r * 4] * shift;  // local X column in the 3x4 matrix
+}
+
 // (diagnostic, SAVAGEWIND_COOP_DOORAI_TEST=1) open the nearest door once and follow the game's AI/AS after it.
+static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now);
+static void doors_frame(Cpu *c, uint64_t avatar_actor);
 static void door_ai_test_frame(Cpu *c) {
     static int on = -1, phase;
     static uint64_t door, t0;
@@ -162,6 +306,10 @@ static void door_ai_test_frame(Cpu *c) {
         LOG("[coop] doors: DOORAI TEST found %s %.1f m\n", f.name, sqrtf(f.best));
         bool ok = door_ai_open(c, f.a, true);
         LOG("[coop] doors: DOORAI TEST result=%s\n", ok ? "OPENED" : "FAILED");
+        // (DOORSLIDE) exercise the real doors_open path from the door's own position and close it at +4 s via doors_frame.
+        float dp[3] = {LDF32(f.a + ACTOR_MTX + 12), LDF32(f.a + ACTOR_MTX + 28), LDF32(f.a + ACTOR_MTX + 44)};
+        LOG("[coop] doors: DOORSLIDE TEST doors_open at door\n");
+        doors_open(c, dp, "DoorSlideOpenR", now);
         door = f.a, t0 = now, phase = 1;
         return;
     }
@@ -173,6 +321,10 @@ static void door_ai_test_frame(Cpu *c) {
             (unsigned long long)(now - t0) / 1000000000ull, n, (unsigned long long)(n ? LD64(ais[0]) : 0),
             n ? door_ai_is_child(c, ais[0], "Open") : -1, n ? door_ai_is_child(c, ais[0], "Close") : -1,
             n ? door_ai_is_child(c, ais[0], "Wait") : -1);
+        if (phase == 6) {
+            doors_frame(c, 0);  // close timer + rigid body restore
+            LOG("[coop] doors: DOORSLIDE TEST close via doors_frame\n");
+        }
         phase++;
     }
 }
@@ -186,9 +338,13 @@ static void doors_frame(Cpu *c, uint64_t avatar_actor) {
             if (!doors[i].actor || now < doors[i].close_ns) continue;
             struct DoorFind live = {{0, 0, 0}, 0, doors[i].actor, ""};  // (still a live door actor? walk_actors checks)
             walk_actors(c, door_name, door_alive, &live);
+            if (doors[i].shifted && doors[i].rb && in_guest(doors[i].rb)) {
+                wp_move_keyframed(c, doors[i].rb, doors[i].orig);  // restore the door's rigid body (collision) first
+                doors[i].shifted = false;
+            }
             if (live.best > 0 && LD32(doors[i].actor + PROC_ID) == doors[i].id) play_anim(c, doors[i].actor, doors[i].close_as, 0);
-            LOG("[coop] doors: closed again (%s)\n", doors[i].close_as);
-            doors[i].actor = 0;
+            LOG("[coop] doors: closed again (%s, body restored)\n", doors[i].close_as);
+            doors[i].actor = 0, doors[i].rb = 0;
         }
     if (!avatar_actor || !in_guest(avatar_actor)) return;
     const char *as = as_layer_name(as_layer_rec(avatar_actor, 0, 0));
@@ -228,19 +384,39 @@ static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now) 
             return;
         }
     }
-    const char *open, *close;
     bool right = as[strlen(as) - 1] == 'R';
-    if (strstr(f.name, "Double") || strstr(as, "Double")) open = "In", close = "InClose";
-    else if (strstr(as, "Slide") || strstr(f.name, "Sheiker")) open = "Slide", close = "Close_Slide";
-    else if (strstr(as, "Pull")) open = right ? "Pull_R" : "Pull_L", close = right ? "Close_R" : "Close_L";
-    else open = right ? "Push_R" : "Push_L", close = right ? "Close_R" : "Close_L";
+    // (DOORSLIDE) Only sliding doors are synced: the look AS slides the model, and the door's keyframed rigid body (its
+    // collision) is moved sideways by the same amount and restored when the timer says close. Push/pull/gatefold doors
+    // are NOT animation-only synced (that left their real collision closed); they stay local until handled the same way.
+    if (!(strstr(as, "Slide") || strstr(f.name, "Sheiker"))) {
+        LOG("[coop] doors: %s (%s) is not a sliding door: left local for now\n", f.name, as);
+        return;
+    }
+    uint64_t rb = door_body_rb(f.a);
+    if (!rb) {
+        LOG("[coop] doors: %s has no rigid body found: left local (no look-only sync)\n", f.name);
+        return;
+    }
+    const char *open = "Slide", *close = "Close_Slide";
+    float base[12], moved[12];
+    memcpy(base, (const void *)(uintptr_t)(f.a + ACTOR_MTX), sizeof base);
+    float ax = base[0], ay = base[4], az = base[8];  // local X column (the sliding direction)
+    float al = sqrtf(ax * ax + ay * ay + az * az);
+    if (al < 1e-4f) ax = 1, ay = 0, az = 0, al = 1;
+    float shift = (right ? 1.0f : -1.0f) * 1.5f;  // unit direction x 1.5 m: clears a ~1 m doorway
+    float dx = ax / al * shift, dy = ay / al * shift, dz = az / al * shift;
+    memcpy(moved, base, sizeof moved);
+    moved[3] += dx, moved[7] += dy, moved[11] += dz;
     int k = 0;
     while (k < DOOR_MAX && doors[k].actor) k++;
     if (k == DOOR_MAX) k = 0;
     play_anim(c, f.a, open, 0);
-    doors[k].actor = f.a, doors[k].id = LD32(f.a + PROC_ID), doors[k].close_ns = now + DOOR_OPEN_NS;
+    wp_move_keyframed(c, rb, moved);
+    doors[k].actor = f.a, doors[k].rb = rb, doors[k].id = LD32(f.a + PROC_ID), doors[k].close_ns = now + DOOR_OPEN_NS;
+    memcpy(doors[k].orig, base, sizeof base);
+    doors[k].shifted = true;
     snprintf(doors[k].close_as, sizeof doors[k].close_as, "%s", close);
-    LOG("[coop] doors: the other player plays %s: %s opens here (%s, %.1f m)\n", as, f.name, open, sqrtf(f.best));
+    LOG("[coop] doors: the other player plays %s: %s opens here (%s + body shift %.2f m, %.1f m away)\n", as, f.name, open, shift, sqrtf(f.best));
 }
 // (dev) `coop door <AS>`: on the game thread (doors_dev_frame from rt_coop_game_frame via the pending flag)
 static struct { volatile int pending; char as[32]; } door_dev;
