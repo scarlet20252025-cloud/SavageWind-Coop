@@ -759,7 +759,10 @@ static void sk_frame(Cpu *c) {
     coop_net_view(-1);
     bool appeared = (players & ~players_was) || (inw & ~inworld_was);
     uint64_t now = plat_now_ns();
-    if (sk_n && (appeared || (sk_send_i < 0 && inw && now >= resend_ns))) {
+    // (SKHOST) Only the host replays the session kill list: every kill already reaches the host as a reliable EV_WORLD
+    // at death (and is relayed); guests re-sending the whole list every 15 s flooded reliable queues in 3-4 player
+    // rooms and duplicated every kill.
+    if (coop_net_is_host() && sk_n && (appeared || (sk_send_i < 0 && inw && now >= resend_ns))) {
         sk_send_i = 0;
         resend_ns = now + 15000000000ull;
         LOG("[coop] session kills: %s (players %x -> %x, in-world %x -> %x): sending our %d kills\n",
