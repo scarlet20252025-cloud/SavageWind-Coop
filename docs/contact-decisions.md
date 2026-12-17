@@ -214,6 +214,9 @@
 2. `drops.inc` 拾取冲突（pouch/wallet diff、race、give-back）应统一成“拾取锁定/事务”，不要按名字或 3 秒环形表分别判定（卢比钱包检测就是一例）；
 3. `enemyrag`/`enemyweapon` 交接时把 `lo_hold/lo_new/lo_ground/rag_slots` 作为原子状态在 owner 切换时统一清理/交接，并配纯函数单测（如 `owner_vote`）；
 4. 任何 session 状态（KILLS-REJOIN、RECON、TBox 掉落）都用“权威日志+对端重放/去重”模式，而非每个现象各加一个特例。
+## 35 TBox 掉落筛选纯函数单测（2026-12-18 00:55）
+
+新增 `tests/test_coop_crate.c`，直接包含 `runtime/coop/crate_sync.inc` 验证：木箱 `Kibako_*` 保持仅在 breaker（share=true）开 loot watch；`TBox_*` 在 breaker 与 receiver（share=false 去重）都开启；`fast=false` 关闭；`Obj_Rupee_*`/`Item_Rupee`/`Weapon_*` 能通过 `crate_item` 过滤。运行 `build/test_coop_crate.exe` 通过（exit 0）。这是按官方 v0.6.8 的纯函数/合成测试方式为 TBOXDROP 增加的可证伪检查。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
