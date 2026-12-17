@@ -182,6 +182,14 @@
 ## 28 共同崩溃点 swgame.dll+c276336 的反汇编核查（2026-12-18 00:34）
 
 用 capstone 反汇编 RVA 0xc276336（文件偏移 0xc275736）附近：`mov rax,[rcx]; lea rdx,[rsi+0x89a52c]; mov [rax],rdx`，即把 `[rcx]` 当作指针写入一个 vtable/函数表指针；崩溃时 `[rcx]==0`（write at 0）。同一偏移既出现在 Linkle 卓拉服（Dm_CoopM_Armor_002_Head/Upper）崩溃，也出现在 Lynel ewloose/owner 切回本机后的崩溃（最后日志 `its weapon no longer carried (we run it now)`），说明两者都触发同一个游戏对象内部的空指针/未初始化指针写入，不能仅凭日志顺序归因到某一模型/武器调用。下一步需要捕获崩溃时 host 寄存器（rcx 来源）或按调用栈把该游戏函数映射到 guest 符号/增加参数校验；在未确认前不继续凭直觉改 LOOKCRASH/LYNELSTABLE。
+## 29 官方 v0.6.8 更新方法论学习（2026-12-18 00:34）
+
+官方 v0.6.8（#133 Guardian/Stal hand-over fix）值得借鉴的做法：
+1. **一个锁贯穿所有交接分支**：新增 `stal_lock`（Guardian 瞄准/Stal 解体）后，在 distance vote（enemy_pick_guest 的 `!locked`）、NOTICE、AGGRO、ALERTSWAP、FIGHTSWAP、LOSTFIGHT、LOOKOUT、CAMPMATES 的每个会改 owner 的分支上统一加 `!stal_lock`，避免某条路径绕过锁造成战斗中换手；本地合并后已核对这些 `!stal_lock` 均存在。
+2. **辅助逻辑抽成可测纯函数**：`guardlock_active()` 只读 `beam_guardian_aiming(hash)` 与名字/env；新增 `tests/test_coop_guardian.c` 用合成 actor/内存桩直接 #include `beams.inc` 验证“激光中锁定 → AIM_END 后短暂保留 → 发射释放 / 取消超时释放 / 塔炮清理”。这比只看日志/实机快照更可证伪；我们本地因 beam recovery 语义差异尚未让该测试通过（§26），但测试结构值得采用。
+3. **改动单一、文档明确验证边界**：CHANGELOG 把修复、issue 号、作者、协议兼容性（同 protocol 127 可连接但双方应更新）和“未在真机测试”分开写；配置都有 `SAVAGEWIND_COOP_*=0` 关闭开关。
+4. **不扩大改动面**：修 Guardian/Stal 时顺手修正了跟随副本的 beam 生命周期（copysrc），但未改消息布局/协议；macOS 作为独立实验目标加 CI 与单独文档，不混入主路径假设。
+后续本地修复应尽量按此模式：先用最小纯函数/合成测试复现，再在唯一锁/条件处改动，并明确回滚开关与未测项。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
