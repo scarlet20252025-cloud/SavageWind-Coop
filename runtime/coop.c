@@ -735,6 +735,7 @@ void rt_coop_game_frame(void) {
     Cpu *gc = kernel_current_cpu();
     bool active = gc && coop_net_on() && code_matches();
     liveworld_frame(gc);  // (LIVEWORLD: the world keeps running in menus, co-op, setting)
+    if (gc) door_ai_test_frame(gc);  // (dev, SAVEWIND_COOP_DOORAI_TEST=1: native door AI probe, runs before any co-op session)
     if (active) lookvoice_pause_frame();  // (LVPAUSE, #116: the partner's look voice stops while a menu is open here)
     if (!active) __atomic_store_n(&lightning_mode, LIGHTNING_NATIVE, __ATOMIC_RELEASE);
     if (!active) hostsave_idle(gc);  // (118, HOSTSAVE: a SaveProhibition we set is cleared when co-op stops)

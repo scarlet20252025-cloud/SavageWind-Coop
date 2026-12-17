@@ -88,6 +88,13 @@
 **验证**　2026-12-17 14:14 完整构建 exit 0；exe SHA-256 `b7db6baca1d3a8b07c9e907cf8476a510b1fc62a7ba9c7f6d1977e7b01a922a7`；zip SHA-256 `96333dff1c0866608c61171370fde657f6f0bae13b4cca9d5b90372a78668222`（0.6.7，protocol 127）；17 模式全 PASS；已覆盖本机 Co-op（保留 play/local）。
 **未测**　该崩溃路径为单机日志 + 代码推断，未在双端重现（需 host 做“地图箭头传送到 stale 队友 + 队友同时放置遥控炸弹”）；朋友端需更新到包含 3721213 的同一构建；真正的房门状态同步仍未实现（仅禁用动画假同步避免堵门/困人）。
 
+## 11 房门原生 AI 同步（DOORAI，2026-12-17，基于 459784c）
+
+**证据（actor data + 真机测试）**　`TwnObj_Village_SheikerDoor_A_01.sbactorpack` 的 `Actor/AIProgram/SlideDoor.baiprog`（AAMP XML）为 Root(`BasicStatusRoot`) → `DoorRoot`，子节点 `Close` / `Open` / `Wait`；`SInst` 有以下字段：`Open_L_AS`/`Open_R_AS` = `Slide`，`Close_L_AS`/`Close_R_AS` = `Close_Slide`，`CloseWaitFrame` = 135，`IsCheckBack` = true。运行时在 Kakariko 存档（13.9 m 内 `TwnObj_Village_SheikerDoor_A_01`）扫描 `actor+0x558` 控制块，DoorRoot AI 对象满足 `LD64(obj+8)==actor`，且在 `+0x50/+0x60/+0x70/+0x80` 有四个 AS 名称字符串指针（`Slide`/`Close_Slide`）；另有一个动作实例在 `+0x88/+0x98/+0xa8/+0xb8` 保存同样的字符串副本，**不是** AI，不能对其调用 `A_AI_CHANGE_CHILD`。对 DoorRoot AI 调用 `A_AI_CHANGE_CHILD(ai, "Open", 0)` 后 `A_AI_IS_CHILD` 立刻报告 `Wait 1 -> 0, Open 0 -> 1`，门 AI 自己进入打开动作（动画、碰撞、135 帧自动关闭全部由原游戏 AI 驱动，不再依赖 `play_anim` 假同步）。测试日志：`[coop] doors: DOORAI TEST found TwnObj_Village_SheikerDoor_A_01 13.9 m`、`[coop] doors: door AI 0/8 vt 7001c501c8 Open 0 -> 1`、`[coop] doors: DOORAI TEST result=OPENED`。
+**实现**　`runtime/coop/doors.inc`：`door_ai_on()` 默认开启（`SAVAGEWIND_COOP_DOORAI=0` 可关）；`door_ai_find` 从 `actor+0x558` 递归扫描（深度与 water.inc `wp_find_ai` 相同），用 `LD64(obj+8)==actor` 与四个 AS 字符串字段识别 DoorRoot AI（去重）；`door_ai_open` 用 `A_AI_CHANGE_CHILD(ai, "Open", NULL)` 并核对 `A_AI_IS_CHILD(Open)`；`doors_open` 在收到远端 Door* AS 时先走原生 AI 路径，找不到 AI 才看 `SAVAGEWIND_COOP_DOORS=1` 的旧动画路径（默认关闭，不再伪造开门）。旧版固定 3.5 s 关动画计时器只属于旧路径，不再用于原生 AI 门（由 AI 的 `CloseWaitFrame` 自动关）。
+**验证**　2026-12-17 16:21 构建 `Co-op/build_coop.sh` exit 0；exe SHA-256 `41b803ae8ebe660bd305f7e4fe40beb0a4c6a3c915e0d5b70ae8728c0000ad20`，zip SHA-256 `7b8cc0c4aecfffc2ed26cf8c97af93f8cab95ba4b688bddf773fb5e5c64d5a98`；`tests/test_coop_net.c` 17 模式全 PASS；真机（单人存档+`SAVAGEWIND_COOP_DOORAI_TEST=1`）DoorRoot AI child 从 Wait 切到 Open 并结果 `OPENED`；门自动关闭与推/拉/双开门布局未逐类实测（识别依赖同款 DoorRoot AI 的 `+0x50..+0x80` AS 字段；找不到则不做同步，不会假开或卡死）。
+**未测/边界**　双端联机实机未复测；如果某类门（Hateno 推拉门、GatefoldDoor 双开门）使用不同 AI 类/字段布局，当前会安全地不触发（`no door AI found`），需再按其 actorpack/AI 对象布局扩展；旧的 `SAVAGEWIND_COOP_DOORAI_TEST` 诊断入口保留，用于在新场景验证。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
