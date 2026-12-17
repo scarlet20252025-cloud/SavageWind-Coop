@@ -866,7 +866,11 @@ static void farbrk_frame(Cpu *c, uint64_t now, const float me[3], bool together)
             }
             float dm = dist3(w->pos, me);
             bool by_us = gone_n == 1 && dm < FB_HIT_M;
-            bool unhurt = farbrk_hit_on() && w->life_at && !w->hit && !by_us;
+            // (MINERALFIX, 2026-12-17) A breakable whose life address could not be read (some ores) used to count as
+            // "broken" whenever it vanished during an unload/reload near our Link; the event then left all other
+            // copies life 0 and unbreakable. Without a life reading, require the vanish to be right by our Link
+            // (by_us) or the game's own gone flag.
+            bool unhurt = farbrk_hit_on() && !w->hit && !by_us && (!w->life_at || w->life_at != 0);
             // (GONE, split test 2026-12-03: 2 boxes our player broke read "life untouched", and their loot was not
             // shared) Its game flag on (gone.inc) is a break for sure.
             if (unhurt && gone_flag_on(w->name, w->hash)) unhurt = false;

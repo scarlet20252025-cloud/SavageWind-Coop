@@ -137,6 +137,13 @@
 **修改**　`enemies_frame.inc::enemy_death_share` 不再因旗标缺失而放弃广播（仍调用 `sk_record` 且发 EV_WORLD）；`gate.inc` 的 `MainField_Enemy_*` 处理在 `gdt_get_bool(w.flag) < 0` 时按 hash 查找本地敌人并 `fardead_add`，`enemies_frame` 的 fardead/sk_dead 击杀条件接受 `fdval < 0`（没有 game flag 时用 SESSIONKILLS 的 hash 记忆）。有正常 revival flag 的敌人行为不变。构建 exe SHA-256 `e98ef50982219b7b618242e7c7f5bf9dbbd6e6d089b7f2b4e8ff791810f655a8`，已热替换本机（旧进程需重启）。
 **未覆盖/边界**　击杀掉落物对晚到/远距玩家仍未补发（掉落物只在击杀方创建并发送给附近对象；需要单独处理 late-join 掉落对账）；未做多人实机复测；需重启新 exe 并让双方用同一构建后复测“远处队友到来是否仍见大怪/KILL 是否按 hash 生效”。
 
+## 18 矿石可见但全部打不掉（MINERALFIX，2026-12-17 21:40）
+
+**现象**　用户截图：一片未挖过的矿石（Obj_Mineral_C_01 发光矿）所有玩家都看得到，但无人能挖/打不动。
+**证据/原因**　 的 FARBREAK 监测在 breakable 的 life 地址读不到（brk_life_addr=0，部分矿石）时， 条件要求 life_at 非零，于是对象因卸载/重载消失就被当作“被破坏”广播（日志 ）；接收端对远端 break 的  会写入 life 0（），随后 1.5s 清理失败/重载回来的副本保留 life 0，于是模型仍可见但所有伤害无效。日志可见多组  与 。
+**修改**　 的  将  也算作“未受伤”（只有紧贴本机 Link 的消失 by_us 或 game gone 旗标才算破坏），无 life 地址的矿石卸载/重载不再误发 break 事件。构建 exit 0；exe SHA-256 ，已热替换本机（旧进程需重启）。
+**边界**　未做多人实机复测；已出现 life 0 的旧矿石副本需重载/重开恢复；真正被挖的矿石仍走 by_us/gone 旗标/farbreak 事件路径。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
