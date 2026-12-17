@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · 过场与四人同步/掉落收尾
+- story 重试/队列/ACK、四人敌包/对象包槽位公平、同区远距掉落 far 队列、wildlife 多 guest 接入、TBox 掉落 host 单源（详见 docs/contact-decisions §44–§50）。
+- 最新构建 exe 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e；17 模式 + test_coop_crate 通过；未实机验证。
+
 ## 2026-12-18 · TBOXDROP 与知识迁移
 - 破箱卢比按“箱子破坏+掉落物”修复：obj_breakable 纳入 TBox_*，crate_source/crate_watched 支持 TBox，drops.inc 对 Rupee 使用钱包基线判定拾取；新增 tests/test_coop_crate.c 通过；exe aa0e6523…（未实机验证，§33）。
 - 将官方 v0.6.8 #133 与本地 Guardian 锁定修复关联，总结统一 owner 锁/授权日志重放等迁移模式（§34）。

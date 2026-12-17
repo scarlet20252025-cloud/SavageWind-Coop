@@ -1,5 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · 过场/四人同步/掉落收尾（commit 7d8bce0 起）
+- STORYRETRY/STORYBURST/STORYACK：story 开场队列满 2s 重试、inbox 队列 4→8 满时淘汰最旧、ACK 1s 重试（§45/§46/§48）。
+- OBJ4P：host 对象包为其他 guest 预留 4 槽并轮转本地对象（§47）；ENEMY4P/FRAG：敌包预留 4 槽、COOP_FRAG_SLOTS 8→32、同区远距掉落进 far 队列（§44）。
+- WILDLIFE4P：wildlife 事件接受任意 world guest，临时切 origin 视图（单 roster/token 限制仍存，§49）。
+- TBOXONE：TBox 掉落共享权收归 host，guest 只做 share=false 去重（§50）。
+- exe 9d3ecfa4…，17 模式 + crate 单测全通过，已装本机；均未实机验证。
+
 ## 2026-12-18 · TBOXDROP / 单测 / 守卫者知识迁移
 - 箱子破坏（TBox_*）纳入 EV_OBJ_GONE + loot_watch/drop 管线，Rupee 掉落用钱包差额判定拾取；新增 tests/test_coop_crate.c（通过）；exe aa0e6523…（未实机验证），§33。
 - 关联既有 Guardian 锁定修复与官方 v0.6.8 #133，归纳“单一权威锁贯穿所有交接分支”的知识迁移方向（§34）；RUPEE_SHARE 钱包捷径默认关闭 opt-in（§32）。
