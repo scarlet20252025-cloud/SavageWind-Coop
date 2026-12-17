@@ -3734,12 +3734,7 @@ static bool headfix(Cpu *c, uint64_t pup, float out[12]) {
 static void armor_frame(Cpu *c, const CoopState *rs, bool have) {
     static int on = -1;
     if (on < 0) on = look_on("SAVAGEWIND_COOP_ARMOR");
-    // (LOOKCRASH, 2026-12-17) Linkle/Zelda-style mod looks crashed the game in model setup when their extra-avatar
-    // Armor_002 (Zora) head/upper puppets were spawned (write at 0, swgame+c276336). Keep mod-look avatars on their
-    // body model (no armor puppets) unless SAVAGEWIND_COOP_LOOKARMOR=1 explicitly asks for them.
-    static int lookarmor_c = -1;
-    bool skip_mod_armor = avatar.look > 0 && !env_on("SAVAGEWIND_COOP_LOOKARMOR", &lookarmor_c);
-    bool av = avatar.actor && avatar_alive() && !armor_boss_fight() && !skip_mod_armor, changed = false;
+    bool av = avatar.actor && avatar_alive() && !armor_boss_fight(), changed = false;
     for (int i = 0; i < COOP_ARMOR_SLOTS; i++) {
         struct Pup *p = &armor_pup[i];
         char want[48] = "";
@@ -3754,7 +3749,11 @@ static void armor_frame(Cpu *c, const CoopState *rs, bool have) {
         }
         p->frames++;
         if (p->frames == 6) armor_resync = true, changed = true;  // (its AS and model are ready by then)
-        if (p->frames == 6) hair_tex_bind(c, p);  // (2026-12-02 coop-hair: the body's hair textures)
+        // (LOOKCRASH, 2026-12-17) Mod-look armor puppets (Dm_CoopM_Armor_002_Head/Upper/Lower) crashed in the game's
+        // texture/model setup when hair_tex_bind loaded the body's Modl/Tex files for the non-head Zora pieces (write
+        // at 0, swgame+c276336). Keep the mod armor puppets, but bind the look textures only on the head piece; the
+        // Upper/Lower puppets use their own armor model's textures. Original Link (look 0) is unchanged.
+        if (p->frames == 6 && !(avatar.look > 0 && i > 0)) hair_tex_bind(c, p);  // (2026-12-02 coop-hair)
         float fixed[12];
         if (i == 0 && p->frames >= 6 && hairbind(c, p)) continue;  // (HAIRBIND: the game places it from the body)
         // (HAIRNECK, coop/ragdoll.inc: the trunk-to-head bones placed by modifiers; the actor matrix stays the body's)

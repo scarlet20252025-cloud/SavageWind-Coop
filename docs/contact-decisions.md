@@ -164,6 +164,9 @@
 **现象/日志** 22:42/22:48/22:56 多次崩溃：日志仍有 `[mods] Linkle`、`co-op look: Linkle`；给模组 look 的额外 avatar 装配卓拉套时出现 `spawn Dm_CoopM_Armor_002_Head` → `Dm_CoopM_Armor_006_Upper`（或 Armor_002_Upper）→ `avatar body hidden under ...` → `access violation: write at 0`，栈 swgame.dll+c276336；读档时也出现 0xC0000409 快速失败。用户复现：林可儿穿卓拉服换装就崩。
 **修改** `avatar.inc::armor_frame` 对 `avatar.look > 0`（Linkle/Zelda 等模组 look）默认跳过全部装甲/head puppet（只保留模组本体的 body 模型），除非 `SAVAGEWIND_COOP_LOOKARMOR=1` 显式开启；避免触发 swgame 模组 look 装甲 puppet 装配崩溃。原版 Link（look=0）不受影响。
 **验证/边界** 构建 exit 0；17 个 test_coop_net 模式全 PASS；新 exe SHA-256 22cdb1407210f9473ae48b90b72cd66f556ebfb3b519c839954c6b3b11e4f20a，已热替换本机（旧进程需重启）。未实机验证模组 look 换装；模组 look 的装甲外观在远端将不显示（安全优先）。
+## 23 LOOKCRASH 改为保留模组装甲外观（LOOKCRASH2，2026-12-18 00:00，未经实机验证）
+
+上一版 §22 直接跳过模组 look 的全部装甲 puppet，用户反对“放弃 Linkle”。改为保留 Dm_CoopM 装甲 Head/Upper/Lower puppet，只跳过非头部装甲的 `hair_tex_bind` 纹理重绑定（假设 Zora Upper/Lower 崩溃发生在加载 body 的 Modl/Tex 文件时）。构建 exit 0，17 模式 PASS，exe SHA-256 a46b9d8162526a33891bc4981e664d2a58e130711ca3039bf9e398902013cfdc，已热替换游戏目录。**注意：这是基于日志的假设修复，尚未本地复现/双端验证；若仍崩请回退 §22 方案或禁用 Linkle 外观。**
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
