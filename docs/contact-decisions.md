@@ -254,6 +254,12 @@
 - **ENEMY4P**：`enemies.inc` owner 投票的 `worlds` 新鲜度 1s→3s；LYNELHOLD 已有 3s/handback 5s；已有 layer1 清理。
 - **DROP4P**：`enemyloot.inc::loot_pair()` 由“恰好 2 人”改为任意 world player（3–4 人房敌人/破坏物掉落才共享）；`crate_item` 补 Armor_/Obj_Heart 但排除 Obj_BreakBox 等；`brk_pend` 溢出不再清空全队列、`BRK_MASS` 6→16；`drop_hold_q` 8→32；`LOOT_WATCH/OWN` 16/32→32/64；`drops.inc` Rupee race 基线修正（不再 w-1 立即误触发；PICKED race 对卢比传 wallet_base）。
 构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 cf7d415432aad34bd9496dadeb3a91886f711568d73b09394c6393831baf7e2d，已装本机；未实机验证。仍待做：4 人敌包 16 条/分片槽、owner 候选窗口/报告选槽、fauna/wildlife/horse 覆盖额外 guest、drop 70m/周期重播、TBox 完整实测。
+## 44 四人敌包预留槽/分片槽/远距掉落入队（2026-12-18 02:28）
+
+- `coop_net.c::build_enemies_for`：multi-world 下 g 已加载/正在跑的本地条目 pass0 预留 4 槽（cap=COOP_ENEMY_MAX-4），使 host 新公告/新 spawn/道路旅客/NPC 有机会进入 guest 的 16 条包（此前 g 自己的条目填满后新公告永远到不了）。
+- `COOP_FRAG_SLOTS` 8→32：四人有 3 个发送者时 1280B 敌包拆两片，8 槽分片重组缓冲易互相顶掉。
+- `drops.inc::drops_ev`：去掉同区 >70m 直接丢弃；同区任意远距的 drop 在超过 DROP_MAKE_M 时进入 `drop_far_q`（fardrop 开），靠近时生成；非武器也适用。
+构建 exit 0，17 模式 ALL_OK，exe SHA-256 5760a5500516fb8c38cc4271c78cad5caf70ff240487199f41b1906749f46808，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -1257,13 +1257,11 @@ static void drops_ev(Cpu *c, uint16_t type, const uint8_t *data, int len) {
     float me[3];
     drop_me(me);
     float d = dist3(me, e.pos);
-    if (e.area != local_area(area, sizeof area) || (!tree && d > DROP_SHARE_M + 10.0f)) {
-        LOG("[coop] drops: the other player dropped %s (id %08x) - not here (%.0f m away%s)\n", e.name, e.id, d,
-            e.area == local_area(area, sizeof area) ? "" : ", another area");
+    if (e.area != local_area(area, sizeof area)) {  // (DROP4P) same-area far drops use the far queue instead of vanish
+        LOG("[coop] drops: the other player dropped %s (id %08x) - another area\n", e.name, e.id);
         return;
     }
-    if ((tree || (fardrop_on() && strncmp(e.name, "Weapon_", 7))) && d > DROP_MAKE_M && drop_far_n < DROP_FAR_MAX &&
-        drop_far_find(e.id) < 0) {
+    if ((tree || fardrop_on()) && d > DROP_MAKE_M && drop_far_n < DROP_FAR_MAX && drop_far_find(e.id) < 0) {
         e.flags &= ~COOP_DROP_F_MOVING;  // (it lies there by the time we come)
         memset(e.vel, 0, sizeof e.vel);
         drop_far_ns[drop_far_n] = now, drop_far_q[drop_far_n++] = e;

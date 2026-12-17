@@ -608,7 +608,7 @@ static volatile bool steam_on;
 #define COOP_FRAG_MAGIC 0x4b435753u  // "SWCK"
 #define COOP_MTU_PAYLOAD 1160        // 16 hdr + 1160 payload + 8 tag = 1184 B UDP (1212 B IPv4)
 #define COOP_MTU_PEERS 16
-#define COOP_FRAG_SLOTS 8
+#define COOP_FRAG_SLOTS 32  // (4P) was 8: 3-4 senders' 2-fragment enemy packets collided in the receive slots
 typedef struct {
     uint32_t magic;
     uint8_t version, part_idx, part_cnt, pad;
@@ -2854,7 +2854,11 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
         if (phase == 0 || phase == 2) {
             if (!pick && phase == 0) continue;
             int pass = phase == 0 ? 0 : 1;
-            for (int i = 0; i < n_local && q->count < COOP_ENEMY_MAX; i++) {
+            // (ENEMY4P) In multi-world rooms leave 4 slots free for host-side entries g has not loaded yet (new spawns,
+            // travellers, host NPCs); otherwise g's 16 slots filled with its own loaded enemies and the new ones never
+            // reached it.
+            int cap = (pick && pass == 0) ? COOP_ENEMY_MAX - 4 : COOP_ENEMY_MAX;
+            for (int i = 0; i < n_local && q->count < cap; i++) {
                 CoopEnemyDamage o = local_enemies[i];
                 if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
                     int ow = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
