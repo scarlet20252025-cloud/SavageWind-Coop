@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · KILLS-REJOIN 与 Guardian 单测差异
+- gate.inc::sk_frame 跟踪其他玩家 IN_WORLD 变化并重发 SESSIONKILLS（另 15s 兜底），修复同 id 重进/读档后仍见已杀怪；17 模式 PASS，exe 65dcb503…。
+- 上游 tests/test_coop_guardian.c 适配桩后断言失败，原因是本地 beam_recovery 发射后锁定语义与上游期望不同，已记录 docs/contact-decisions §26，测试文件恢复；未改本地锁定语义。
+
 ## 2026-12-18 · 合并上游 v0.6.8
 合并 2a406ab（macOS 实验版 #132、Guardian/Stal 交接修复 #133，protocol 127）；冲突保留本地 owner 投票/GuardLock 与 beam replica frame。构建 0.6.8，17 模式测试 PASS；上游 test_coop_guardian.c 因本地 strikes 依赖未能编译，未通过。exe 893bc2b7… 已安装磁盘，运行中进程需重启。详见 contact-decisions §24。
 

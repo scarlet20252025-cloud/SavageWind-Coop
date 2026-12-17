@@ -1,5 +1,11 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · v0.6.8 合并 / KILLS-REJOIN / Guardian 单测差异
+- 合并上游 v0.6.8（2a406ab）：macOS #132、Guardian/Stal 交接 #133，protocol 127；保留本地 owner 投票/GuardLock 与 beam replica hook；构建 0.6.8 成功，17 模式 PASS。
+- KILLS-REJOIN（gate.inc::sk_frame）：跟踪其他玩家 IN_WORLD 0→1 重发 SESSIONKILLS，并 15s 周期兜底；修复同 id 重进/读档/重连后仍看到已杀怪。exe 65dcb503…。
+- Guardian 上游单测 tests/test_coop_guardian.c 临时适配后编译通过，但 `!beam_guardian_aiming` 断言因本地 beam_recovery 发射后锁定语义而失败；文件恢复上游，见 contact-decisions §26。
+- 最新提交 b4a9d83 已推送 origin/main、origin/codex/coop-contact；交付包 `SavageWind-Coop-0.6.8-合并版.zip`。
+
 ## 2026-12-17 23:10 · LYNELSTABLE
 - Lynel 战斗 owner 频繁切换（this side runs ↔ follows）与武器 ewloose 交接：host 端给 2 秒回撤宽限，交接时清 follower loose 指针；构建 exe `6053381f…`，17 模式 PASS，已热替换；未实测 Lynel 血量基准错乱与崩溃复现。详见 contact-decisions §21。
 ## 2026-12-17 21:25 · BIGKILL
