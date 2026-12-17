@@ -170,6 +170,9 @@
 ## 24 合并上游 v0.6.8（2a406ab，2026-12-18 00:19）
 
 合并 upstream/main v0.6.8（macOS 实验版 #132、Guardian/Stal 交接修复 #133，protocol 127；新增 tests/test_coop_guardian.c）。冲突处理：beams.inc 保留本地 `beam_replica_frame(c, now)` 调用并保留上游 `beam_copies_quiet` 新实现；enemies.inc 保留本地 `enemy_pick_guest(..., bool locked)` + owner_confirm 投票与 firing/committed 锁定，丢弃上游重复的 guardlock_active 定义（本地已有 firing/committed GuardLock 逻辑）；campmates 条件取本地。`tests/test_coop_guardian.c` 补 include beam_watch.inc 后仍因本地 beams.inc 依赖 strikes/Enemy 新字段而无法独立编译，未通过该上游单测；本地 17 模式网络测试全 PASS。构建 exit 0：Co-op/VERSION 0.6.8，exe SHA-256 893bc2b72ac840f17c985d62ef4c23ec18edde6e8986fdd099dc9429557e71a3，manifest version 0.6.8/protocol 127。已升级本机磁盘 Co-op（保留 play/local；启动器当时被运行中进程锁定，跳过）；运行中旧进程需退出重启后生效。提交 7833860。
+## 25 重进玩家会话击杀状态同步（KILLS-REJOIN，2026-12-18 00:23）
+
+用户反馈：一名玩家击杀怪物后，另一名玩家回去仍看到该怪，而击杀者看不到。原因：SESSIONKILLS 原本只在玩家位图出现新 id 时重发；同 id 的玩家死亡读档、重连或离开后返回，位图不变，收不到击杀列表；且其它玩家重进世界时没有重新请求。修改 gate.inc::sk_frame：跟踪每个其它玩家的 COOP_FLAG_IN_WORLD（通过 coop_net_view(pid)/coop_net_get_remote），当有人从不在世界→在世界时重发 sk_list；并加 15 秒周期兜底重发（仅在有其他玩家在世界且有击杀记录时），接收端幂等（已有旗标直接返回/sk_record 去重）。同时合并上游 v0.6.8 后保留本地 owner 投票与 GuardLock。构建 exit 0，exe SHA-256 65dcb5039dd746689ebe11327d8bc2f36611069054e90a819456ae181387bda6，已热替换游戏目录；17 模式网络测试 ALL_OK。**未实机验证**；上游 guardian 单测仍因本地依赖未适配未能编译。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

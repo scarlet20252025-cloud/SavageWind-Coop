@@ -726,20 +726,37 @@ static void sk_apply(Cpu *c, const char *why) {
 }
 static void sk_frame(Cpu *c) {
     static bool was_in;
-    static uint32_t players_was;
+    static uint32_t players_was, inworld_was;
+    static uint64_t resend_ns;
     bool in = local_in_world();
     if (in && !was_in) memset(kill_pending, 0, sizeof kill_pending);
     if (in && !was_in) sk_apply(c, "world loaded");
     was_in = in;
-    if (!sk_on() || !coop_net_on()) { players_was = 0; return; }
+    if (!sk_on() || !coop_net_on()) { players_was = 0; inworld_was = 0; return; }
     kill_probe_frame(plat_now_ns());
     uint32_t players = coop_net_players(3.0);
-    if (players & ~players_was && sk_n) {
-        sk_send_i = 0;
-        LOG("[coop] session kills: another player appeared (players %x -> %x): sending our %d kills\n", players_was,
-            players, sk_n);
+    // (KILLS-REJOIN) A guest that died/reloaded or reconnected with the same player id does not change the player
+    // bitmap: watch each other player's IN_WORLD flag, and resend periodically as a fallback, so a returning player
+    // always gets the host's session kill list (the old rule only sent it on a new player id).
+    uint32_t inw = 0;
+    for (int pid = 0; pid < COOP_MAX_PLAYERS; pid++) {
+        if (!(players & (1u << pid)) || pid == coop_net_my_id()) continue;
+        coop_net_view(pid);
+        CoopState rs;
+        double age = 99;
+        if (coop_net_get_remote(&rs, &age) && age < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD)) inw |= 1u << pid;
     }
-    players_was = players;
+    coop_net_view(-1);
+    bool appeared = (players & ~players_was) || (inw & ~inworld_was);
+    uint64_t now = plat_now_ns();
+    if (sk_n && (appeared || (inw && now >= resend_ns))) {
+        sk_send_i = 0;
+        resend_ns = now + 15000000000ull;
+        LOG("[coop] session kills: %s (players %x -> %x, in-world %x -> %x): sending our %d kills\n",
+            appeared ? "another player appeared/re-entered the world" : "periodic resend", players_was, players,
+            inworld_was, inw, sk_n);
+    }
+    players_was = players, inworld_was = inw;
     for (int k = 0; k < SK_SEND_PER_FRAME && sk_send_i >= 0 && sk_send_i < sk_n; k++) {
         EvWorld w;
         memset(&w, 0, sizeof w);
