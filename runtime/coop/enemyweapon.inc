@@ -613,6 +613,9 @@ static void enemyweapon_frame(Cpu *c) {
         if (!e->actor || e->animal || e->last <= 0) continue;
         if (e->spawned && !(extraweapon_on() && extraenemy_kind(e->name))) continue;
         struct EwState *s = ew_of(i);
+        // (LYNELSTABLE) On an owner hand-over drop every follower-side loose/new weapon pointer before processing:
+        // the actor may just have been deleted or handed to the new AI; no stale ew_delete/ew_equip on it later.
+        if (!e->following || e->mine) s->lo_hold = 0, s->lo_new = 0, s->lo_ground = 0;
         if (ew_dormant_pending && enemy_alive(e) && !enemy_set_up(e->actor)) {  // (dev: coop ewdormant)
             ew_dormant_pending = 0;
             LOG("[coop] weaponsync: dev: giving %s to %s %u (%llx) not set up: life %d, +0x570 %llx, list %llx n %u\n",

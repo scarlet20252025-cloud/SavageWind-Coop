@@ -164,6 +164,7 @@ static struct Enemy {
     bool mine;                // this side runs its AI now (the other side's copy follows ours)
     bool guest_runs;          // host's decision: the guest's player is nearer, the guest runs it
     uint64_t owner_ns;        // host: when guest_runs last changed (hysteresis)
+    uint64_t handback_ns;     // (LYNELSTABLE) host: when a handed-over guest first looked unavailable (grace before taking back)
     int8_t owner_pid;         // (58, host) which guest runs it while guest_runs (the partner with two players)
     OwnerVote vote;
     int8_t cand_pid;          // (58, host) the guest the distance rule weighs against us (nearest world guest)
@@ -3597,10 +3598,17 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         got = coop_net_get_remote(&rs, &rage);
         coop_net_view(-1);
     }
-    if (enemy_load_hold(gid, now) || !handoff_on() || !got || rage > 1.0 ||
-        !coop_enemy_player_ready(&rs) || rs.area != enemy_area || !(heard_long && (flags & COOP_ENEMY_LOADED))) {
-        e->guest_runs = false;  // (the guest is not there, or does not have it loaded; LOADHOLD: or not loaded yet)
-    } else if (hand_failed(e, gid, now) && !e->guest_runs) {
+    bool bad_guest = enemy_load_hold(gid, now) || !handoff_on() || !got || rage > 1.0 ||
+                     !coop_enemy_player_ready(&rs) || rs.area != enemy_area || !(heard_long && (flags & COOP_ENEMY_LOADED));
+    if (bad_guest) {
+        // (LYNELSTABLE, 2026-12-17) Taking an enemy back from a guest on one bad packet/sample made Lynels flip
+        // owner several times a second (AWAY: ewloose/weapon rebuild, AI off/on, running in place). Keep the guest as
+        // runner for up to 2 s while the condition is transient; take back only if it stays bad.
+        if (e->guest_runs) {
+            if (!e->handback_ns) e->handback_ns = now;
+            if (now - e->handback_ns >= 2000000000ull) e->guest_runs = false, e->handback_ns = 0;
+        } else e->guest_runs = false;  // (the guest is not there, or does not have it loaded; LOADHOLD: or not loaded yet)
+    } else if ((e->handback_ns = 0), hand_failed(e, gid, now) && !e->guest_runs) {
         // (HANDFAIL: this guest's copy could not run it last time: the host keeps it)
     } else if (now >= e->no_handoff_until) {
         // (only enemies with a physics body: a dormant one - a Chuchu still underground: life 1, no AS, no body -

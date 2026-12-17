@@ -154,6 +154,11 @@
 
 复查 §17 发现两处问题并修正：① enemy_death_share 在复活旗标缺失时也会对 e->spawned 的运行时敌人广播 EV_WORLD（它们本由 SPAWNED 同步移除），已加 `if (e->spawned) return;` 限制只对地图放置敌人；② 接收端 gate.inc 的 wfv<0 分支原来放在“本地敌人已激活则交给敌人同步”的检查之后，晚到玩家大怪已经激活时会提前 return 不杀；已把 wfv<0 的按 hash fardead_add 提前到最前。重新构建并热替换：exe SHA-256 a99a239f555fa776deda1b5fde522513f34a64218a77a8e871d022d9c3265e22（旧进程需重启）。其余近期改动复核：MAGNECHEST 仅排除 TBox_* 的 RIVERFLOAT，走正常 owner 跟随；STASISLAUNCH 将 OBJ_VEL_MAX 提到 120 并在清零前用 raw_speed 更新 moved_ns；MINERALFIX 将无 life 地址矿石的 vanish 视为未受伤；TUTORIALOWN 过滤 Enemy_Guardian_Mini_Practice；CUCCOVIEW2 地图 Kokko 本地、仅运行期 Kokko 共享。
 
+## 21 Lynel 战斗归属抖动与武器交接（LYNELSTABLE，2026-12-17 23:10）
+
+**现象/日志** 当前对局（22:59 启动）Lynel 日志显示：`hit by other player: life 1009 -> 1008 (their damage 992) (the hit was ignored)`、`attached: life 1/2000` 等血量基准错乱；owner 反复 `this side runs it now (AI on)` ↔ `follows the other side (AI off)`；`ewloose ... its weapon no longer carried (we run it now)` 后 22:56 会话曾 `access violation write at 0`（swgame+c276336）崩溃。表现为原地跑步、武器/攻击错乱、偶发 host 崩溃。
+**修改** ① 宿主端 `enemy_owner` 增加 2 秒回撤宽限：已交给 guest 的敌人若只是瞬时缺包/状态不完整（bad_guest），先保持 guest 为 runner 最多 2 秒，持续失败才收回（大幅减少 owner 抖动）；② `enemyweapon_frame` 在 `!e->following || e->mine` 时清理 follower 的 `lo_hold/lo_new/lo_ground` 指针，避免 owner 交接瞬间对已删除/过期武器 actor 做 `ew_delete/ew_equip/ew_place`。构建 exit 0，17 个 `tests/test_coop_net.c` 模式全 PASS；exe SHA-256 6053381fec6636e1a0d4b9eefcdecedd7867c0494d17b9627186d7cbb44c284c，zip SHA-256 344b31a32585fa3cd75aa0c150337c5b4dc307db20c9abc41e8f6654d1f2daef，已热替换本机（旧进程需重启）。
+**未测边界** Lynel 血量基准错乱/实际命中未单独修复（还需 owner 稳定后再观察）；22:56 崩溃路径尚无本地复现；多人实机待用户测试；若仍崩可临时 `SAVAGEWIND_COOP_WEAPONSYNC=0`。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
