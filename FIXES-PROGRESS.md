@@ -1,5 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · 回归审查与后续修复（fffec9d..cbfdc43）
+- EVANIMCAP（§51）evanim actor 列表容量 COOP_MAX_PLAYERS*24。
+- ENEMYRESERVE2（§52）敌包预留槽按实际未加载条目精确计算。
+- REVIEWFIX（§53）修复 drop_hold_q flush 栈越界、drop_far 重试/满队列落入 spawn_now、主接管分支漏调 enemy_takeover_clean、STORYRETRY 成功后重复发送。
+- TBOXKEEP（§54）guest 破坏 TBox 且 host 未加载时保留本地掉落。
+- 最新 exe 66a70b97401f768886d096dbabac5fab4d77a17d1e4e3638bb3f13d2d3982a83；17 模式 + crate 单测复跑通过；未实机验证。
+
 ## 2026-12-18 · 过场/四人同步/掉落收尾（commit 7d8bce0 起）
 - STORYRETRY/STORYBURST/STORYACK：story 开场队列满 2s 重试、inbox 队列 4→8 满时淘汰最旧、ACK 1s 重试（§45/§46/§48）。
 - OBJ4P：host 对象包为其他 guest 预留 4 槽并轮转本地对象（§47）；ENEMY4P/FRAG：敌包预留 4 槽、COOP_FRAG_SLOTS 8→32、同区远距掉落进 far 队列（§44）。

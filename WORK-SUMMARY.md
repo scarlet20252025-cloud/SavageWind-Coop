@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · 回归审查后修复
+- 子代理 recent-review 复审 c56bbaf..e1c9e78 找出 4 个高危回归：drop_hold_q 栈越界、远距掉落重试落入 spawn_now、主接管漏清理 layer1、STORYRETRY 重复发送；均已修复（§53）。另修 guest TBox 在 host 未加载时掉落被误删（§54）、EVANIM 容量（§51）、敌包预留槽精确计算（§52）。
+- 最新 exe 66a70b97401f768886d096dbabac5fab4d77a17d1e4e3638bb3f13d2d3982a83；17 模式 + crate 单测通过；未实机验证。
+
 ## 2026-12-18 · 过场与四人同步/掉落收尾
 - story 重试/队列/ACK、四人敌包/对象包槽位公平、同区远距掉落 far 队列、wildlife 多 guest 接入、TBox 掉落 host 单源（详见 docs/contact-decisions §44–§50）。
 - 最新构建 exe 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e；17 模式 + test_coop_crate 通过；未实机验证。
