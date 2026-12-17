@@ -109,10 +109,15 @@ static void test_damage_sources(void) {
     wl[2].pos_at[0] = 0;
     assert(coop_net_enemy_candidate(false, 2, hash, 7, player, &sample));
     uint64_t saved_heard = wl[2].heard[0];
+    // (LYNELHOLD) view/heard freshness is now 3 s for both incumbent and non-incumbent (was 1 s / 750 ms), matching
+    // ENEMY_FOLLOW_MAX_AGE; SAVAGEWIND_COOP_OWNERHOLD=0 restores the old thresholds.
     wl[2].heard[0] = tick - 1100000000ull;
-    assert(!coop_net_enemy_candidate(false, 2, hash, 7, player, &sample));
+    assert(coop_net_enemy_candidate(false, 2, hash, 7, player, &sample));
     assert(coop_net_enemy_candidate(true, 2, hash, 7, player, &sample));
     assert(sample == wl[2].heard[0]);
+    wl[2].heard[0] = tick - 3100000000ull;
+    assert(!coop_net_enemy_candidate(false, 2, hash, 7, player, &sample));
+    assert(!coop_net_enemy_candidate(true, 2, hash, 7, player, &sample));
     wl[2].heard[0] = saved_heard;
     puts("PASS candidates: wrong area, dead player, dying copy, guest-only relay takeover");
     CoopDamageSample s = coop_net_damage_sample(hash);
