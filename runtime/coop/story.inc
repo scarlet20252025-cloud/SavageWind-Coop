@@ -319,6 +319,27 @@ static uint64_t story_busy_until;  // (dev `coop storybusy <s>`, FAKE: we act as
 #include "story_inbox.inc"
 static struct { char flow[48], entry[48]; uint32_t area; uint64_t at; } story_done[32];  // events that ran here (dedup)
 static struct { char flow[48], entry[48]; uint64_t at; } story_mine;  // the event we started for them (not sent back)
+// (STORYRETRY) A story start that found a guest's reliable queue full was never sent again. Keep it and retry for a
+// short window; receivers already dedupe the same flow/entry (story_in/story_queue/story_done).
+#define STORY_PEND_MAX 4
+static struct { EvStory e; CoopStoryReq q; bool hasq, active; uint64_t at, next_ns; } story_pend[STORY_PEND_MAX];
+static void story_pend_add(const EvStory *e, const CoopStoryReq *q) {
+    int k = 0;
+    while (k < STORY_PEND_MAX && story_pend[k].active) k++;
+    if (k == STORY_PEND_MAX) k = 0;
+    story_pend[k].e = *e; story_pend[k].hasq = q != NULL; if (q) story_pend[k].q = *q;
+    story_pend[k].active = true; story_pend[k].at = plat_now_ns(); story_pend[k].next_ns = 0;
+}
+static void story_pend_frame(uint64_t now) {
+    for (int i = 0; i < STORY_PEND_MAX; i++) {
+        if (!story_pend[i].active) continue;
+        if (now - story_pend[i].at > 2000000000ull) { story_pend[i].active = false; continue; }
+        if (now < story_pend[i].next_ns) continue;
+        uint32_t sent = coop_net_send_story(&story_pend[i].e, story_pend[i].hasq ? &story_pend[i].q : NULL);
+        story_pend[i].next_ns = now + 150000000ull;
+        if (sent) LOG("[coop] story: retried cutscene %s / %s (links %x)\n", story_pend[i].e.flow, story_pend[i].e.entry, sent);
+    }
+}
 static void story_ack(const char *flow, const char *entry, bool started);
 static bool beast_join_quiet(void);  // (coop/beast.inc)
 static uint64_t story_last_event, story_call_event;
@@ -473,12 +494,14 @@ static void story_started(const char *flow, const char *entry, uint64_t now, uin
         bool qok = in_guest(ev) && coop_storyreq_ok(&q) && dist3(e.pos, (float[3]){q.m[3], q.m[7], q.m[11]}) < 40.0f;
         uint32_t recipients = coop_net_send_story(&e, qok ? &q : NULL);
         bool sent = recipients != 0;
-        LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full");
+        if (!sent) story_pend_add(&e, qok ? &q : NULL);
+        LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full (will retry)");
     }
 }
 static void story_frame(Cpu *c) {
     if (!story_on()) return;
     uint64_t now = plat_now_ns();
+    story_pend_frame(now);
     uint64_t mgr = g_site.event_mgr ? LD64(g_site.event_mgr) : 0, ev = in_guest(mgr) ? LD64(mgr + 0x1d2b8) : 0;
     char area[96];
     uint32_t here = local_area(area, sizeof area);
