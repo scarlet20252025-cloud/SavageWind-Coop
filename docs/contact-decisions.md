@@ -130,6 +130,13 @@
 **修改**　`enemy_name()` 排除 `Enemy_Guardian_Mini_Practice`（地图放置/运行期均不共享）；`spawned_seen()` 与 `enemies_frame` spawned 接收路径跳过该名称：每个玩家保留自己的教学机器人，各自触发 TutorialDungeon 时本地 AI 正常攻击。正常 Test of Strength 的 Guardian（非 _Practice）仍共享。
 **验证/边界**　构建 exit 0，exe SHA-256 `fa79bf9c63bf69110e89669e4ac5f3236b747a3c3b0e5a818707e362a668cc39`，已热替换本机（旧进程需重启），协议 127；未做多人实机复测，需重启后进入教学神殿确认机器人攻击、弹窗可推进。
 
+## 17 远处队友到来后大怪复活/掉落缺失（BIGKILL，2026-12-17 21:25）
+
+**现象**　队友们先合力杀死大怪 `Enemy_Giant_Middle 1602515170`（日志 32577 击杀，32580 布娃娃，32705 gone），一名在 1302m 外的队友随后用 tpbuddy 传送过来；他看不到击杀掉落物，并且要重新打大怪，其他玩家看他跟空气打架。
+**证据**　日志无 `died here: its flag ... goes to the partners` 行：`enemy_death_share()` 在 `gdt_get_bool(w.flag) < 0` 处提前返回（该大怪在此存档里没有名为 `MainField_Enemy_Giant_Middle_1602515170` 的 gamedata revival flag），因此死亡从未作为 EV_WORLD/SESSIONKILLS 发出；晚到玩家本地仍保留自己的大怪，没人告诉它已死。掉落物同步本身只在击杀时给近处/已登记对象，远处/后到队友没有收到掉落事件。
+**修改**　`enemies_frame.inc::enemy_death_share` 不再因旗标缺失而放弃广播（仍调用 `sk_record` 且发 EV_WORLD）；`gate.inc` 的 `MainField_Enemy_*` 处理在 `gdt_get_bool(w.flag) < 0` 时按 hash 查找本地敌人并 `fardead_add`，`enemies_frame` 的 fardead/sk_dead 击杀条件接受 `fdval < 0`（没有 game flag 时用 SESSIONKILLS 的 hash 记忆）。有正常 revival flag 的敌人行为不变。构建 exe SHA-256 `e98ef50982219b7b618242e7c7f5bf9dbbd6e6d089b7f2b4e8ff791810f655a8`，已热替换本机（旧进程需重启）。
+**未覆盖/边界**　击杀掉落物对晚到/远距玩家仍未补发（掉落物只在击杀方创建并发送给附近对象；需要单独处理 late-join 掉落对账）；未做多人实机复测；需重启新 exe 并让双方用同一构建后复测“远处队友到来是否仍见大怪/KILL 是否按 hash 生效”。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

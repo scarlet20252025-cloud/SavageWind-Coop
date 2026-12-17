@@ -850,7 +850,9 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             reward_route()->taken = false;
             bool replay = w.area == SK_REPLAY;  // (SESSIONKILLS: a partner's earlier kill, sent again)
             sk_record(w.flag, w.hashid);  // (also while loading: set when our world is loaded, sk_frame)
-            if (!fardeath_on() || !local_in_world() || gdt_get_bool(w.flag) != 0) return;
+            if (!fardeath_on() || !local_in_world()) return;
+            int32_t wfv = gdt_get_bool(w.flag);
+            if (wfv > 0) return;
             // (PEERKILL, GitHub #95 "dark enemy": the partner's hit killed their copy, but the damage totals left ours
             // at 1-3 life: dead there, alive and fighting here) An enemy that is set up and alive here, which the
             // partner hit in the last 5 s, dies here too (enemies_frame.inc: as a hit when we run it, else its life).
@@ -874,8 +876,18 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
                         w.flag);
                     return;
                 }
-            bool ok = gdt_set_bool(c, w.flag, true);
+            bool ok = wfv == 0 ? gdt_set_bool(c, w.flag, true) : false;
             if (ok) gone_quiet(w.flag);  // (the partner's kill: not theirs to hear back)
+            if (wfv < 0) {
+                // (BIGKILL) no gamedata flag for this placed monster (Enemy_Giant_Middle observed): kill our local
+                // copy by its map hash; SESSIONKILLS keeps it dead for this session (flag cannot be set).
+                struct HashHit hh = {w.hashid, 0};
+                if (w.hashid) walk_actors(c, fardeath_enemy_name, find_hashid, &hh);
+                if (hh.a) fardead_add(w.hashid);
+                LOG("[coop] enemy flag %s from the partner (died there): no such game flag; local copy %s\n", w.flag,
+                    hh.a ? "killed by hash" : "not loaded here yet (SESSIONKILLS)");
+                return;
+            }
             // (the game may already have created it here, far from us, not set up yet: the flag only stops the next
             // placing, and a removed copy was placed again; it dies the game's way once set up, enemies_frame.inc)
             struct HashHit hit = {w.hashid, 0};

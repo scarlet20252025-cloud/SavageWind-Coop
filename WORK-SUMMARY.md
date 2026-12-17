@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 21:25 · BIGKILL
+- 远处队友传送到已杀大怪（Enemy_Giant_Middle 1602515170）处仍见怪复活：日志显示该大怪没有 `MainField_Enemy_Giant_Middle_<hash>` gamedata flag，`enemy_death_share` 提前返回未广播。已改为旗标缺失也广播 EV_WORLD + sk_record，接收端按 hash 杀本地副本并记录 SESSIONKILLS（`fdval<0` 也接受）；掉落物晚到补发未做。新 exe SHA `e98ef509…` 已热替换；旧进程需重启。详见 contact-decisions §17。
 ## 2026-12-17 20:55 · TUTORIALOWN
 - 卡卡利科战斗教学神殿机器人 `Enemy_Guardian_Mini_Practice` 改回各端本地独立（不共享）：此前作为 follower AI off 不攻击导致教学卡死；新 exe SHA `fa79bf9c…` 已热替换，旧进程需重启；详见 contact-decisions §16。
 ## 2026-12-17 20:34 · DEATHLOOP

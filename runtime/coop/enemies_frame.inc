@@ -92,7 +92,10 @@ static void enemy_death_share(Cpu *c, struct Enemy *e) {
     EvWorld w;
     memset(&w, 0, sizeof w);
     snprintf(w.flag, sizeof w.flag, "MainField_%s_%u", e->name, e->hash);
-    if (gdt_get_bool(w.flag) < 0) return;  // (no such flag: not a placed enemy)
+    // (BIGKILL, 2026-12-17) Some placed big monsters (observed Enemy_Giant_Middle 1602515170) have no gamedata
+    // revival flag under this name (gdt_get_bool < 0). Still broadcast the kill: the partner kills its local copy by
+    // hash and keeps it dead in SESSIONKILLS; otherwise a far player arriving later fights the boss again.
+    int32_t wflag = gdt_get_bool(w.flag);
     sk_record(w.flag, e->hash);  // (SESSIONKILLS, gate.inc: kept until the blood moon)
     if (in_guest(e->actor))
         w.pos[0] = LDF32(e->actor + ACTOR_MTX + 12), w.pos[1] = LDF32(e->actor + ACTOR_MTX + 28),
@@ -100,7 +103,8 @@ static void enemy_death_share(Cpu *c, struct Enemy *e) {
     w.hashid = e->hash, w.area = here;
     if (!coop_net_send_event(EV_WORLD, &w, sizeof w)) return;
     sent[sent_next] = e->hash, sent_next = (sent_next + 1) % 64;
-    LOG("[coop] enemy %s %u died here: its flag %s goes to the partners (any distance)\n", e->name, e->hash, w.flag);
+    LOG("[coop] enemy %s %u died here: its flag %s goes to the partners (any distance%s)\n", e->name, e->hash, w.flag,
+        wflag < 0 ? "; no such game flag: killed by hash on their side" : "");
 }
 static void enemy_entry(Cpu *c, struct Enemy *e, CoopEnemyDamage *o) {
     *o = (CoopEnemyDamage){.hash = e->hash, .damage = e->own};
@@ -965,8 +969,8 @@ static void enemies_frame(Cpu *c) {
             // (FARDEATH, enemies.inc fardead_add) the partner killed it far away; now set up here: it dies here too
             // (only while its flag is still set: a blood moon clears it and the enemy lives again)
             char fdflag[96];
-            if (life > 1 && !e->spawned && (fardead_take(e->hash) || sk_dead(e->hash)) &&
-                snprintf(fdflag, sizeof fdflag, "MainField_%s_%u", e->name, e->hash) > 0 && gdt_get_bool(fdflag) == 1) {
+            int32_t fdval = snprintf(fdflag, sizeof fdflag, "MainField_%s_%u", e->name, e->hash) > 0 ? gdt_get_bool(fdflag) : 0;
+            if (life > 1 && !e->spawned && (fardead_take(e->hash) || sk_dead(e->hash)) && (fdval == 1 || fdval < 0)) {
                 LOG("[coop] enemy %s %u: the partner killed it far away; set up here now (life %d): it dies here too\n",
                     e->name, e->hash, life);
                 ST32(e->actor + ENEMY_LIFE, 0);
