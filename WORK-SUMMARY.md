@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · 崩溃点与官方方法学习
+- swgame.dll+c276336 反汇编为向 `[rcx]` 指向处写入 vtable/函数表指针，rcx 首字段为 0 时崩溃；Linkle 卓拉服、Lynel ewloose 都落此点，来源未定（§28）。
+- 记录官方 v0.6.8 #133 的修复方法论：统一锁覆盖所有 owner 交接分支、纯函数 guardlock_active + 合成单测、单一主题/可回滚配置/明确未测边界（§29）。
+
 ## 2026-12-18 · KILLS-REJOIN 与 Guardian 单测差异
 - gate.inc::sk_frame 跟踪其他玩家 IN_WORLD 变化并重发 SESSIONKILLS（另 15s 兜底），修复同 id 重进/读档后仍见已杀怪；17 模式 PASS，exe 65dcb503…。
 - 上游 tests/test_coop_guardian.c 适配桩后断言失败，原因是本地 beam_recovery 发射后锁定语义与上游期望不同，已记录 docs/contact-decisions §26，测试文件恢复；未改本地锁定语义。

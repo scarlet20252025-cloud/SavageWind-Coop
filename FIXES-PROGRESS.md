@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 · 崩溃点反汇编与官方方法学习
+- 用 capstone 反汇编共同崩溃点 swgame.dll+c276336：`mov rax,[rcx]; mov [rax],rdx`（rcx 对象首指针为 0 时写 0 崩溃），Linkle 卓拉服与 Lynel ewloose 日志同落此点；尚未定位 rcx 来源（§28）。
+- 学习官方 v0.6.8 #133：单一 stal_lock 覆盖全部 owner 交接分支（NOTICE/AGGRO/ALERTSWAP/FIGHTSWAP/LOSTFIGHT/LOOKOUT/CAMPMATES）；guardlock_active 纯函数 + tests/test_coop_guardian.c 合成单测；CHANGELOG 标明协议/未测边界；配置可回滚（§29）。合并后的本地 enemies.inc 已确认这些 `!stal_lock` 检查齐全。
+- 当前磁盘 exe 65dcb503…（0.6.8+KILLS-REJOIN）；旧进程 22:59 仍占用，实机验证待重启。
+
 ## 2026-12-18 · v0.6.8 合并 / KILLS-REJOIN / Guardian 单测差异
 - 合并上游 v0.6.8（2a406ab）：macOS #132、Guardian/Stal 交接 #133，protocol 127；保留本地 owner 投票/GuardLock 与 beam replica hook；构建 0.6.8 成功，17 模式 PASS。
 - KILLS-REJOIN（gate.inc::sk_frame）：跟踪其他玩家 IN_WORLD 0→1 重发 SESSIONKILLS，并 15s 周期兜底；修复同 id 重进/读档/重连后仍看到已杀怪。exe 65dcb503…。
