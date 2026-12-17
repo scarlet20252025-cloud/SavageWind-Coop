@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 23:10 · LYNELSTABLE
+- Lynel 战斗 owner 频繁切换（this side runs ↔ follows）与武器 ewloose 交接：host 端给 2 秒回撤宽限，交接时清 follower loose 指针；构建 exe `6053381f…`，17 模式 PASS，已热替换；未实测 Lynel 血量基准错乱与崩溃复现。详见 contact-decisions §21。
 ## 2026-12-17 21:25 · BIGKILL
 - 远处队友传送到已杀大怪（Enemy_Giant_Middle 1602515170）处仍见怪复活：日志显示该大怪没有 `MainField_Enemy_Giant_Middle_<hash>` gamedata flag，`enemy_death_share` 提前返回未广播。已改为旗标缺失也广播 EV_WORLD + sk_record，接收端按 hash 杀本地副本并记录 SESSIONKILLS（`fdval<0` 也接受）；掉落物晚到补发未做。新 exe SHA `e98ef509…` 已热替换；旧进程需重启。详见 contact-decisions §17。
 ## 2026-12-17 20:55 · TUTORIALOWN
