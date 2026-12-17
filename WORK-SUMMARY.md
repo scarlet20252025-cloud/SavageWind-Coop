@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 · 合并上游 v0.6.8
+合并 2a406ab（macOS 实验版 #132、Guardian/Stal 交接修复 #133，protocol 127）；冲突保留本地 owner 投票/GuardLock 与 beam replica frame。构建 0.6.8，17 模式测试 PASS；上游 test_coop_guardian.c 因本地 strikes 依赖未能编译，未通过。exe 893bc2b7… 已安装磁盘，运行中进程需重启。详见 contact-decisions §24。
+
 ## 2026-12-17 23:10 · LYNELSTABLE
 - Lynel 战斗 owner 频繁切换（this side runs ↔ follows）与武器 ewloose 交接：host 端给 2 秒回撤宽限，交接时清 follower loose 指针；构建 exe `6053381f…`，17 模式 PASS，已热替换；未实测 Lynel 血量基准错乱与崩溃复现。详见 contact-decisions §21。
 ## 2026-12-17 21:25 · BIGKILL

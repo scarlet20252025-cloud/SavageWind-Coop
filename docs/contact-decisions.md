@@ -167,6 +167,9 @@
 ## 23 LOOKCRASH 改为保留模组装甲外观（LOOKCRASH2，2026-12-18 00:00，未经实机验证）
 
 上一版 §22 直接跳过模组 look 的全部装甲 puppet，用户反对“放弃 Linkle”。改为保留 Dm_CoopM 装甲 Head/Upper/Lower puppet，只跳过非头部装甲的 `hair_tex_bind` 纹理重绑定（假设 Zora Upper/Lower 崩溃发生在加载 body 的 Modl/Tex 文件时）。构建 exit 0，17 模式 PASS，exe SHA-256 a46b9d8162526a33891bc4981e664d2a58e130711ca3039bf9e398902013cfdc，已热替换游戏目录。**注意：这是基于日志的假设修复，尚未本地复现/双端验证；若仍崩请回退 §22 方案或禁用 Linkle 外观。**
+## 24 合并上游 v0.6.8（2a406ab，2026-12-18 00:19）
+
+合并 upstream/main v0.6.8（macOS 实验版 #132、Guardian/Stal 交接修复 #133，protocol 127；新增 tests/test_coop_guardian.c）。冲突处理：beams.inc 保留本地 `beam_replica_frame(c, now)` 调用并保留上游 `beam_copies_quiet` 新实现；enemies.inc 保留本地 `enemy_pick_guest(..., bool locked)` + owner_confirm 投票与 firing/committed 锁定，丢弃上游重复的 guardlock_active 定义（本地已有 firing/committed GuardLock 逻辑）；campmates 条件取本地。`tests/test_coop_guardian.c` 补 include beam_watch.inc 后仍因本地 beams.inc 依赖 strikes/Enemy 新字段而无法独立编译，未通过该上游单测；本地 17 模式网络测试全 PASS。构建 exit 0：Co-op/VERSION 0.6.8，exe SHA-256 893bc2b72ac840f17c985d62ef4c23ec18edde6e8986fdd099dc9429557e71a3，manifest version 0.6.8/protocol 127。已升级本机磁盘 Co-op（保留 play/local；启动器当时被运行中进程锁定，跳过）；运行中旧进程需退出重启后生效。提交 7833860。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
