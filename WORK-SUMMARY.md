@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 20:34 · DEATHLOOP
+- 长距离 tp 到雪地后反复死亡：默认 respawn-to-partner 把玩家送回仍在危险区域的伙伴处 → 冷/敌营再次致死循环；新增 90 秒内连续死亡保护（第二次死亡留在存档点，不再送回伙伴），构建 exe SHA `aa9dc282…` 已热替换；需重启进程。详见 contact-decisions §15；未双端实测。
 ## 2026-12-17 20:22 · CUCCOVIEW 2
 - 任务咕咕鸡（地图放置 Kokko，Kakariko 鸡圈十只）改回各端本地独立，不再共享，避免一方丢进鸡圈删除 actor 导致队友视角立即消失/任务鸟被带走；实现：animal_name 移除 Kokko，仅 spawned_seen/enemies_frame 的运行时生成路径放行 Animal_Kokko_*（反击鸡群仍可见，Demo013_0 仍本机）。
 - 新 exe SHA `f9c59a89…` 已热替换游戏目录（含 DOORSLIDE 回滚），运行中进程需退出重开；双端复测待做。详见 contact-decisions §14。

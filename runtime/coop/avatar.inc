@@ -187,8 +187,15 @@ static bool revive_on(void) {
     if (on < 0) on = !(getenv("SAVAGEWIND_COOP_REVIVE") && !strcmp(getenv("SAVAGEWIND_COOP_REVIVE"), "0"));
     return on;
 }
+static uint8_t revive_streak;  // (DEATHLOOP) deaths within 90 s in a row
+static uint64_t revive_last_death_ns;
 static void revive_died(uint64_t now) {
-    if (!revive.pending) LOG("[coop] revive: our player died; back next to the other player after the reload\n");
+    if (!revive.pending) {
+        if (revive_last_death_ns && now - revive_last_death_ns < 90000000000ull) revive_streak++;
+        else revive_streak = 1;
+        revive_last_death_ns = now;
+        LOG("[coop] revive: our player died (streak %u); back next to the other player after the reload\n", (unsigned)revive_streak);
+    }
     revive.pending = true, revive.died_ns = now, revive.since_ns = 0;
 }
 

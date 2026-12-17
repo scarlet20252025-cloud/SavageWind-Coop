@@ -2967,6 +2967,13 @@ static void revive_frame(Cpu *c, uint64_t now) {
         LOG("[coop] revive: staying at last save point (host respawn mode 2)\n");
         return;
     }
+    // (DEATHLOOP, 2026-12-17) Teleporting to a partner in a hazard (snow/cold, lava, an enemy camp) after every death
+    // can kill the player again at once; the second death within 90 s stays at the save point instead of looping.
+    if (rmode == COOP_RESPAWN_PARTNER && revive_streak >= 2) {
+        revive.pending = false, revive_streak = 0;
+        LOG("[coop] revive: died again within 90 s, staying at the save point to break the death loop\n");
+        return;
+    }
     if (!strcmp(area, "MainField") && gdt_get_bool("IsGet_PlayerStole2") != 1) {
         revive.pending = false;
         LOG("[coop] revive: staying at save point until the paraglider is unlocked\n");

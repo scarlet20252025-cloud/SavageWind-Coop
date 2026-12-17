@@ -116,6 +116,13 @@
 **修改（CUCCOVIEW 2）**　`animal_name()` 再次移除 `Kokko`：地图放置的任务咕咕鸡各端本地独立（各自抓/丢鸡圈/计数互不影响）。仅在运行时生成路径（`spawned_seen` 与 `enemies_frame` 的 spawned 接收）额外放行 `Animal_Kokko_*`，使 Demo013_0 反击生成的鸡群仍共享可见；Demo013_0 过场继续 `local_reaction` 本机，不恢复阻塞等待。
 **边界/验证**　构建退出 0，exe SHA-256 `f9c59a896423a0c97ad344ed47395d2e1d10d06d47ea21e432a6eddc6f58a730`，已热替换本机游戏目录（运行中的旧进程需退出重开）；未做双端实机复测。关联文件：`runtime/coop/enemies.inc`、`runtime/coop/enemies_frame.inc`。
 
+## 15 长距离 tp 到寒冷区域后反复死亡（DEATHLOOP，2026-12-17 20:34）
+
+**现场**　用户从卡卡利科用地图传送（tpbuddy 长距离旅行链：MainField/D-6 / StartPos_CDungeon065→玩家2，随后 438m 远跳）到达雪地玩家2附近（-1018 249 1834，游戏时间约 01:35）；日志显示 avatar 连续 hurt flash、玩家2 倒地/起身，且无 `revive:` 行（downed 模式为 off）；用户反馈反复死亡，和之前一次相同。
+**原因判断（高置信）**　长距离传送落到寒冷/敌营区域，角色无防寒装备持续掉血死亡；默认 `host's respawn after Game Over: 0 (partner)` 让每次死亡后 `revive_frame` 把玩家送回仍在危险区域的伙伴身边，再次死亡形成循环（旧 Contact 记录中“传送后死亡循环”的同一类危险场景；本次不是 tpbuddy 反复传送——日志只有一条 tpbuddy done）。
+**修改**　`avatar.inc::revive_died` 记录 90 秒内连续死亡次数；`gate.inc::revive_frame` 在默认 partner 重生模式下若 90 秒内第二次死亡，不再把玩家送回伙伴位置，留在存档点并重置 streak。日志 `[coop] revive: died again within 90 s, staying at the save point to break the death loop`。构建 exe SHA-256 `aa9dc2828ddff56b508fef41e69bbe22463ae882945477bba3337f6a71081326` 已热替换本机游戏目录（运行中旧进程需重启）；协议 127。**未双端实测**。
+**规避**　主机可在 Options > Co-op 选择 respawn 模式为 last save；或去雪地前穿防寒服/带火把，避免传送后循环。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
