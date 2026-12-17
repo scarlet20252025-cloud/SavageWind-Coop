@@ -3734,7 +3734,12 @@ static bool headfix(Cpu *c, uint64_t pup, float out[12]) {
 static void armor_frame(Cpu *c, const CoopState *rs, bool have) {
     static int on = -1;
     if (on < 0) on = look_on("SAVAGEWIND_COOP_ARMOR");
-    bool av = avatar.actor && avatar_alive() && !armor_boss_fight(), changed = false;
+    // (LOOKCRASH, 2026-12-17) Linkle/Zelda-style mod looks crashed the game in model setup when their extra-avatar
+    // Armor_002 (Zora) head/upper puppets were spawned (write at 0, swgame+c276336). Keep mod-look avatars on their
+    // body model (no armor puppets) unless SAVAGEWIND_COOP_LOOKARMOR=1 explicitly asks for them.
+    static int lookarmor_c = -1;
+    bool skip_mod_armor = avatar.look > 0 && !env_on("SAVAGEWIND_COOP_LOOKARMOR", &lookarmor_c);
+    bool av = avatar.actor && avatar_alive() && !armor_boss_fight() && !skip_mod_armor, changed = false;
     for (int i = 0; i < COOP_ARMOR_SLOTS; i++) {
         struct Pup *p = &armor_pup[i];
         char want[48] = "";

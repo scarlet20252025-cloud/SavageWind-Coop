@@ -159,6 +159,11 @@
 **现象/日志** 当前对局（22:59 启动）Lynel 日志显示：`hit by other player: life 1009 -> 1008 (their damage 992) (the hit was ignored)`、`attached: life 1/2000` 等血量基准错乱；owner 反复 `this side runs it now (AI on)` ↔ `follows the other side (AI off)`；`ewloose ... its weapon no longer carried (we run it now)` 后 22:56 会话曾 `access violation write at 0`（swgame+c276336）崩溃。表现为原地跑步、武器/攻击错乱、偶发 host 崩溃。
 **修改** ① 宿主端 `enemy_owner` 增加 2 秒回撤宽限：已交给 guest 的敌人若只是瞬时缺包/状态不完整（bad_guest），先保持 guest 为 runner 最多 2 秒，持续失败才收回（大幅减少 owner 抖动）；② `enemyweapon_frame` 在 `!e->following || e->mine` 时清理 follower 的 `lo_hold/lo_new/lo_ground` 指针，避免 owner 交接瞬间对已删除/过期武器 actor 做 `ew_delete/ew_equip/ew_place`。构建 exit 0，17 个 `tests/test_coop_net.c` 模式全 PASS；exe SHA-256 6053381fec6636e1a0d4b9eefcdecedd7867c0494d17b9627186d7cbb44c284c，zip SHA-256 344b31a32585fa3cd75aa0c150337c5b4dc307db20c9abc41e8f6654d1f2daef，已热替换本机（旧进程需重启）。
 **未测边界** Lynel 血量基准错乱/实际命中未单独修复（还需 owner 稳定后再观察）；22:56 崩溃路径尚无本地复现；多人实机待用户测试；若仍崩可临时 `SAVAGEWIND_COOP_WEAPONSYNC=0`。
+## 22 Linkle/Zelda 模组 look 穿卓拉服崩溃（LOOKCRASH，2026-12-17 23:28）
+
+**现象/日志** 22:42/22:48/22:56 多次崩溃：日志仍有 `[mods] Linkle`、`co-op look: Linkle`；给模组 look 的额外 avatar 装配卓拉套时出现 `spawn Dm_CoopM_Armor_002_Head` → `Dm_CoopM_Armor_006_Upper`（或 Armor_002_Upper）→ `avatar body hidden under ...` → `access violation: write at 0`，栈 swgame.dll+c276336；读档时也出现 0xC0000409 快速失败。用户复现：林可儿穿卓拉服换装就崩。
+**修改** `avatar.inc::armor_frame` 对 `avatar.look > 0`（Linkle/Zelda 等模组 look）默认跳过全部装甲/head puppet（只保留模组本体的 body 模型），除非 `SAVAGEWIND_COOP_LOOKARMOR=1` 显式开启；避免触发 swgame 模组 look 装甲 puppet 装配崩溃。原版 Link（look=0）不受影响。
+**验证/边界** 构建 exit 0；17 个 test_coop_net 模式全 PASS；新 exe SHA-256 22cdb1407210f9473ae48b90b72cd66f556ebfb3b519c839954c6b3b11e4f20a，已热替换本机（旧进程需重启）。未实机验证模组 look 换装；模组 look 的装甲外观在远端将不显示（安全优先）。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
