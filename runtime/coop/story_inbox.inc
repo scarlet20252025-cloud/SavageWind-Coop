@@ -9,7 +9,7 @@ typedef struct {
     int origin;
     uint64_t at, idle_since, retry_at;
 } PendingStory;
-static PendingStory story_in, story_queue[4];
+static PendingStory story_in, story_queue[8];  // (STORYBURST) 4 -> 8 slots for multi-player cutscene bursts
 static unsigned story_count;
 static void story_promote(void) {
     if (story_in.pending || !story_count) return;
@@ -34,7 +34,12 @@ static bool story_offer(int origin, const EvStory *e, StoryMatrix matrix, uint64
     if (story_in.pending && story_same(&story_in.e, e)) return true;
     for (unsigned i = 0; i < story_count; ++i)
         if (story_same(&story_queue[i].e, e)) return true;
-    if (story_count == sizeof story_queue / sizeof *story_queue) return false;
+    if (story_count == sizeof story_queue / sizeof *story_queue) {
+        // (STORYBURST) queue full: drop the oldest queued request instead of refusing the new one (a lost new cutscene
+        // is worse than a stale queued one); duplicates were already deduped above.
+        memmove(story_queue, story_queue + 1, (story_count - 1) * sizeof *story_queue);
+        story_count--;
+    }
     PendingStory *slot = story_in.pending ? &story_queue[story_count++] : &story_in;
     *slot = (PendingStory){.e=*e, .matrix=matrix, .pending=true, .origin=origin, .at=now};
     return true;

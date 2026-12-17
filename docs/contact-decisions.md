@@ -263,6 +263,9 @@
 ## 45 story 开场队列满重试（STORYRETRY，2026-12-18 02:36）
 
 `coop_net_send_story` 对可靠事件队列已满的 link 直接跳过，`story_started` 也只在当次尝试发送一次；四人/忙碌时某 guest 漏掉开场，另一端不在剧情中。新增 story_pend[4] 重试队列：首次未发出时保存 EvStory + 可选 CoopStoryReq，story_frame 中每 150ms 重试、最长 2s；接收端 story_in/story_queue/story_done 已有同 flow/entry 去重，不会重复启动；成功后记录 `retry cutscene ... (links xx)`。构建 exit 0，17 模式 ALL_OK，exe SHA-256 06eeb8de1fe92ff3c35cee6b560805eaec13ee01ec8fb32a1ff601a6f48cfdf2，已装本机；未实机验证。
+## 46 story inbox 队列扩容与满时淘汰最旧（STORYBURST，2026-12-18 02:39）
+
+`story_inbox.inc` 的 `story_queue` 从 4 扩到 8；队列满时不再拒绝新请求，而是丢弃最旧排队的请求再入队（重复项仍先被 story_same 去重），避免多人同时触发不同过场时新过场被丢。构建 exit 0，17 模式 ALL_OK，exe SHA-256 6d3e49a16fab02aaca03ac74865d48315459d053d7d36aec44216087a0eb8eea，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
