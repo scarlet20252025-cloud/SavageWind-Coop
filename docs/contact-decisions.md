@@ -217,6 +217,9 @@
 ## 35 TBox 掉落筛选纯函数单测（2026-12-18 00:55）
 
 新增 `tests/test_coop_crate.c`，直接包含 `runtime/coop/crate_sync.inc` 验证：木箱 `Kibako_*` 保持仅在 breaker（share=true）开 loot watch；`TBox_*` 在 breaker 与 receiver（share=false 去重）都开启；`fast=false` 关闭；`Obj_Rupee_*`/`Item_Rupee`/`Weapon_*` 能通过 `crate_item` 过滤。运行 `build/test_coop_crate.exe` 通过（exit 0）。这是按官方 v0.6.8 的纯函数/合成测试方式为 TBOXDROP 增加的可证伪检查。
+## 36 本机自测方法文档与日志汇总工具（2026-12-18 01:05）
+
+新增 `docs/LOCAL-COOP-TEST.md`：说明官方分屏可作本机 localhost guest 联机自测（`runtime/coop_split.cpp` 给子进程 `SAVAGEWIND_COOP_PEER=127.0.0.1:port`，P2 存档在 `split-player2`；需要第二个真实控制器），以及双实例/自动测试的边界与日志检查点；新增只读工具 `tools/analyze_coop_log.py` 汇总崩溃、TBox 掉落、session kills、Lynel/ewloose、Linkle/LOOKCRASH、网络掉线日志。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

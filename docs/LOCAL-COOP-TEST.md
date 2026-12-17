@@ -1,0 +1,39 @@
+# 本机自测联机（无第二台电脑）
+
+## 方法一：自带分屏（最接近真实联机，推荐）
+Savage Wind Co-op 自带 split screen，第二玩家会作为 **localhost guest** 启动自己的游戏实例
+（`SAVAGEWIND_COOP_PEER=127.0.0.1:<端口>`，见 `runtime/coop_split.cpp`），不需要朋友或第二台电脑。
+
+1. 启动 `Co-op\Savage Wind Co-op.exe`，进入你平时的主机存档。
+2. `Options > Co-op > Split screen`：选布局（上下/左右）、Player 2 的控制器，然后 **Add player 2**。
+   - 文档要求每个玩家各有一个真实控制器（键鼠只属于当前聚焦的那一半；Ctrl+Tab 切换）。
+   - 没有第二个手柄时，可尝试把 P2 控制器设为键盘/其它设备（菜单里有的选项为准）；或使用方法二。
+3. 分屏开始后画面分为两半，两半是各自独立的游戏进程，通过 `127.0.0.1` 跑完整 co-op 网络协议。
+   P2 的保存位置是 `Co-op\play\split-player2`（不会动你的主存档）。
+4. 测试点与日志关键词：
+   - 击杀/重进：`session kills:`、`world loaded`、`sending our ... kills`；
+   - 箱子掉落：`break: ... TBox_`、`loot`、`drops: picked up`、`standalone rupees`；
+   - Lynel：`Enemy_Lynel`、`this side runs it now`、`ewloose:`；
+   - 崩溃：`access violation` / `exception` / `exit.log` 的新退出码。
+5. 用 `python tools/analyze_coop_log.py "Co-op\play\savagewind.log"` 一键汇总。
+
+## 方法二：两个独立游戏实例（无第二手柄时尝试）
+较吃显存，且需要隔离两份配置/存档：
+- 准备两份 `Co-op\play` 目录副本（或至少 `SAVAGEWIND_SAVE_DIR` / `SAVAGEWIND_SETTINGS` 指向不同副本），
+  避免两个实例同时写同一存档。
+- 主机正常启动后在 `Options > Co-op > Play` 建房，记下端口（默认 47000）；本机回环可直接用
+  `127.0.0.1:47000`，或环境变量 `SAVAGEWIND_COOP_PEER=127.0.0.1:47000`、
+  `SAVAGEWIND_COOP_PORT=47001`（不同实例不同端口）、`SAVAGEWIND_COOP_MODE=1`（主机）/`2`（加入）。
+- 客户端用同一游戏目录的 `Co-op\savagewind.exe` 启动（需要设置 `SAVAGEWIND_DATA_ROOT` 等 launcher 环境，
+  最稳妥是复制整个 `Co-op` 目录再改 play 路径），输入同一房间码。
+- 两个窗口都用小分辨率/隐藏不用的那个；RTX 4050 Laptop 6GB 显存可能吃紧。
+- 注意：这不是官方支持的测试方式，可能会遇到只能前台半屏输入、重叠存档等问题；优先用分屏方法。
+
+## 方法三：不开游戏的自动化测试（改代码后首先跑）
+```
+tools\venv\Scripts\python.exe tools\test_game_sites.py  # 若存在；本分支主要跑网络测试
+clang -O1 -Iruntime tests/test_coop_net.c -lws2_32 -liphlpapi -o build\test_net.exe
+for mode in contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync; do build\test_net.exe %mode%; done
+clang -O1 -Iruntime tests\test_coop_crate.c -o build\test_coop_crate.exe && build\test_coop_crate.exe
+```
+这些只验证协议/纯逻辑；游戏状态仍需分屏/双机实测。
