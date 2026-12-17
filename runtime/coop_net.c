@@ -1736,15 +1736,21 @@ static CoopObject relay_object(CoopObject w, uint64_t at, uint64_t now) {
 static int build_objects_for(int G, CoopObject *out, int max, uint64_t now) {
     int n = 0;
     uint64_t at;
-    for (int i = 0; i < local_object_count && n < max; i++) {
+    // (OBJ4P) Host local objects used to fill all 16 slots before any guest's objects were considered: in a 3-4 player
+    // room a guest's Magnesis object could never reach another guest. Reserve 4 slots for other world guests' objects
+    // (when they have any), and rotate the local entries too so a host with more than 12 shared objects still sends
+    // every one of them over time.
+    static unsigned turns[COOP_MAX_PLAYERS];
+    unsigned turn = turns[G]++;
+    int local_cap = max;
+    for (int L = 1; L < COOP_MAX_PLAYERS; L++)
+        if (L != G && link_world(L) && ol[L].n) { local_cap = max > 4 ? max - 4 : max; break; }
+    for (int c = 0; c < local_object_count && n < local_cap; c++) {
+        int i = (int)((c + turn) % (unsigned)local_object_count);
         CoopObject w;
         if (!obj_pick(local_objects[i].hash, true, OBJ_RELAY_NS, false, now, &w, &at) || w.pid == G) continue;
         out[n++] = relay_object(w, at, now);
     }
-    // Each destination advances independently. Rotate peers as well as
-    // their objects, or the first busy guest can starve every later guest.
-    static unsigned turns[COOP_MAX_PLAYERS];
-    unsigned turn = turns[G]++;
     for (int jlink = 0; jlink < COOP_MAX_PLAYERS - 1 && n < max; jlink++) {
         int L = 1 + (int)((turn + jlink) % (COOP_MAX_PLAYERS - 1));
         if (L == G || !link_world(L) || !ol[L].n) continue;
