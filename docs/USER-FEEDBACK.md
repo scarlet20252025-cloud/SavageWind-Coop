@@ -31,3 +31,4 @@
 - #7 Linkle：capstone 证实崩溃为 operator new(0x18) 未判空→空 this（HLE 堆耗尽/损坏假设）；LOOKCRASH2 只收窄非头部纹理绑定，未证实；HAIRTEX=0 可 A/B。
 - #13 读档 0xC0000409 崩溃：仍需新构建日志定位，未结论。
 - 以上最新构建 exe 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e，17 模式 + crate 单测通过，待明天实机验证。
+- 2026-12-18 03:43 补充：SKHOST（SESSIONKILLS 重发仅 host，§55）、ACKRESET（换房清 story ACK 待重试队列，§56）、TBOXKEEP（guest 破坏 TBox 且 host 未加载时保留本地掉落，§54）、REVIEWFIX（drop_hold_q 越界、drop_far 重试/满队列、主接管 layer1 清理、STORYRETRY 成功后停止重复发送，§53）、ENEMYRESERVE2（敌包预留槽按实际新条目精确计算，§52）、EVANIMCAP（evanim 列表容量 *24，§51）已实现；最新 exe 05322ea020fb03a69958ee7c88cbb45eb1db812c5524ab977fc35893584ac485，17 模式 + crate 单测通过，未实机。
