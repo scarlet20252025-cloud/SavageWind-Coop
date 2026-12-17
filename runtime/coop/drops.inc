@@ -272,7 +272,7 @@ static bool droprace_on(void) {
     if (on < 0) on = look_on("SAVAGEWIND_COOP_DROPRACE");
     return on;
 }
-static struct { uint32_t id; char name[COOP_DROP_NAME]; int32_t base; uint64_t until_ns; bool give; } drop_race[4];
+static struct { uint32_t id; char name[COOP_DROP_NAME]; int32_t base, wbase; uint64_t until_ns; bool give, rupee; } drop_race[4];
 static int drop_race_n;
 // dev (a two-game test): SAVAGEWIND_COOP_DROPGONE_DELAY_MS=<ms> holds every received DROP_GONE that long, so two
 // pick-ups "at the same moment" can be staged with real input.
@@ -989,6 +989,13 @@ static bool drop_quat_set(const float q[4]) { return q[0] || q[1] || q[2] || q[3
 
 // (race) The guest's side: give back one `name` (game thread, not paused). True if the pouch lost one.
 static bool drop_give_back(Cpu *c, const char *name) {
+    if (strstr(name, "Rupee")) {  // (TBOXDROP) rupees live in the wallet, not the pouch
+        int32_t w = -1, after = -1;
+        if (!sinv_rupee_now(&w) || w <= 0) return false;
+        sinv_rupee_set(c, w - 1, &after);
+        LOG("[coop] drops: picked up both at once: gave one %s back (wallet %d -> %d)\n", name, (int)w, (int)after);
+        return after < w;
+    }
     uint64_t mgr = LD64(A_POUCH_MGR), s = world_safestring(name);
     if (!in_guest(mgr) || !s) return false;
     int32_t had = pouch_count_of(name), now_has;
@@ -1016,6 +1023,12 @@ static void drop_race_add(const struct Drop *d, int32_t base, bool give, uint64_
     if (drop_race_n == 4) drop_race[0] = drop_race[--drop_race_n];
     drop_race[drop_race_n].id = d->id, drop_race[drop_race_n].base = base, drop_race[drop_race_n].give = give;
     drop_race[drop_race_n].until_ns = now + DROP_RACE_NS;
+    drop_race[drop_race_n].rupee = strstr(d->name, "Rupee") != NULL;
+    drop_race[drop_race_n].wbase = base;
+    if (drop_race[drop_race_n].rupee) {
+        int32_t w = -1;
+        if (sinv_rupee_now(&w)) drop_race[drop_race_n].wbase = w - 1;  // the race is already settled wallet-wise
+    }
     snprintf(drop_race[drop_race_n].name, sizeof drop_race[0].name, "%s", d->name);
     drop_race_n++;
 }
@@ -1042,7 +1055,14 @@ static void drops_race_frame(Cpu *c, uint64_t now, bool paused) {
             drop_race[i--] = drop_race[--drop_race_n];
             continue;
         }
-        if (paused || pouch_count_of(drop_race[i].name) <= drop_race[i].base) continue;
+        bool race_gained;
+        if (drop_race[i].rupee) {
+            int32_t w = -1;
+            race_gained = sinv_rupee_now(&w) && w > drop_race[i].wbase;
+        } else {
+            race_gained = pouch_count_of(drop_race[i].name) > drop_race[i].base;
+        }
+        if (paused || !race_gained) continue;
         if (drop_race[i].give) {
             drop_give_back(c, drop_race[i].name);
         } else {  // (host: keep it, and tell the guest we have it too - it gives its one back)
