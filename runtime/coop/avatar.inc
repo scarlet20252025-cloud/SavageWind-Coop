@@ -1861,6 +1861,9 @@ static bool pup_need(Cpu *c, struct Pup *p, const char *want) {
     if (p->actor && strcmp(p->name, want)) pup_drop(c, p);
     if (!want[0]) return false;
     if (p->actor) return true;
+    // (MAPTPBOMB, 2026-12-17: the avatar can be despawned while its respawn waits for the spawn gap (map teleport to the
+    // partner while their state was stale, then the partner's bomb took the gap): never dereference a NULL avatar here.)
+    if (!avatar.actor || !avatar_alive()) return false;
     if (now < p->retry_ns || spawn_hold() || spawn_gap_busy(want)) return false;  // (spawn hold / 150 ms gap: wait cleanly)
     p->retry_ns = now + 2000000000ull;
     float am[12], at[3];  // (created at the avatar, then put in place)

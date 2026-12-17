@@ -1088,7 +1088,9 @@ static void bombsnd_frame(Cpu *c, const CoopState *rs, uint64_t now) {
     static unsigned said;
     for (int i = 0; i < COOP_BOMBS; i++) {
         struct BombPup *bp = &bomb_pup[i];
-        bool want = on && bp->p.actor && pup_alive(&bp->p) && (bp->parked || bp->placed);
+        // (MAPTPBOMB: the sound helper is created at the avatar; with the avatar despawned (map teleport / stale state)
+        // reading avatar.actor+ACTOR_MTX crashed the host at 0x3a4 when the partner's bomb took the spawn gap.)
+        bool want = on && bp->p.actor && pup_alive(&bp->p) && (bp->parked || bp->placed) && avatar.actor && avatar_alive();
         bool had = bomb_snd_pup[i].actor != 0;
         if (!pup_need(c, &bomb_snd_pup[i], want ? "Dm_CoopBombSnd" : "")) {
             if (had && (said++ < 40 || coop_look_log())) LOG("[coop] snd: partner's bomb %d sound helper gone at %.3f s\n", i, now / 1e9);
