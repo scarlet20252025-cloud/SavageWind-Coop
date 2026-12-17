@@ -545,7 +545,8 @@ static bool brk_loot_on(void) {
 static bool obj_breakable(const char *n) {
     return !strcmp(n, "Pot") || !strncmp(n, "Barrel", 6) || !strncmp(n, "Obj_BarrelOld", 13) ||
            !strncmp(n, "Obj_BreakBox", 12) || !strncmp(n, "Obj_HideBarrel", 14) || !strncmp(n, "Obj_KorokPot", 12) ||
-           !strncmp(n, "DgnObj_StoneBarrel", 18) || !strncmp(n, "Kibako", 6) || !strncmp(n, "DgnObj_KibakoDungeon", 20);
+           !strncmp(n, "DgnObj_StoneBarrel", 18) || !strncmp(n, "Kibako", 6) || !strncmp(n, "DgnObj_KibakoDungeon", 20) ||
+           !strncmp(n, "TBox_", 5);  // (TBOXDROP) broken chests drop rupee/item actors
 }
 // Things that never move and only break (no pose sync; their own small table): ore deposits, breakable rocks, rock
 // covers, town pots (TwnObj_*Pot*_Act_*), wooden scaffolds.

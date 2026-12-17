@@ -212,6 +212,7 @@ struct Drop {
     int updates;               // (34) position updates sent for it
     float sent_pos[3];         // (34) where it was when sent / last updated
     int32_t base;              // our pouch count of the name before a pick-up could happen
+    int32_t wallet_base;       // (TBOXDROP) rupees: wallet before a pick-up could happen (rupees never enter the pouch)
     uint32_t area;
     float pos[3];
     float vel[3];              // (102) ours: its speed (m/s)
@@ -450,6 +451,10 @@ static struct Drop *drop_new(uint64_t a, const char *name, bool ours, uint64_t n
     struct Drop *d = &drops[drop_n++];
     memset(d, 0, sizeof *d);
     d->actor = a, d->unit = LD64(a + PROC_UNIT), d->pid = LD32(a + PROC_ID);
+    if (strstr(name, "Rupee")) {
+        int32_t wb = -1;
+        if (sinv_rupee_now(&wb)) d->wallet_base = wb;
+    }
     d->ours = ours, d->made_ns = d->moved_ns = d->frame_ns = now;
     snprintf(d->name, sizeof d->name, "%s", name);
     char area[96];
@@ -1732,9 +1737,19 @@ static void drops_frame(Cpu *c) {
             else if (now - d->moved_ns > DROP_REST_NS) d->resting = true, d->flying = false;
         }
         float bone_d = alive ? drop_bone_dist(p) : 99, my_d = dist3(p, me);
+        bool is_rupee = strstr(d->name, "Rupee") != NULL;
         int32_t has = drop_pouch_count(drop_pouch_name(d->name));
-        if (my_d > 3.0f) d->base = has;
-        else if (has < d->base) d->base = has;
+        int32_t wcur = -1;
+        bool wok = is_rupee && sinv_rupee_now(&wcur);
+        if (is_rupee) {
+            if (wok) {
+                if (my_d > 3.0f || d->wallet_base < 0) d->wallet_base = wcur;
+                else if (wcur < d->wallet_base) d->wallet_base = wcur;  // spent
+            }
+        } else {
+            if (my_d > 3.0f) d->base = has;
+            else if (has < d->base) d->base = has;
+        }
         // Picked up: gone, or on our Link's bones (a weapon picked up with empty hands stays the same actor), and the
         // pouch has more of it. (On our bones without a pouch gain: Link only stands over it, or caught a boomerang.)
         bool on_us = alive && bone_d < GEAR_NEAR_M;
@@ -1766,7 +1781,8 @@ static void drops_frame(Cpu *c) {
         if (alive && !strncmp(d->name, "Weapon_", 7)) d->life = (int32_t)LD32(d->actor + DROP_LIFE_OFS);
         if (!alive || on_us) {
             int32_t now_has = pouch_count_of(drop_pouch_name(d->name));
-            if (now_has > d->base && my_d < 4.0f) {
+            bool gained = is_rupee ? (wok && wcur > d->wallet_base) : (now_has > d->base);
+            if (gained && my_d < 4.0f) {
                 bool one = !d->tree || treedrop_one();  // (TREEDROP without one world: our share, not sent)
                 if (d->sent && one) drop_gone_send(d, COOP_DROP_PICKED);
                 else if (d->sent) {
@@ -1775,8 +1791,11 @@ static void drops_frame(Cpu *c) {
                         d->name, d->id);
                 }
                 else LOG("[coop] drops: we picked up our %s again (id %08x, never shared)\n", d->name, d->id);
-                LOG("[coop] drops: picked up %s: pouch %d -> %d (its durability was %d)\n", d->name, d->base, now_has,
-                    d->life);
+                if (is_rupee)
+                    LOG("[coop] drops: picked up %s: wallet %d -> %d\n", d->name, (int)d->wallet_base, (int)wcur);
+                else
+                    LOG("[coop] drops: picked up %s: pouch %d -> %d (its durability was %d)\n", d->name, d->base,
+                        now_has, d->life);
                 int k = 0;
                 for (int j = 1; j < 4; j++) if (drop_picked[j].at_ns < drop_picked[k].at_ns) k = j;
                 snprintf(drop_picked[k].name, sizeof drop_picked[k].name, "%s", d->name), drop_picked[k].at_ns = now;

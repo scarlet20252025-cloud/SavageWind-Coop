@@ -199,6 +199,21 @@
 ## 32 用户澄清：破箱卢比应在“箱子破坏 + 掉落物”层同步（2026-12-18 00:48）
 
 用户澄清：箱子是被打爆后卢比掉落在地上再自己捡起，本质是箱子破坏与掉落物同步，而不是直接给对方钱包加钱。因此 RUPEE_SHARE（钱包独立增益）改为默认关闭的 opt-in（需 `SAVAGEWIND_COOP_RUPEE_SHARE=1` 才启用），不再默认生效；正确方向是把 `TBox_*`（铁箱/木箱）破坏纳入现有 `loot_break`/`loot_watch`/`drop_new`（`loot_want` 已包含 Rupee、`crate_item` 已含 Obj_Rupee/Item_，但 `wood_crate`/`crate_source` 仅覆盖 Kibako*，TBox 未进入；同时要处理接收端箱子 life 0 自身掉落的去重/幽灵逻辑与卢比拾取检测用钱包而非 pouch）。当前先禁用捷径，下一步按该路径实现并测试。构建 exit 0，17 模式 ALL_OK，exe SHA-256 0086935e46d5bec80da40d8c938098118d0c78c1395594d089d292de3a0ae324，已热替换。
+## 33 箱子破坏掉落物同步（TBOXDROP，2026-12-18 00:54，未实机验证）
+
+按用户澄清（破箱→卢比掉地上→拾取，本质是箱子破坏+掉落物同步）：
+- `objects.inc::obj_breakable` 纳入 `TBox_*`，使被破坏铁箱/宝箱走本地消失→`brk_vanished`→`EV_OBJ_GONE` 的破坏广播；
+- `crate_sync.inc` 新增 `tbox_crate`/`crate_watched`，`crate_source` 对 TBox 在 breaker(share=true) 与 receiver(dedupe watch) 均启用，保持木箱原有逻辑不变；`enemyloot.inc` 过滤改用 `crate_watched`，使 TBox 破坏后新生成的 `Item_/Obj_Rupee` 等掉落进入 `loot_watch`→`drop_new`→`COOP_EV_DROP` 管线；
+- `drops.inc` 新增 `Drop.wallet_base`，对名称含 Rupee 的掉落改用钱包差额（sinv_rupee_now）判定拾取，而非 pouch 数量（卢比不进 pouch）；接收端继续由 drops 同步生灭。
+构建 exit 0，17 模式 ALL_OK，exe SHA-256 aa0e652387600a0bd9be7d232803bd6be8d45067802b2b196ed02873460b32fa，已热替换游戏目录。**未实机验证**；TBox 打开（非破坏）是否会被 obj_breakable 误判、以及双端同时破坏/两人抢拾卢比的 race 仍需日志确认；RUPEE_SHARE 钱包捷径仍默认关闭 opt-in。
+
+## 34 与既有 Guardian 锁定修复的关联与知识迁移（2026-12-18 00:54）
+
+本地早先已实现 Guardian 瞄准锁：`enemy_owner` 计算 `firing = beam_firing(as) || beam_guardian_aiming(hash)` 与 `committed = strike_live(...)`，`enemy_pick_guest(..., locked)` 作为距离投票约束，并把 `stal_lock` 扩展到 NOTICE/AGGRO/ALERTSWAP/FIGHTSWAP/LOSTFIGHT/LOOKOUT/CAMPMATES；官方 v0.6.8 #133 是同一问题的独立修复：抽出 `guardlock_active()`，把 `!stal_lock` 补到所有交接分支，并新增合成单测 `tests/test_coop_guardian.c` 和 Stal 解体/塔炮清理。两者经验：**owner 必须在同一帧、同一权威函数中计算一次“锁定”状态（瞄准/攻击窗口/解体/激光恢复/Stal 组装），所有分支（距离投票、被谁打、注意到、营火群体、客机健康）只读这个锁；不要在单个规则里各自判断**。迁移方向：
+1. `objects.inc` 的 owner 认领（carry/magnesis/stasis/hold/free/post-release）也应统一成 `obj_locked(o,now)` 并在 move/release/recon 所有 claim 路径只检查一次，避免 RIVERFLOAT/MAGNECHEST 这类特殊名过滤反复打补丁；
+2. `drops.inc` 拾取冲突（pouch/wallet diff、race、give-back）应统一成“拾取锁定/事务”，不要按名字或 3 秒环形表分别判定（卢比钱包检测就是一例）；
+3. `enemyrag`/`enemyweapon` 交接时把 `lo_hold/lo_new/lo_ground/rag_slots` 作为原子状态在 owner 切换时统一清理/交接，并配纯函数单测（如 `owner_vote`）；
+4. 任何 session 状态（KILLS-REJOIN、RECON、TBox 掉落）都用“权威日志+对端重放/去重”模式，而非每个现象各加一个特例。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

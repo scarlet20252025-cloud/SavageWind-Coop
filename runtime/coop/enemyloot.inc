@@ -136,7 +136,7 @@ static void loot_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     for (int k = 0; k < LOOT_WATCH; k++) {
         struct LootWatch *w = &loot_watch[k];
         if (!w->used) continue;
-        if (wood_crate(w->name) && !crate_item(name, drop_arrow_name(name))) continue;
+        if (crate_watched(w->name) && !crate_item(name, drop_arrow_name(name))) continue;
         bool held = weapon && w->weapons &&
                     ((a == w->gear[0] && id == w->gear_id[0]) || (a == w->gear[1] && id == w->gear_id[1]));
         bool as_weapon = held || (weapon && w->weapons && id > w->id && id - w->id <= LOOT_GEAR_IDS);
