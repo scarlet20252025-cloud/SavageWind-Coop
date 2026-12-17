@@ -72,6 +72,15 @@
 **验证**　2026-12-17 12:28 重新编译 `tests/test_coop_net.c` 并跑 17 个模式全 PASS（contact 含新增 `npc_owner_choice` 断言）；完整 `Co-op/build_coop.sh` 构建 exit 0，`build/coop-dist/Co-op/savagewind.exe` SHA-256 `9f8d8888440a3836801b5b678549010fd3f03ff8f98f81825c7fd535aac494c3`，`SavageWind-Coop.zip` SHA-256 `29a0a0a558c93b526e19eb3b95475161a5b166926dca8291eeb5e5a62e99ef9f`（0.6.7，protocol 127）；exe 含新日志字符串 `guest %d runs it now`。未安装到游戏目录（仍为旧 Travel 26e4d07 构建）、未做启动器冒烟、无三机实机。
 **边界/未测**　协议未升版（`OWNER` 位只在 host 本地列表，`build_enemies_for` 在发送前清除并转成现有 `GUEST_RUNS`/POS 位），但 **host 与所有 guest 都必须使用含本修复的同一构建**（旧 0.6.7 Contact host 仍只会把 guest NPC 给 partner，旧 guest 收到 owner 为其他 guest 的 relay 仍按原有 GUEST_RUNS 缺失逻辑跟随 host 位姿，不会跑错但 owner 归属仍旧）。NPC/道路帧逻辑无场景级测试（仅策略函数断言），尤其是 road 的 guest→host 复制、talk hold 与三 guest 切换需要实机复测；出问题可先 `SAVAGEWIND_COOP_NPC=0` / `SAVAGEWIND_COOP_ROADNPC=0` 关闭验证。
 
+## 09 咕咕鸡群可见性与房门动画同步（CUCCOVIEW / DOORSTATE，2026-12-17，提交 459784c）
+
+**CUCCOVIEW 现象/证据**　联机实测（0.6.7，NPCMULTI c1f20a6）中本机 `savagewind.log` 显示 `event now: ... Demo013_0 / Demo013_0`（13:55:20、13:57:29），无死锁、无 FATAL；但队员看不到玩家被一群咕咕鸡围攻。原因：`48bc95a` 为消除阻塞等待不仅把 Demo013_0 本地化，还从 `animal_name()` 删掉了 `Kokko`，咕咕鸡（含反击时生成的 `Animal_Kokko_*` 群）不再作为共享动物同步，远端没有这些鸡。
+**选择**　恢复 `animal_name()` 中的 `"Kokko"`（enemies.inc）：咕咕鸡重新按动物（Enemy 表，位置/AS 跟随）同步，行动端生成的反击鸡群会以 `SPAWNED` 运行时条目复制到对方；反击过场 `Demo013_0` 仍由 `local_reaction()` 保持本机（不重发 EV_STORY、不恢复 `story_hold` 阻塞等待），所以旧死锁不会回来。代价：双方各自的鸡位置/AI 可能短时不一致、可能短暂重复；抱鸡（`CARRYOWN`）沿用已有保护。
+**DOORSTATE 现象/证据**　队友开房门：本机日志 13:57:52 `doors: the other player plays DoorSlideOpenR: TwnObj_Village_SheikerDoor_A_01 opens here (Slide, 0.9 m)`，13:57:56 本机 `closed again (Close_Slide)`（固定 3.5 s 计时）。用户反馈另一边门是关的且出不来、打不开。`doors.inc` 本来就是“只播动画、不动本地门的 AI 和碰撞”（见文件头注释），开门时长/碰撞两端各自不同 → 会出现一端显示开、另一端仍堵死。14:00:11 后 host 状态包停止，本机 14:00:21 记 `host lost (no state packet for 10 s)`，本机无 FATAL；朋友端崩溃需其 `Co-op/play/savagewind.log` / `exit.log` 才能定位，现有证据不能归因于门。
+**选择**　在真正的门 AI/碰撞状态同步实现前，`doors_on()` 改为默认关闭的 opt-in：仅 `SAVAGEWIND_COOP_DOORS=1` 时恢复旧的仅动画行为；默认各端门完全本地处理，避免“看着开、走不过/被关在里面”。没有协议变更。
+**验证**　2026-12-17 14:07 构建 `Co-op/build_coop.sh` exit 0；`build/coop-dist/Co-op/savagewind.exe` SHA-256 `40a883cc8df4b0085d0a5e4387addacdb9feb6b3c0be063d244c1f7c61ccf301`，`SavageWind-Coop.zip` SHA-256 `e37fded8803b5fe69b6a246df37d30d4f1aefc2f7de89385f79dcaad8a61a228`（0.6.7，protocol 127）；`tests/test_coop_net.c` 17 模式全 PASS。已覆盖本机游戏目录的 Co-op 文件（保留 play/local；`savagewind.ini` 已是 Direct、39.108.93.52:10010、code 233）。
+**未测/下一步**　双端都需更新到同一新构建（含本提交）才能共同生效；三机/真实画面验证待做。真正的房门状态同步有待研究门 AI/碰撞接口（不是 play_anim）；朋友闪退需取回其日志再定位。开关 `SAVAGEWIND_COOP_DOORS=1` 仅用于对比旧行为，不建议日常开启。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
