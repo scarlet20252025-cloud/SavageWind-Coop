@@ -238,6 +238,11 @@
 ## 40 HAIRTEX A/B 开关与 sk 发送进度修复（2026-12-18 01:57）
 
 按 lookcrash 报告加入诊断开关 `SAVAGEWIND_COOP_HAIRTEX=0`：跳过 `armor_frame` 的 `hair_tex_bind`（含 dye holder/纹理重绑），用于 Linkle 卓拉服崩溃 A/B（默认行为不变；此前已实测崩溃由 `operator new(0x18)` 未判空导致，需验证是否与 hair_tex_bind 的 holder 分配相关）。同时修 `gate.inc::sk_frame`：周期 15s 重发不再打断正在发送的 `sk_send_i` 进度（仅当 sk_send_i<0 时触发周期重发；发完更新下一次 resend_ns），避免队列阻塞时反复只发头部。构建 exit 0，17 模式 ALL_OK，exe SHA-256 289966f6c5e5f28dcbf7ca080cbc93f0ca6f83d978a41b3b11975f38e4c7f2d3，已装本机。
+## 41 loot_own 已拾取记录与 RECON 敌杀记录（2026-12-18 02:02）
+
+- `enemyloot.inc::LootOwn` 新增 `picked`：本地掉落 actor 先消失（被自己拾取）时不再只写 “gone: kept” 却立即删除记录；保留记录直到对端共享副本到达，到达后发送 `COOP_DROP_PICKED` 并从 drops 表移除该副本，避免两端各一份。
+- `gate.inc` 的 `MainField_Enemy_` 分支现在在 host 收到/处理他人/自己的世界击杀事件时调用 `recon_note_world(&w)`，让 RECON 重放也覆盖敌人击杀（此前该分支提前 return，host journal 不记）。重进对账与 SESSIONKILLS 协同，RECON 重放对已死旗标幂等。
+构建 exit 0，17 模式 ALL_OK，exe SHA-256 ac5413da521a7c3f7a5de7583c03ec4cc6ce33d19aa983b0482453a4e428a3cd，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

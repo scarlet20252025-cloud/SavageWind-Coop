@@ -877,6 +877,7 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             reward_route()->taken = false;
             bool replay = w.area == SK_REPLAY;  // (SESSIONKILLS: a partner's earlier kill, sent again)
             sk_record(w.flag, w.hashid);  // (also while loading: set when our world is loaded, sk_frame)
+            if (world_ev_origin >= 0 && coop_net_is_host() && !world_pend_replay && !world_force_apply) recon_note_world(&w);
             if (!fardeath_on() || !local_in_world()) return;
             int32_t wfv = gdt_get_bool(w.flag);
             if (wfv > 0) return;

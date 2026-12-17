@@ -85,7 +85,7 @@ static struct LootWatch {
     char name[48];
 } loot_watch[LOOT_WATCH];
 // Our loot of an enemy the other game runs, waiting for that game's copy of it.
-static struct LootOwn { uint64_t actor, found_ns, near_ns; uint32_t id; float pos[3]; char name[COOP_DROP_NAME], foe[48]; } loot_own[LOOT_OWN];
+static struct LootOwn { uint64_t actor, found_ns, near_ns; uint32_t id; float pos[3]; char name[COOP_DROP_NAME], foe[48]; bool picked; } loot_own[LOOT_OWN];
 static int loot_own_n;
 static uint32_t loot_claimed[64];  // copies (drop ids) that already stood in for one of our items
 static int loot_claimed_next;
@@ -298,8 +298,8 @@ static void enemyloot_frame(Cpu *c) {
         if (!near) o->near_ns = 0;
         else if (!o->near_ns) o->near_ns = loot_t;
         bool unmatched = near && loot_t - o->near_ns > LOOT_NEAR_WAIT_NS && loot_t - o->found_ns > LOOT_NEAR_WAIT_NS;
-        const char *end = !alive ? "gone (picked up here?) before the copy came: kept"
-                        : loot_t - o->found_ns > LOOT_KEEP_NS ? "no copy came in 5 min: kept" : NULL;
+        if (!alive) o->picked = true;  // keep the record so an arriving copy can be removed, not spawned twice
+        const char *end = loot_t - o->found_ns > LOOT_KEEP_NS ? "no copy came in 5 min: kept" : NULL;
         for (int j = 0; !end && j < drop_n; j++) {
             struct Drop *d = &drops[j];
             if (d->ours || strcmp(d->name, o->name) || d->made_ns + 3000000000ull < o->found_ns || !drop_alive(d) ||
@@ -309,8 +309,14 @@ static void enemyloot_frame(Cpu *c) {
             for (int k = 0; k < 64; k++) used |= loot_claimed[k] == d->id;
             if (used) continue;
             loot_claimed[loot_claimed_next++ & 63] = d->id;
-            end = despawn_now(c, o->actor, ACTOR_DELETE_REASON) ? "the copy is here: ours deleted"
-                                                                : "the copy is here, ours could NOT be deleted";
+            if (o->picked) {
+                // We already picked up our own roll before the shared copy arrived: tell the sender and remove the copy.
+                drop_gone_send(d, COOP_DROP_PICKED);
+                end = "copy was already taken here: removed from our drops";
+            } else {
+                end = despawn_now(c, o->actor, ACTOR_DELETE_REASON) ? "the copy is here: ours deleted"
+                                                                    : "the copy is here, ours could NOT be deleted";
+            }
         }
         if (!end && unmatched)
             end = despawn_now(c, o->actor, ACTOR_DELETE_REASON)
