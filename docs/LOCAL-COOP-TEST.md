@@ -37,3 +37,14 @@ for mode in contact flow multi-handover multi-objects rejoin multi multi-guest m
 clang -O1 -Iruntime tests\test_coop_crate.c -o build\test_coop_crate.exe && build\test_coop_crate.exe
 ```
 这些只验证协议/纯逻辑；游戏状态仍需分屏/双机实测。
+
+## 分屏测试能证明什么、不能证明什么（重要）
+- 分屏第二玩家并不是共用玩家 1 的存档：文档写明 P2 在自己的半屏加载存档，保存位置是 `Co-op\play\split-player2`；
+  但两个实例在**同一台电脑、同一份 Co-op/overlay 安装、同一游戏版本**下运行，且 localhost 延迟接近 0、几乎不丢包。
+- 能较可靠验证：协议/状态同步逻辑是否触发（session kills 重发、TBox 破坏 → 掉落事件 → 拾取、enemy owner 交接/崩溃路径）、
+  单人/双人存档状态是否被错误修改、本机日志里的事件序列。
+- 不能等价替代真实联机：真实网络延迟/丢包/重排/分片、Steam 传输 result 25、NAT/FRP/EasyTier 路由、两台机器的
+  独立存档/加载时序/显存与帧率差异、双方不同 overlay/模组版本、主机崩溃导致客机失联等，都必须等朋友上线（或双实例+网络故障注入）验证。
+- 更接近真实双机的本机方案：两个独立游戏进程、各自独立的 `Co-op\play`（`SAVAGEWIND_DATA_ROOT` 指向不同副本）与不同
+  UDP 端口，通过 `127.0.0.1` 连接；仍共享 GPU 与公网，只用于验证存档/进程隔离和协议，不验证真实网络质量。
+- 网络层已有合成测试（`tests/test_coop_net.c` 的 `sim` 模式会注入 delay/loss/reordering）可覆盖部分丢包场景。
