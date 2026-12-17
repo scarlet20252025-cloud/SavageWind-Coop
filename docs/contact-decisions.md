@@ -48,6 +48,19 @@
 **未测边界**　没有三机实机复测。**本机游戏目录当前安装的仍是旧 Travel 构建**（`Co-op/savagewind.exe` SHA-256 `216b58a8…`，manifest 0.6.6 / protocol 126），不是 0.6.7 Contact（protocol 127，`build/savagewind.exe` SHA-256 `91d515e7…`）；在旧版上复测仍会复现等待。要验证需全员更新到同一新包。现有崩溃日志 `build/crash2332`（23:34）发生在 `Demo331_0` 做饭过场之后、avatar 头部 puppet 重建时（`FATAL: no function at f800000070010965`），没有 Demo013_0 记录，不能归因咕咕鸡；一般性闪退仍未结案。
 **下一步**　在 0.6.7 Contact 构建上做三机实机：打鸡触发反击、队友在过场中离开/重连/对话中触发，确认无 `hang-watch`、无 `story: waiting`、无 FATAL；同时观察 `story: ... told the other player` 不应再为 Demo013_0 出现。
 
+## 07 蝙蝠/野生动物与 NPC 同步修复复查（2026-12-17，程序 f615e83）
+
+**复查范围**　`48bc95a` 引入的 `Enemy_Keese`/动物副本去重、`wildlife_spawn_fresh`/`wildlife_follow_range`、`road_rider`/`road_sync_name`、`npc_follow` 坐骑保护与 `horse.inc` 骑手修订；这些改动不在本机已安装的 Travel 构建（`26e4d07`）里。
+**证据（代码）**　
+- 旧行为：guest 距 host <100m 时立即删除自己所有未受击的 Keese（字符串 `the host's swarms are shown`）；现在该段已删除（[enemies_frame.inc](runtime/coop/enemies_frame.inc) 中已无该分支）。新逻辑：仅当宿主同 id 的 Keese 副本已创建、存活、`following`、出生 ≥150ms、名称一致（`keese_replacement`，`combat_visual.inc:19-22`）且宿主位姿 age<0.35s 时，才在 30m 内一对一删除本机原生 Keese；每个副本只替换一只（`keese_paired`）；没有合格副本就保留本机蝙蝠。`Animal_` 运行时副本需 `wildlife_spawn_fresh`（age<0.65s、heard<0.75s）且在 65m（近期卸载 60s 内 42m）内才创建；跟随距离 85/65/42m（`beam_watch.inc`），Keese 副本创建失败重试由 5s 缩短为 0.75s。
+- NPC：`road_rider()`（`social_visual.inc:20-27`，骑马的 `Npc_Road_` 清单）现在同时被 `road_sync_name()`（`road_name`，guest/host 均不再同步骑手）和 `npc_name()` 排除；`npc_follow` 对 `horse_rider_name()` 且远端/本地 AS 含 `Horse`/`Ride` 的旅人释放为本地 AI（"traveller follows local mount"）。`horse.inc`：预挂鞍马匹共享改为需 `SAVAGEWIND_COOP_HORSEOWN=1`（默认由旧的开变成关）；鞍/缰候选需距马体 <0.75m（`horse_tack_matches`）；`RiderMark` 30s 缓存防短时流送缺口；座鞍偏移 >阈值 450ms 重选马；换同型号马会 `horse_forget`。
+**已跑测试**　2026-12-17 11:52 在 f615e83 代码上重编 `tests/test_coop_net.c` 的 17 模式全 PASS；`contact` 日志含 `PASS Keese: controller, pending, dead, warmup, stale and following`、`PASS rider: unmounted saddled horse ignored by default, explicit opt-in`、`PASS horse: adjacent saddle, rider mismatch and invalid pose`、`PASS Guardian fixed ray, recovery lock and wildlife streaming hysteresis`，并断言 `road_sync_name("Npc_Road_026")==false`、`"Npc_Road_005"==false`、`"Npc_Road_001"==true`、`"Animal_Donkey_A"==true`。
+**构建核对**　仓库 `build/savagewind.exe`（2026-12-17 11:04，SHA-256 `91d515e7…`，即 0.6.7 Contact 构建）含新字符串 `traveller follows local mount`、不含旧 `the host's swarms are shown`；游戏目录当前旧 exe（`216b58a8…`，Travel `26e4d07`）相反，证明旧版仍带旧的蝙蝠“宿主附近即清空全部”逻辑和旧骑手处理。
+**残留与未测**　
+- NPC/道路同步的归属、距离与 `partner_here` 仍使用 `coop_net_get_remote()`（默认 `partner_pid` 视图）；`npc.inc`/`roadnpc.inc` 无 `coop_net_view`/`coop_net_world_players` 调用。3 人房里额外客机不在主人/NPC 归属决策和 `lock` 判定内，只能借主机转发跟随；这是已知的 partner-only 限制，未在本次修复。
+- `npc.inc`/`roadnpc.inc` 帧逻辑没有独立场景测试（现有测试只覆盖纯函数策略和断言）；Keese 去重需要副本进入 `following` 且位姿新鲜，丢包/抖动时有意允许短暂重复；真实三机手感仍待验证。
+- 本机游戏目录不是新构建；必须安装 0.6.7 Contact（protocol 127）后才能实测以上修复。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
