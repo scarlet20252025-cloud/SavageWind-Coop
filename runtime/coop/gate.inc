@@ -307,6 +307,16 @@ static bool foundrupees_on(void) {
     static int c = -1;
     return env_on("SAVAGEWIND_COOP_FOUNDRUPEES", &c) && !shared_rupees_on();
 }
+// (RUPEE_SHARE) opt-in only: the user clarified broken chest rupees must sync as chest destruction + dropped item
+// actors, not a silent wallet grant. Kept disabled by default until the drop-layer fix lands.
+static bool rupees_share_on(void) {
+    static int c = -1;
+    if (c < 0) {
+        const char *v = getenv("SAVAGEWIND_COOP_RUPEE_SHARE");
+        c = v && strcmp(v, "0") != 0;
+    }
+    return c;
+}
 static bool enemyloot_on(void);  // (enemyloot.inc: SAVAGEWIND_COOP_ONEWORLD)
 static bool fruitzone_on(void);  // (trees.inc: SAVAGEWIND_COOP_FRUITZONE)
 // (ONEWORLD FARPICK) a placed weapon in a live enemy's hand here (its equipment slot 0/1): not ours to remove.
@@ -2015,8 +2025,8 @@ static void world_frame(Cpu *c) {
         if (!acq.open && wallet > rupee_prev) {
             if (!rupee_buf_ns || now - rupee_buf_ns > 2000000000ull) rupee_buf_base = rupee_prev;
             rupee_buf_ns = now;
-            if (!scene_recent && !local_paused() && !framepace_in_event() && !spawn_hold() && !shared_rupees_on() &&
-                wallet - rupee_prev <= 9999) {
+            if (rupees_share_on() && !scene_recent && !local_paused() && !framepace_in_event() && !spawn_hold() &&
+                !shared_rupees_on() && wallet - rupee_prev <= 9999) {
                 if (!stand_pending) stand_pending = 0;
                 stand_pending += wallet - rupee_prev;
                 if (stand_pending > 9999) stand_pending = 9999;
@@ -2041,7 +2051,7 @@ static void world_frame(Cpu *c) {
     // flag came with no item after it). So during a scene (and 2 s after it) the "before" snapshot stays the one from
     // before the scene: a flag turning on at the scene's end still gets the items the scene gave. The window also
     // stays open while a scene runs (at most 40 s) and closes 1 s after the scene or the last item.
-    if (stand_pending && !acq.open && now - stand_last_ns > 2000000000ull && !scene_recent && !local_paused() &&
+    if (stand_pending && rupees_share_on() && !acq.open && now - stand_last_ns > 2000000000ull && !scene_recent && !local_paused() &&
         !spawn_hold() && !shared_rupees_on()) {
         CoopRupeeShare e = {stand_pending, 0};
         if (coop_net_send_event(COOP_EV_RUPEE_SHARE, &e, sizeof e)) {

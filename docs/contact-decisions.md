@@ -196,6 +196,9 @@
 ## 31 RUPEE_SHARE 重复累计修复（2026-12-18 00:44）
 
 自查发现 RUPEE_SHARE 初版在 `scene_recent` 为真且无 acq 时，`rupee_prev` 按设计保持旧值，几帧内 `wallet - rupee_prev` 相同却被逐帧累加到 `stand_pending`（可能重复/放大卢比）。已把 `event_end_ns/scene_recent` 计算移到钱包块之前，并在独立卢比累计条件加入 `!scene_recent`；2 秒后无 acq 才发送，接收端逻辑不变。构建 exit 0，17 模式 ALL_OK，exe SHA-256 3d66e2d8d70b19b2c0a65ca56b916416e0933bdfdd590553d511de0130bece06，已热替换；未实机验证。
+## 32 用户澄清：破箱卢比应在“箱子破坏 + 掉落物”层同步（2026-12-18 00:48）
+
+用户澄清：箱子是被打爆后卢比掉落在地上再自己捡起，本质是箱子破坏与掉落物同步，而不是直接给对方钱包加钱。因此 RUPEE_SHARE（钱包独立增益）改为默认关闭的 opt-in（需 `SAVAGEWIND_COOP_RUPEE_SHARE=1` 才启用），不再默认生效；正确方向是把 `TBox_*`（铁箱/木箱）破坏纳入现有 `loot_break`/`loot_watch`/`drop_new`（`loot_want` 已包含 Rupee、`crate_item` 已含 Obj_Rupee/Item_，但 `wood_crate`/`crate_source` 仅覆盖 Kibako*，TBox 未进入；同时要处理接收端箱子 life 0 自身掉落的去重/幽灵逻辑与卢比拾取检测用钱包而非 pouch）。当前先禁用捷径，下一步按该路径实现并测试。构建 exit 0，17 模式 ALL_OK，exe SHA-256 0086935e46d5bec80da40d8c938098118d0c78c1395594d089d292de3a0ae324，已热替换。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
