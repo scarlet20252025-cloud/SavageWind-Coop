@@ -527,7 +527,7 @@ static void obj_send_ev(const struct Obj *o, int kind, const float vel[3]) {
 #define A_ACTOR_LIFE_VF 0x2b8      // actor vfunc: the life's address (Pot/Barrel: actor+0x848)
 #define BRK_NEAR_M 40.0f           // a vanish this close to one of us is a break (unloads happen far away)
 #define BRK_WAIT_NS 250000000ull   // a vanish is sent after this (a load in between drops it)
-#define BRK_MASS 6                 // more vanishes than this within the wait: a load, nothing sent
+#define BRK_MASS 16                 // more vanishes than this within the wait: a load, nothing sent
 #define BRK_KILL_NS 1500000000ull  // the game's break did not remove our copy by then: delete it
 #define BRK_MAX 128
 static bool brk_on(void) {
@@ -633,7 +633,10 @@ static void brk_pend_drop(const char *why) {
 }
 static void brk_pend_flush(uint64_t now) {
     if (reload_guard()) { brk_pend_drop("a save loads"); return; }
-    if (brk_pend_over) { brk_pend_drop("too many at once: a load or an unload"); return; }
+    if (brk_pend_over) {  // (DROP4P) do not drop the whole queue; send what fits and note the overflow
+        LOG("[coop] break: %d vanished object(s) overflowed the pending queue (not sent)\n", brk_pend_over);
+        brk_pend_over = 0;
+    }
     for (int i = 0; i < brk_pend_n; i++) {
         if (now - brk_pend[i].at_ns < BRK_WAIT_NS) continue;
         EvObj e;
@@ -1020,7 +1023,10 @@ static void objects_frame(Cpu *c) {
     float me[3] = {0, 0, 0};
     if (local_in_world()) memcpy(me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
     struct ObjNear nr;  // (59: every world player near us; two players: the partner)
-    obj_near_players(&nr, here, !strncmp(area, "CDungeon", 8), overworld, me);
+    // (PHYS4P) Every non-overworld area (shrines CDungeon*, Divine Beasts MainFieldDungeon/Remains*) shares objects
+    // with same-area players regardless of 3D distance; previously only CDungeon* was exempt and remnants/beasts
+    // stopped the whole object sync for a player (Magnesis objects simply vanished on their screen).
+    obj_near_players(&nr, here, !overworld, overworld, me);
     bool together = nr.n > 0 && local_in_world();
     if (here != obj_area || !local_in_world()) {  // (a load: the actors are gone)
         if (obj_n) LOG("[coop] objects: %d forgotten (area change or load)\n", obj_n);
@@ -1399,7 +1405,9 @@ static void objects_frame(Cpu *c) {
         static int river_c = -1;
         // (MAGNECHEST, 2026-12-17) TBox_* (iron chests etc.) are NOT river-floating objects: Magnesis moves them
         // slowly (<1.5 m/s), and the RIVERFLOAT hold fixed our copy at their pose and broke the Magnesis follow.
-        bool river = overworld && !hinged && !obj_is_ball(o->name) && strncmp(o->name, "TBox_", 5) != 0 &&
+        // (PHYS4P) RIVERFLOAT must not hold Magnesis metals still: exclude iron/metal/steel names too, not only TBox.
+        bool metal = strstr(o->name, "Iron") || strstr(o->name, "Metal") || strstr(o->name, "Steel");
+        bool river = overworld && !hinged && !obj_is_ball(o->name) && strncmp(o->name, "TBox_", 5) != 0 && !metal &&
                      !strstr(o->name, "Raft") && env_on("SAVAGEWIND_COOP_RIVERFLOAT", &river_c);
         {
             static const float zero[3] = {0, 0, 0};

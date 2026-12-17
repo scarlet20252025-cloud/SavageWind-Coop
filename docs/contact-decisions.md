@@ -246,6 +246,14 @@
 ## 42 卢比掉落 race 钱包分支（2026-12-18 02:07）
 
 `drops.inc` 的 `DropRace`/`drop_give_back` 原仅支持 pouch；现新增 rupee/wbase：`drop_give_back` 对名字含 Rupee 的掉落从钱包扣 1；PICKED 双捡 race 对卢比用钱包差额结算，待归还 race 记录 wbase=当前钱包-1；`drops_race_frame` 对卢比检查钱包而非 pouch。构建 exit 0，17 模式 ALL_OK，exe SHA-256 2dcabf0237317b4ca18a0541d128104b082456b7bd563c52e8fd24526e61a763 已装本机；未实机验证。
+## 43 用户最新优先级后的状态同步修复批次（2026-12-18 02:24）
+
+用户明确：状态同步是重点（4 人物理/怪物/动物/过场防卡死/掉落破坏），门次要。已建立 `docs/USER-FEEDBACK.md` 台账，并派 4 个只读子代理（cutscene-sync/physics4p/enemyanimal4p/drop4p）深挖。本轮高置信修复：
+- **STORYGUARD**：`story.inc` 内层 Demo 只有在外层 flow 本身是共享过场或 `Npc_*` 时才共享（`Water_Relic/RinelMt` 这类 quest/系统 flow 调用的内层 Demo 不再单独拉对端），`coop.c` 的 `demo_as` 不再无限绕过 spawn hold（30s 上限，超时日志 `spawn hold: over (demo cap)`），`evcalm.inc` 远端状态新鲜度 1s→3s 减少过场中 hide/show 抖动。
+- **PHYS4P**：`objects.inc::obj_near_players` 对所有非 overworld 区域（含神兽内 `MainFieldDungeon/Remains*`）同区对象都共享（不再只 CDungeon*），修复神兽/室内某玩家完全收不到对象（Magnesis 不可见）；RIVERFLOAT 排除 Iron/Metal/Steel（+ TBox）避免金属被固定。
+- **ENEMY4P**：`enemies.inc` owner 投票的 `worlds` 新鲜度 1s→3s；LYNELHOLD 已有 3s/handback 5s；已有 layer1 清理。
+- **DROP4P**：`enemyloot.inc::loot_pair()` 由“恰好 2 人”改为任意 world player（3–4 人房敌人/破坏物掉落才共享）；`crate_item` 补 Armor_/Obj_Heart 但排除 Obj_BreakBox 等；`brk_pend` 溢出不再清空全队列、`BRK_MASS` 6→16；`drop_hold_q` 8→32；`LOOT_WATCH/OWN` 16/32→32/64；`drops.inc` Rupee race 基线修正（不再 w-1 立即误触发；PICKED race 对卢比传 wallet_base）。
+构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 cf7d415432aad34bd9496dadeb3a91886f711568d73b09394c6393831baf7e2d，已装本机；未实机验证。仍待做：4 人敌包 16 条/分片槽、owner 候选窗口/报告选槽、fauna/wildlife/horse 覆盖额外 guest、drop 70m/周期重播、TBox 完整实测。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

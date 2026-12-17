@@ -49,7 +49,7 @@
 // arrows) stay each game's own and are logged ("not shareable").
 // SAVAGEWIND_COOP_ONEWORLD=1 turns it on (off by default: every player in the room must use the same setting). The
 // same switch keeps a chest's / placed item's contents with whoever took them (gate.inc, world_item_kept).
-#define LOOT_WATCH 16
+#define LOOT_WATCH 32
 #define LOOT_NEAR_M 3.0f
 #define LOOT_AFTER_NS 4000000000ull     // after the body vanished / the break
 #define LOOT_WEAPON_M 15.0f
@@ -62,7 +62,7 @@
 #define LOOT_MATCH_M 15.0f              // our item and the other game's copy (each game's body falls its own way)
 #define LOOT_NEAR_WAIT_NS 6000000000ull  // our item, with us near it, waits this long for the copy, then goes
 #define LOOT_KEEP_NS 300000000000ull     // ... and with us far from it, this long, then stays
-#define LOOT_OWN 32
+#define LOOT_OWN 64
 static bool enemyloot_on(void) {
     static int on = -1;
     if (on < 0) on = getenv("SAVAGEWIND_COOP_ONEWORLD") && !strcmp(getenv("SAVAGEWIND_COOP_ONEWORLD"), "1");
@@ -183,8 +183,9 @@ static void loot_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
 }
 
 static bool loot_pair(void) {
-    uint32_t others = coop_net_players(5.0);
-    return others && !(others & (others - 1));
+    // (DROP4P) 3–4 player rooms: any connected other player can receive the loot watch; previously only exactly one
+    // other player (2-player rooms) qualified, so enemy/breakable loot was not shared at all in 3–4 player games.
+    return coop_net_world_players(5.0) != 0;
 }
 static struct LootWatch *loot_watch_open(const char *what, uint32_t hash, const float pos[3], bool share, uint32_t id_max,
                                          uint64_t now) {

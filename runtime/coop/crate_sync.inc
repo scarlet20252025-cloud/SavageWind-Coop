@@ -15,6 +15,6 @@ static bool crate_source(const char *name, bool share, bool fast, bool enabled) 
     return tbox_crate(name);                     // TBox: independent of CRATEFIX; both sides watch
 }
 static bool crate_item(const char *name, bool arrow) {
-    return arrow || !strncmp(name, "Item_", 5) || !strncmp(name, "Weapon_", 7) ||
-           !strncmp(name, "Obj_Rupee", 9) || !strcmp(name, "BeeHome");
+    return arrow || !strncmp(name, "Item_", 5) || !strncmp(name, "Weapon_", 7) || !strncmp(name, "Armor_", 6) ||
+           !strncmp(name, "Obj_Rupee", 9) || !strncmp(name, "Obj_Heart", 9) || !strcmp(name, "BeeHome");
 }

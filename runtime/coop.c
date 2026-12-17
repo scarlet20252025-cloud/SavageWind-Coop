@@ -354,6 +354,9 @@ static bool despawn_now(Cpu *c, uint64_t actor, int reason) {
 #define SPAWN_HOLD_AFTER_NS 1500000000ull
 #define SPAWN_HOLD_TOWER_AFTER_NS 4000000000ull
 #define SPAWN_HOLD_EVENT_MAX_NS 20000000000ull
+// (STORYGUARD) Demo/held events previously bypassed the 20 s spawn-hold cap forever (demo_as); cap them at 30 s so a
+// stuck cutscene cannot permanently block co-op actors/puppets (log once, then release spawns).
+#define SPAWN_HOLD_DEMO_MAX_NS 30000000000ull
 #define SPAWN_FAIL_HOLD_NS 5000000000ull
 #define SPAWN_FAIL_HOLD_MAX_NS 60000000000ull
 const char *framepace_event_name(void);
@@ -416,6 +419,11 @@ static void spawn_hold_frame(uint64_t now) {
     shold.in_event = ev;
     bool demo_ev = th && ev && (spawn_hold_demo_event(nm) || spawn_hold_demo_event(shold.event));
     bool demo_as = ev && (th ? (evcalm_link_held(shold_local_as) || demo_ev) : !strncmp(shold_local_as, "Demo", 4));
+    if (demo_as && now - shold.event_since_ns > SPAWN_HOLD_DEMO_MAX_NS) {
+        static bool said_demo_cap;
+        if (!said_demo_cap) said_demo_cap = true, LOG("[coop] spawn hold: over (demo cap %.0f s)\n", SPAWN_HOLD_DEMO_MAX_NS / 1e9);
+        demo_as = false;
+    }
     if (demo_as != shold.demo_as) {
         shold.demo_as = demo_as;
         if (demo_as) LOG("[coop] spawn hold: our Link is held by the event%s%s (AS %s)\n", shold.event[0] ? " " : "",

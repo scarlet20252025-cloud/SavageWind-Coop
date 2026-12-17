@@ -68,7 +68,7 @@ static bool evcalm_held(void) { return evc.held; }
 static bool evcalm_partner_in_event(void) {
     CoopAsTree t;
     double age = 0;
-    if (!coop_net_remote_astree(&t, &age) || age > 1.0 || !(t.flags & COOP_ASTREE_VALID)) return false;
+    if (!coop_net_remote_astree(&t, &age) || age > 3.0 || !(t.flags & COOP_ASTREE_VALID)) return false;  // (STORYGUARD: was 1.0; a stale packet mid-cutscene toggled the hide state)
     const char *n = t.as[0] < COOP_AS_NAME_COUNT ? coop_as_names[t.as[0]] : NULL;
     return !t.as[0] || !n || starts(n, "Demo") || starts(n, "Talk");
 }

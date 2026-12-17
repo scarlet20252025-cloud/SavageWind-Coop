@@ -3545,7 +3545,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     double age = 99;
     // (58) the guest weighed against us: the partner, or with more world guests the one enemy_pick_guest names
     int gid = coop_net_is_host() ? coop_net_partner_id() : 0;
-    uint32_t worlds = coop_net_is_host() ? coop_net_world_players(1.0) & ~1u : 0;
+    uint32_t worlds = coop_net_is_host() ? coop_net_world_players(3.0) & ~1u : 0;  // (ENEMY4P) 1s was too short for 4 players
     bool multi = gid > 0 ? (worlds & ~(1u << gid)) != 0 : worlds != 0;
     // A room shrinking to one guest must not leave a departed second
     // guest's id attached to the enemy.

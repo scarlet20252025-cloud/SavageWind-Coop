@@ -282,7 +282,7 @@ static bool drop_gone_replay;
 static char drop_giveback_dev[COOP_DROP_NAME];  // `coop giveback <name>` (dev)
 // (2026-11-17) the other player's drops that arrived while the spawn hold was on (coop.c spawn_hold: an event or a
 // load runs here): made once it is over (drops_frame), instead of being lost.
-static CoopDrop drop_hold_q[8];
+static CoopDrop drop_hold_q[32];  // (DROP4P) was 8: held drops were silently lost when >8 arrived during spawn hold
 static int drop_hold_n;
 // (FARDROP, split test 2026-12-02: a Bokoblin's Item_Enemy_00/01 made here 60 m from our Link were "gone here by
 // itself" within a second - the game removes a far material - while its bow stayed; made 28 m away they stayed) A
@@ -1024,11 +1024,7 @@ static void drop_race_add(const struct Drop *d, int32_t base, bool give, uint64_
     drop_race[drop_race_n].id = d->id, drop_race[drop_race_n].base = base, drop_race[drop_race_n].give = give;
     drop_race[drop_race_n].until_ns = now + DROP_RACE_NS;
     drop_race[drop_race_n].rupee = strstr(d->name, "Rupee") != NULL;
-    drop_race[drop_race_n].wbase = base;
-    if (drop_race[drop_race_n].rupee) {
-        int32_t w = -1;
-        if (sinv_rupee_now(&w)) drop_race[drop_race_n].wbase = w - 1;  // the race is already settled wallet-wise
-    }
+    drop_race[drop_race_n].wbase = base;  // for rupees the caller passes the wallet baseline before the pick-up
     snprintf(drop_race[drop_race_n].name, sizeof drop_race[0].name, "%s", d->name);
     drop_race_n++;
 }
@@ -1116,7 +1112,12 @@ static void drops_ev(Cpu *c, uint16_t type, const uint8_t *data, int len) {
                     memset(&tmp, 0, sizeof tmp);
                     tmp.id = g.id;
                     snprintf(tmp.name, sizeof tmp.name, "%s", drop_picked[k].name);
-                    drop_race_add(&tmp, pouch_count_of(tmp.name) - 1, true, now);
+                    int32_t race_base = pouch_count_of(tmp.name) - 1;
+                    if (strstr(tmp.name, "Rupee")) {
+                        int32_t w = -1;
+                        race_base = sinv_rupee_now(&w) ? w - 1 : 0;  // we already hold the picked rupEE; give it back after menu
+                    }
+                    drop_race_add(&tmp, race_base, true, now);
                 }
                 return;
             }
@@ -1147,7 +1148,7 @@ static void drops_ev(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         float me[3];
         drop_me(me);
         if (g.reason == COOP_DROP_PICKED && droprace_on() && (!alive || pd < GEAR_NEAR_M) && dist3(d->pos, me) < 4.0f) {
-            drop_race_add(d, d->base, !coop_net_is_host(), now);
+            drop_race_add(d, strstr(d->name, "Rupee") ? d->wallet_base : d->base, !coop_net_is_host(), now);
             LOG("[coop] drops: %s (id %08x) picked up there while ours is %s: watching our pouch (%d) for a double pick-up\n",
                 d->name, d->id, alive ? "on our Link" : "gone here", d->base);
         }

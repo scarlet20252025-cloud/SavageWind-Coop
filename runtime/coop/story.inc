@@ -510,7 +510,11 @@ static void story_frame(Cpu *c) {
         static const char *const solo[] = {"ClearRemains", "DisplayShop", "ArmorProcessing", "HorseAssociation"};
         bool ok = calldemo_watch(ev, flow, entry) && text_at(LD64(ev + 0x68), of, sizeof of) &&
                   text_at(LD64(ev + 0xc0), oe, sizeof oe);
-        if (ok && (!strncmp(of, "Demo", 4) || !strncmp(of, "SDemo_", 6))) ok = story_shared(of, oe);
+        // (STORYGUARD) Called Demo cutscenes are shared only from an outer flow that is itself shared (Demo*/SDemo_*)
+        // or a talk flow (Npc_*). A quest/system flow such as Water_Relic/RinelMt (Lynel scene) that calls a Demo
+        // internally stays local: replaying that inner Demo alone on the other game lacked the outer quest state and
+        // could freeze all players at the Lynel cutscene.
+        if (ok && !story_shared(of, oe) && strncmp(of, "Npc_", 4)) ok = false;
         for (size_t i = 0; ok && i < sizeof solo / sizeof *solo; i++)
             if (!strncmp(of, solo[i], strlen(solo[i]))) ok = false;
         if (ok) story_started(flow, entry, now, here, 0);  // (a called cutscene: the running event's matrix is not its own)

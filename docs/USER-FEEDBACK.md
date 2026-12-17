@@ -4,7 +4,7 @@
 
 | # | 反馈问题 | 优先级 | 状态/代码证据 | 当前处理/备注 |
 |---|---|---|---|---|
-| 1 | 人马（Lynel）过场动画几乎卡死所有玩家；剧情人马鬼畜动作/混乱抽搐/卡死 | P0 | 日志有 `event now: ... Water_Relic / RinelMt`、`evcalm: an event holds our Link (AS DemoWait)`；旧 `story_hold` 阻塞等待曾在咕咕鸡过场 57.8s 卡死；已改为异步 inbox，但共享过场相关风险未清 | 子代理 cutscene-sync 调查中；需要本机/朋友日志复现 |
+| 1 | 人马（Lynel）过场动画几乎卡死所有玩家；剧情人马鬼畜动作/混乱抽搐/卡死 | P0 | 已加 STORYGUARD（非共享外层 quest 不传播内层 Demo、demo_as 30s 上限、evcalm 3s 新鲜度）； 日志有 `event now: ... Water_Relic / RinelMt`、`evcalm: an event holds our Link (AS DemoWait)`；旧 `story_hold` 阻塞等待曾在咕咕鸡过场 57.8s 卡死；已改为异步 inbox，但共享过场相关风险未清 | 子代理 cutscene-sync 调查中；需要本机/朋友日志复现 |
 | 2 | 四人玩家状态下物理同步；磁铁（Magnesis）控制物体总有玩家完全看不到状态同步 | P0 | 日志曾有 `TBox_Field_Iron ... RIVERFLOAT` 错固定；已做 MAGNECHEST 排除 TBox；4 人对象分发/视图/owner 可能漏 guest | 子代理 physics4p 调查中；对象包是否覆盖所有 link 待查 |
 | 3 | 怪物状态/位置不同步（4 人）；人马原地跑步/动作混乱 | P0 | 已做 LYNELHOLD（3s 新鲜度/handback 5s 冷却）、enemy_takeover_clean（layer1 Move_* 清理）、wake/kick 守则；尚无实机验证 | 子代理 enemyanimal4p 调查中；需日志/分屏验证 |
 | 4 | 动物状态位置不同步（4 人：fauna/wildlife/critters/NPC/道路 NPC） | P0 | 已做 NPC multi 选择/咕咕鸡共享（CUCCOVIEW2）/keese 修复；fauna/wildlife 可能仅 partner 或本地 | 子代理 enemyanimal4p 调查中 |
