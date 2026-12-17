@@ -285,6 +285,9 @@
 ## 51 evanim 列表容量扩容（EVANIMCAP，2026-12-18 03:07）
 
 `EVANIM_MAX` 原为 `COOP_MAX_PLAYERS * 20`，但每个 avatar 实际要加入 avatar 1 + armor 3 + horse 4 + gear/held/glider/glidefx/pouch 等约 21+ 个 actor；满员/多额外 avatar 时会静默截断末尾 puppets，过场时冻结。改为 `COOP_MAX_PLAYERS * 24`。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 549166c12a46f9af833e7316566f068c7f170bf3a7e51e57742411a7acd6f432，已装本机；未实机验证。
+## 52 敌包预留槽按实际新条目数计算（ENEMYRESERVE2，2026-12-18 03:21）
+
+自查 ENEMY4P：原来只要 pick/pass0 就把 cap 固定为 COOP_ENEMY_MAX-4，即使没有新条目可发也会白白少发 4 个已加载敌人，导致这些敌人的位置在 guest 端停止更新。改为先统计本地条目中 `!g_has` 的实际数量，reserve=min(fresh,4)，cap=16-reserve；无新条目时仍可发满 16 个已加载敌人。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 c2a446d01f4ddf1b1190b36c63515ca8c7845bb3415ab3636f4c366f81953a49，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -2863,7 +2863,16 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
             // (ENEMY4P) In multi-world rooms leave 4 slots free for host-side entries g has not loaded yet (new spawns,
             // travellers, host NPCs); otherwise g's 16 slots filled with its own loaded enemies and the new ones never
             // reached it.
-            int cap = (pick && pass == 0) ? COOP_ENEMY_MAX - 4 : COOP_ENEMY_MAX;
+            int cap = COOP_ENEMY_MAX;
+            if (pick && pass == 0) {
+                int fresh = 0;
+                for (int i = 0; i < n_local; i++) {
+                    int ow0 = (int)((local_enemies[i].flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+                    if (!(ow0 == g || link_loaded(g, local_enemies[i].hash, now))) fresh++;
+                }
+                int reserve = fresh < 4 ? fresh : 4;
+                cap = COOP_ENEMY_MAX - reserve;
+            }
             for (int i = 0; i < n_local && q->count < cap; i++) {
                 CoopEnemyDamage o = local_enemies[i];
                 if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
