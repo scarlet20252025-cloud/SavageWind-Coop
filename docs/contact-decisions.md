@@ -176,6 +176,9 @@
 ## 26 Guardian 单测与本地 beam recovery 语义差异（2026-12-18 00:28）
 
 为适配上游 tests/test_coop_guardian.c 补了临时桩（beam_watch.inc、Enemy 新字段、local_paused/reload_guard/strike_live/world_ev_origin/coop_net_is_host）。测试可编译，但在断言 `!beam_guardian_aiming(1001u)`（发射后立即释放 pre-shot 锁定）处失败：本地 branch 的光束 recovery 窗口（`beam_recovery(beam_launch_ns/end_ns)`）按设计在发射后仍保持瞄准锁定；上游 v0.6.8 单测期望发射后释放。这是本地上游合并的行为差异，不是已验证的崩溃修复；暂不修改本地锁定语义，测试文件恢复上游原样并记录。
+## 27 箱子卢比不同步：代码路径复核（2026-12-18 00:30，尚未修改）
+
+复核 FOUNDRUPEES：`gate.inc` 只在 `acq.open == true`（由 chest/quest 的世界旗标采集窗口打开）时把 `wallet - from` 累加到 `acq.rupees` 并经 `coop_grant_wallet` 作为 `CurrentRupee` 项共享；无 acq 时钱包增益只写入 2 秒 `rupee_buf`，过期丢弃。`drops.inc` 的掉落跟踪由 pouch 数量 diff 触发，卢比直接进钱包不进 pouch，因此**被破坏箱子/怪物掉出的独立卢比拾取**不在共享路径内；铁箱被磁力破坏通常没有 chest 旗标/acq。未验证这块日志对应的具体箱子类型；修复需要为“世界内独立卢比 gain”增加不会与商店/出售混淆的 grant（例如带独立合成事件或 Item_Rupee actor 跟踪），在缺少日志验证前不改代码，以免重复发放。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
