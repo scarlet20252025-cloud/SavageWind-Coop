@@ -207,8 +207,7 @@ static void acq_send(void) {
     acq.open = false;
     session_flag_record(acq.w.flag, acq.w.hashid, acq.w.area);
     // Wallet fragments must follow this flag on every link, including deferred grants.
-    for (int left = acq.rupees > 99999 ? 99999 : acq.rupees; left > 0; left -= 999)
-        acq.items[acq.n++] = (EvItem){left > 999 ? 999 : left, FOUND_RUPEE_NAME};
+    acq.n = coop_grant_wallet(acq.items, acq.n, acq.rupees);
     if (coop_net_is_host()) recon_note_local(&acq.w, acq.items, acq.n);  // (RECON) our own share enters the journal
     uint64_t missed[COOP_MAX_PLAYERS];
     bool ok = coop_net_send_grant(&acq.w, acq.items, acq.n, missed);
@@ -1115,6 +1114,12 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
     } else if (type == 8) {  // EV_OBJ (objects.inc: a carried object let go / broken in the sender's game)
         objects_ev(c, data, len);
     } else if (type == COOP_EV_AREAFX) {  // (pvp.inc: the other player's arrow hit us / their bomb blew up)
+        if ((unsigned)world_ev_origin < COOP_MAX_PLAYERS && len == sizeof(CoopAreaFx)) {
+            CoopAreaFx fx;
+            memcpy(&fx,data,sizeof fx);
+            if ((fx.kind == COOP_AREAFX_FOE_SHOT || fx.kind == COOP_AREAFX_FOE_ARROW) &&
+                !flight_take(&flight_in[world_ev_origin],&fx,coop_net_my_id(),enemy_area,plat_now_ns())) return;
+        }
         pvp_areafx_ev(c, data, len);
     } else if (type == COOP_EV_DROP || type == COOP_EV_DROP_GONE) {  // (drops.inc: an item dropped / picked up there)
         drops_ev(c, type, data, len);
@@ -1334,7 +1339,13 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
     bool other = origin >= 0 && origin != coop_net_partner_id();
     if (other) coop_net_view(origin);
     world_ev_origin = origin;
-    if (type == COOP_EV_WORLD_REPLAY) recon_replay_ev(c, data, len);
+    if (type == COOP_EV_STRIKE) strike_receive(origin,data,len);
+    else if (type == COOP_EV_FLIGHT) {
+        if (len == sizeof(CoopFlight)) {
+            memcpy(&flight_in[origin].pending,data,sizeof(CoopFlight));
+            flight_in[origin].at = plat_now_ns();
+        }
+    } else if (type == COOP_EV_WORLD_REPLAY) recon_replay_ev(c, data, len);
     else if (type == COOP_EV_WORLD_REQ) recon_req_ev(origin);
     else world_event(c, type, data, len);
     world_ev_origin = -1;
@@ -1711,6 +1722,8 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
     }
 }
 static void progress_room_reset(void) {
+    memset(flight_in,0,sizeof flight_in);
+    for (int i=0; i<enemy_count; ++i) enemies[i].strike = (StrikeTrack){0};
     reward_reset();
     plateau_reset();
     world_pend_n = menu_share_n = 0;
@@ -1907,7 +1920,7 @@ static void world_frame(Cpu *c) {
                 acq.items[k].count += recent_gains[i].count;
                 from_buf[k] = true;
                 LOG("[coop] share: %s x%d more just before the flag: counted\n", recent_gains[i].name, recent_gains[i].count);
-            } else if (!drops_owns_gain(recent_gains[i].name, now) && !castle_item_own(recent_gains[i].name) && acq.n < 8) {
+            } else if (!drops_owns_gain(recent_gains[i].name, now) && !castle_item_own(recent_gains[i].name) && acq.n < COOP_POUCH_GRANT_MAX) {
                 snprintf(acq.items[acq.n].name, sizeof acq.items[acq.n].name, "%s", recent_gains[i].name);
                 from_buf[acq.n] = gaindedup;
                 acq.items[acq.n++].count = recent_gains[i].count;
@@ -1930,7 +1943,7 @@ static void world_frame(Cpu *c) {
             int k = 0;
             while (k < acq.n && strcmp(acq.items[k].name, cur[i].name)) k++;
             if (k == acq.n) {
-                if (acq.n >= 8) continue;
+                if (acq.n >= COOP_POUCH_GRANT_MAX) continue;
                 snprintf(acq.items[acq.n].name, sizeof acq.items[acq.n].name, "%s", cur[i].name);
                 acq.items[acq.n++].count = 0;
             }

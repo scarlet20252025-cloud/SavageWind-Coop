@@ -270,6 +270,9 @@ static void test_beam_motion(void) {
     assert(!wildlife_follow_range(70,false,false) && wildlife_follow_range(70,true,false));
     assert(!wildlife_follow_range(50,false,true) && wildlife_follow_range(30,false,true));
     puts("PASS Guardian fixed ray, recovery lock and wildlife streaming hysteresis");
+    assert(beam_keep_lock(0.52f, 0.27f, 1.35f));
+    assert(!beam_keep_lock(0.71f, 0.27f, 1.35f));
+    assert(!beam_keep_lock(1.36f, 1.30f, 1.35f));
     assert(beam_firing("BeamSmall") && !beam_firing("FoldWait"));
     for (int fps = 30; fps <= 120; fps += 30) {
         BeamMotion m = {0};

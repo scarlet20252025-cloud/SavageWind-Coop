@@ -624,6 +624,20 @@ typedef struct {
     float dir[3];         // finite, |x| <= 1.5 (0 0 0: none)
     float radius;         // 0..20 m
 } CoopAreaFx;
+// Optional companions to protocol 127. The actual damage is always a
+// normal, addressed AREAFX. Older builds can ignore both annotations.
+#define COOP_EV_STRIKE 61
+#define COOP_EV_FLIGHT 62
+typedef struct {
+    uint64_t serial;
+    uint32_t hash, area;
+    int8_t target;
+    uint8_t phase;
+    char action[30];
+} CoopStrike;
+typedef struct { CoopStrike strike; uint32_t projectile; int32_t victim; CoopAreaFx fx; } CoopFlight;
+bool coop_net_send_flight(int victim, const CoopFlight *f);
+
 bool coop_areafx_ok(const CoopAreaFx *e);  // (the receiver's validation; tests)
 
 // (protocol 32) Dropped items (runtime/coop/drops.inc), reliable events. An item the sender's player dropped from the
@@ -1188,6 +1202,16 @@ bool coop_enemy_pose_ok(const CoopEnemyPose *p);               // (the receiver'
 #define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
 typedef struct { float pos[3]; uint32_t hashid; char flag[96]; uint32_t area; } EvWorld;  // area: local_area() crc
 typedef struct { int32_t count; char name[64]; } EvItem;
+#define FOUND_RUPEE_NAME "CurrentRupee"
+#define COOP_POUCH_GRANT_MAX 8
+static inline int coop_grant_wallet(EvItem *items, int n, int32_t amount) {
+    if (!items || n < 0 || n > COOP_POUCH_GRANT_MAX) return n;
+    for (int left = amount > 99999 ? 99999 : amount; left > 0; left -= 999)
+        items[n++] = (EvItem){left > 999 ? 999 : left, FOUND_RUPEE_NAME};
+    return n;
+}
+
+_Static_assert(sizeof(CoopFlight) <= COOP_EVENT_DATA, "flight annotation fits an event");
 _Static_assert(sizeof(EvWorld) <= COOP_EVENT_DATA && sizeof(EvItem) <= COOP_EVENT_DATA, "event sizes");
 // Returns true when every connected world recipient accepted the complete grant.
 // missed, when supplied, receives the session of each saturated recipient.

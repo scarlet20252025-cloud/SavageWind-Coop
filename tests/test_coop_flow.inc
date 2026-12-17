@@ -7,6 +7,78 @@ static void grant_ack(int L, int n) {
     take_events(L, &ack);
     take_events(L, &ack);  // duplicate ACK cannot advance the ring twice
 }
+#include "coop/strike.inc"
+static void flow_combat(void) {
+    assert(COOP_VERSION == 127);
+    StrikeTrack t = {0}, second = {0};
+    CoopStrike begin = {.hash=42,.area=7,.serial=99,.phase=STRIKE_BEGIN,.target=2,.action="Attack_Swing"};
+    assert(strike_apply(&t,&begin,1,100) && strike_live(&t,101));
+    assert(!strike_apply(&t,&begin,1,102));
+    assert(strike_contact(&t,105) && strike_contact(&second,105));
+    CoopStrike end = begin;
+    end.phase = STRIKE_END;
+    assert(!strike_apply(&t,&end,2,110));
+    assert(strike_apply(&t,&end,1,120) && !strike_live(&t,121));
+    assert(!strike_apply(&t,&begin,1,130));
+    begin.serial=7;
+    assert(strike_apply(&t,&begin,2,140));
+    assert(!strike_apply(&t,&end,1,150) && !strike_contact(&t,151));
+    assert(strike_contact(&t,600000151));
+    assert(!strike_contact(&t,900000151));
+    CoopStrike death = begin;
+    death.phase=STRIKE_DEAD;
+    assert(strike_apply(&t,&death,2,600000160) && !strike_apply(&t,&death,2,600000170));
+    CoopFlight f = {.strike=begin,.projectile=123,.victim=2,.fx={.kind=COOP_AREAFX_FOE_SHOT,.damage=4}};
+    FlightInbox in = {.pending=f,.at=10};
+    assert(flight_take(&in,&f.fx,2,7,20));
+    in.at=22; assert(!flight_take(&in,&f.fx,2,7,23));
+    in.pending.projectile++;
+    in.at=24; assert(!flight_take(&in,&f.fx,1,7,25));
+    in.at=26; assert(!flight_take(&in,&f.fx,2,8,27));
+    in.at=28; assert(flight_take(&in,&f.fx,2,7,29));
+    assert(flight_take(&in,&f.fx,2,7,30)); // unannotated 127
+    assert(coop_net_send_flight(2,&f) && !wl[1].out_count && wl[2].out_count==2);
+    assert(wl[2].out[0].type==COOP_EV_FLIGHT && wl[2].out[1].type==COOP_EV_AREAFX);
+    while (wl[2].out_count < EVENT_QUEUE-1) assert(link_push(2,7,"a",1,0));
+    assert(coop_net_send_flight(2,&f) && wl[2].out[EVENT_QUEUE-1].type==COOP_EV_AREAFX);
+    assert(!coop_net_send_flight(2,&f));
+    link_reset(2);
+    puts("PASS attack ownership, simultaneous attackers, death, flight dedup, legacy hit and full queue");
+}
+
+static void flow_wallet(void) {
+    EvWorld w = {.flag="Test_Wallet"};
+    EvItem items[COOP_GRANT_MAX] = {0};
+    for (int i=0; i<8; ++i) {
+        items[i].count=1;
+        snprintf(items[i].name,sizeof items[i].name,"Pouch%d",i);
+    }
+    assert(coop_grant_wallet(items,8,-1)==8);
+    assert(coop_grant_wallet(items,8,999)==9 && items[8].count==999);
+    int n=coop_grant_wallet(items,8,100000);
+    assert(n==COOP_GRANT_MAX);
+    recon_note_local(&w,items,n);
+    recon_note_local(&w,items,n);
+    int index=recon_find(w.flag,crc_of(w.flag));
+    assert(index>=0 && recon_entries[index].n_items==n);
+    assert(coop_net_send_grant(&w,items,n,NULL));
+    for (int g=1;g<=2;g++) {
+        assert(wl[g].out_count==n+1 && wl[g].out[0].type==COOP_EV_WORLD);
+        int total=0;
+        for(int k=9;k<=n;k++) {
+            EvItem part;
+            memcpy(&part,wl[g].out[k].data,sizeof part);
+            assert(part.count<=999 && !strcmp(part.name,"CurrentRupee"));
+            total+=part.count;
+        }
+        assert(total==99999);
+        link_reset(g);
+    }
+    assert(coop_net_queue_replay(1,11,&w,items,n));
+    link_reset(1);
+    recon_n=0;
+    puts("PASS wallet: two guests, duplicate record, replay and 99999 rupees in 101 chunks");
+}
 static void flow_grants(void) {
     EvWorld w = {.flag = "MainField_Test"};
     EvItem items[8] = {0};
@@ -252,6 +324,8 @@ static int flow_main(void) {
     conn[1].used = conn[2].used = true;
     conn[1].session = 11;
     conn[2].session = 12;
+    flow_combat();
+    flow_wallet();
     flow_grants();
     flow_owners();
     flow_objects();

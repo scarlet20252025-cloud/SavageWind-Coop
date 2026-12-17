@@ -141,7 +141,9 @@ static bool fardead_take(uint32_t h) {
     for (int k = 0; k < 64; k++) if (h && fardead_hash[k] == h) { fardead_hash[k] = 0; return true; }
     return false;
 }
+#include "strike.inc"
 static struct Enemy {
+    StrikeTrack strike;
     uint32_t hash;
     uint64_t actor, unit;  // 0: not loaded here now (dead, unloaded, or not seen yet since a load)
     uint32_t unit_id;
@@ -3170,6 +3172,8 @@ static void enemy_target_frame(Cpu *c, struct Enemy *e, uint64_t now) {
     for (int t = 0; t < rav_n; t++) old_ok |= e->tgt_av && rav[t].actor == e->tgt_av;
     bool switch_av = want && e->tgt_partner && cav != e->tgt_av;  // (n4: from one remote avatar to another)
     if (want != e->tgt_partner || (switch_av && old_ok)) {
+        if (strike_live(&e->strike, now) && e->strike.source == coop_net_my_id() &&
+            (!e->tgt_partner || old_ok)) return;
         if (now - e->tgt_ns < TGT_HOLD_NS) return;
         if (strncmp(e->name, "Enemy_Octarock", 14) && switch_hold(c, e, now)) return;  // (Octoroks: their own aim rule)
         if (want && rav_n > 1)
@@ -3538,7 +3542,8 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
     }
     // The distance vote runs before the combat locks. Keep a healthy
     // runner through collapse and assembly, including guest-to-guest votes.
-    bool locked = firing;
+    bool committed = strike_live(&e->strike, now) && e->strike.source == (e->guest_runs ? e->owner_pid : 0);
+    bool locked = firing || committed;
     if (multi && e->guest_runs && stalsync2_on() && stal_body_name(e->name)) {
         char runner_as[32] = "";
         double sample_age = 99;
@@ -3621,7 +3626,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
                 stal_lock = true;
             }
         }
-        if (firing) stal_lock = true;
+        if (firing || committed) stal_lock = true;
         int want = -1;  // aggro: -1 no recent hit, 0 host, 1 guest
         // (NOTICE) the following side's copy noticed its Link while the running side's is not fighting: theirs now.
         // (want set: no distance / fight rule moves it back this frame; then BATTLE_HOLD keeps it while it fights)

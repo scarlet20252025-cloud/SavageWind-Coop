@@ -336,6 +336,7 @@ static bool foe_melee_on(void) {
     return on;
 }
 static struct FoeMelee {
+    uint64_t swing;
     uint64_t enemy, weapon, wunit;
     uint32_t wid;
     char wname[32], as[32];
@@ -554,6 +555,7 @@ static bool impact_at(Cpu *c, const float at[3]) {
 static void foe_melee_apply(Cpu *c, uint64_t pa, struct Enemy *e, struct FoeMelee *f, const char *as,
                             const float ep[3], const float me[3], int life, uint64_t now, int power, const char *what,
                             float speed) {
+    if (!strike_contact(&e->strike,now)) return;
     f->hit_ns = now;
     if (now - foe_melee_g.game_hit_ns < 500000000ull) {
         LOG("[coop] foe melee: %s %s touched us, but the game already hurt us (no second hit)\n", e->name, as);
@@ -657,6 +659,17 @@ static void foe_melee_frame(Cpu *c, uint64_t pa, uint64_t now) {
         }
         struct FoeMelee *f = &foe_melee[s];
         used[s] = true;
+        const StrikeTrack *track = &e->strike;
+        if (f->swing != track->active.serial) {
+            f->swing = track->active.serial;
+            f->have_prev = f->have_pts = false;
+        }
+        if ((track->active.phase == STRIKE_DEAD && now-track->ended < 1000000000ull) ||
+            (track->active.phase == STRIKE_END && now-track->ended < 100000000ull) ||
+            (strike_live(track,now) && strncmp(track->active.action,as,sizeof track->active.action-1))) {
+            f->have_prev = f->have_pts = false;
+            continue;
+        }
         if (strcmp(as, f->as))
             snprintf(f->as, sizeof f->as, "%s", as), f->hit_ns = 0, f->have_prev = false, f->have_pts = false;
         if (!strstr(as, "Attack")) { f->have_prev = false, f->have_pts = false, f->prev_ns = now; continue; }

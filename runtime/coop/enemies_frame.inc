@@ -139,7 +139,8 @@ static void enemy_entry(Cpu *c, struct Enemy *e, CoopEnemyDamage *o) {
             o->pos[0] = m[3], o->pos[1] = m[7], o->pos[2] = m[11];
             mtx_quat(m, o->rot);
         }
-        enemy_as_name(c, e->actor, o->as, sizeof o->as);  // (BODYSLOT: a layer-1 Move AS too, enemies.inc)
+        enemy_as_name(c, e->actor, o->as, sizeof o->as);
+        strike_sample(e, o, plat_now_ns());  // (BODYSLOT: a layer-1 Move AS too, enemies.inc)
         // (STALSKULL2, 2026-12-03 split-screen test: a skull knocked off went back on here but stayed on the ground on
         // the other screen) A skull its body picked up again (Unite / CatchHead) keeps its last AS here (Wait), so the
         // other side kept its copy loose. Sent as Carried while a Stal body's StalHead link holds it (the other side
@@ -817,6 +818,7 @@ static void enemies_frame(Cpu *c) {
             if (enemies[i].ice_held && enemies[i].actor && enemy_alive(&enemies[i]))
                 elemfoe_ice_look(c, &enemies[i], false, enemies[i].elem_native & COOP_ENEMY_FROZEN);
             if (enemies[i].following && enemies[i].actor && enemy_alive(&enemies[i])) enemy_ai(&enemies[i], true);
+            enemies[i].strike = (StrikeTrack){0};
             enemies[i].following = false;
             enemies[i].actor = 0;
             if (elemfoe_on()) elemfoe_frame(c, &enemies[i], 0);
@@ -1138,7 +1140,10 @@ static void enemies_frame(Cpu *c) {
                     continue;
                 }
             }
-            if (life <= 0 && prev_life > 0 && !stal_keep) enemy_death_share(c, e);
+            if (life <= 0 && prev_life > 0 && !stal_keep) {
+                strike_end(e,now,true);
+                enemy_death_share(c,e);
+            }
             if (stal_keep) {
                 ST32(e->actor + ENEMY_LIFE, (uint32_t)prev_life);
                 life = prev_life;
@@ -1232,8 +1237,14 @@ static void enemies_frame(Cpu *c) {
             // Who runs it, decided before the life below (aggro, 2026-11-14): when the guest's hit hands the enemy to
             // the guest this frame, the host writes the life instead of injecting a hit (the guest's game plays the
             // reaction, enemy_kick), so the hit is not shown twice.
+            bool ran_before = e->mine;
+            int old_runner = e->owner_pid;
             if (e->spawned) e->mine = e->native;  // (the native side always runs a run-time enemy)
             else enemy_owner(c, e, now);
+            if (ran_before != e->mine || old_runner != e->owner_pid) {
+                strike_end(e,now,false);
+                e->motion.stamp = 0;
+            }
             int64_t target = (int64_t)e->base - (e->own - e->own_base) - (remote - (remote >= e->remote_base ? e->remote_base : remote));
             if (target < 0) target = 0;
             // (PEERKILL, gate.inc world_event) the partner's game said it died there right after their hit: dead here too
@@ -1850,6 +1861,7 @@ static void enemies_frame(Cpu *c) {
             else e->tgt_partner = false;
             if (e->last > 0 && !e->animal) enemy_look_diag(c, e, now);
         }
+        if (e->dead || e->last <= 0) strike_end(e,now,e->dead || !stal_body_name(e->name));
         if (elem) elemfoe_frame(c, e, elem_hash == e->hash ? elem_dev : 0);
         else e->elem_native = e->elem_send = e->elem_recent = 0;
         if (e->actor) e->seen_ns = now;

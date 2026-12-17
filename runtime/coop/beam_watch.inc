@@ -29,3 +29,8 @@ static bool beam_recovery(uint64_t shot, uint64_t now) {
 static bool wildlife_follow_range(float d, bool following, bool recent_unload) {
     return d < (following ? 85.0f : recent_unload ? 42.0f : 65.0f);
 }
+
+// Aim only. Never bend the actual shot or select a damage recipient.
+static bool beam_keep_lock(float locked, float nearest, float radius) {
+    return locked >= 0 && locked < radius && locked <= nearest + 0.35f;
+}

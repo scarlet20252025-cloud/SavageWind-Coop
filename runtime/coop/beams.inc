@@ -130,13 +130,16 @@ static bool beam_resolve(const CoopBeam *e, float out[3]) {
     return false;
 }
 // The target of a point (the laser's end): the body nearest to it within r, as an offset; else the point itself.
-static void beam_aim_at_point(const float p[3], float r, CoopBeam *e) {
+static void beam_aim_at_point(const float p[3], float r, int preferred, CoopBeam *e) {
     struct BeamBody b[COOP_MAX_PLAYERS + 1];
-    int n = beam_bodies(b), best = -1;
+    int n = beam_bodies(b), best = -1, locked = -1;
+    float nearest = r, distance = r;
     for (int i = 0; i < n; i++) {
         float d = dist3(p, b[i].c);
-        if (d < r) r = d, best = i;
+        if (b[i].pid == preferred) locked = i, distance = d;
+        if (d < nearest) nearest = d, best = i;
     }
+    if (locked >= 0 && beam_keep_lock(distance, nearest, r)) best = locked;
     e->target = best >= 0 ? (int8_t)b[best].pid : -1;
     for (int k = 0; k < 3; k++) e->aim[k] = best >= 0 ? p[k] - b[best].c[k] : p[k];
     if (best >= 0)
@@ -385,6 +388,12 @@ static bool aimsrc_ok(const struct BeamAimSrc *s) {
     struct Enemy *e = beam_enemy_by_hash(s->hash);
     return e && e->actor == s->body && e->mine && !e->following;
 }
+static int beam_preferred(const struct BeamAimSrc *s, uint64_t now) {
+    const struct Enemy *e = beam_enemy_by_hash(s->hash);
+    if (e && e->mine && strike_live(&e->strike, now) && e->strike.source == coop_net_my_id() &&
+        e->strike.active.target >= 0) return e->strike.active.target;
+    return s->on && s->last.what == COOP_BEAM_AIM ? s->last.target : -1;
+}
 static void beam_aim_send(struct BeamAimSrc *s, uint32_t area, uint8_t what, const float org[3], const float end[3],
                           uint64_t now) {
     CoopBeam e = {s->hash, area, what, s->kind, -1, 0, {0}, {0}, 0};
@@ -395,7 +404,7 @@ static void beam_aim_send(struct BeamAimSrc *s, uint32_t area, uint8_t what, con
     beam_mpos(s->body, bp);
     if (what == COOP_BEAM_AIM) {
         for (int k = 0; k < 3; k++) e.pos[k] = org[k] - bp[k];
-        beam_aim_at_point(end, 1.35f, &e);
+        beam_aim_at_point(end, 1.35f, beam_preferred(s, now), &e);
     }
     bool ok = coop_beam_ok(&e) && coop_net_send_event(COOP_EV_BEAM, &e, sizeof e);
     if (ok && what == COOP_BEAM_AIM) beam_aims_sent++;
@@ -451,7 +460,7 @@ static void beam_lasers_owner(uint32_t area, uint64_t now, bool scan) {
             }
             if (on) {
                 CoopBeam probe = {0};
-                beam_aim_at_point(end, 1.35f, &probe);
+                beam_aim_at_point(end, 1.35f, beam_preferred(s, now), &probe);
                 bool moved = !s->on || probe.target != s->last.target ||
                              fabsf(probe.aim[0] - s->last.aim[0]) + fabsf(probe.aim[1] - s->last.aim[1]) +
                                      fabsf(probe.aim[2] - s->last.aim[2]) > 0.5f;

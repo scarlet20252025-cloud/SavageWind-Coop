@@ -639,6 +639,7 @@ static uint8_t elemarrow_publish(uint64_t pa);
 
 #include "coop/world.inc"  // time of day; shared chests, items, progress and quest flags
 
+#include "coop/strike_runtime.inc"
 #include "coop/gate.inc"  // shrine entrance, tower proximity gate and leaving a shrine together
 
 #include "coop/objects.inc"  // physics wrapper and shared physics objects

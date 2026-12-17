@@ -1142,6 +1142,7 @@ static bool link_on(int L) {
 // game checks it like one of the host's (distance to its own Link, area...).
 #define EV_NUM_OBJ 8  // (runtime/coop/objects.inc EV_OBJ)
 static bool ev_pairwise(uint16_t type, const uint8_t *data, int len) {
+    if (type == COOP_EV_FLIGHT) return true;
     if (type == COOP_EV_WILD_POLL || type == COOP_EV_WILD_ROSTER) return true;
     if (type == COOP_EV_DISH || type == COOP_EV_DISH_RESULT) return true;
     if (type == COOP_EV_SHRINE_RIDE || type == COOP_EV_SHRINE_DOOR) return true;
@@ -1355,6 +1356,23 @@ bool coop_net_send_event(uint16_t type, const void *data, int len) {
 // (60) An event for one player only: pid 0 = the host, else that guest. The host queues it on that guest's link; a
 // guest sends it to the host with the target in the type's high byte (0: the host itself), and the host passes it on
 // to that guest with our id as origin (take_events). Only to a player whose world is shared with ours.
+_Static_assert(sizeof(CoopFlight) <= COOP_EVENT_DATA, "flight annotation fits");
+bool coop_net_send_flight(int victim, const CoopFlight *f) {
+    if (!f || victim < 0 || victim >= COOP_MAX_PLAYERS || victim != f->victim ||
+        (f->fx.kind != COOP_AREAFX_FOE_SHOT && f->fx.kind != COOP_AREAFX_FOE_ARROW) ||
+        !coop_areafx_ok(&f->fx)) return false;
+    pthread_mutex_lock(&lock);
+    int link = host_mode ? victim : 0, route = host_mode ? 0 : victim;
+    bool ok = host_mode ? victim > 0 && link_world(victim) && (victim != partner_pid || (have_peer && peer_session))
+                        : victim != my_id && have_peer && peer_session && guest_partner;
+    if (ok && wl[link].out_count + 2 <= EVENT_QUEUE && f->strike.serial && f->projectile)
+        link_push(link, COOP_EV_FLIGHT, f, sizeof *f, route);
+    // Keep the last slot for the hit, even when no room for its annotation.
+    if (ok) ok = link_push(link, COOP_EV_AREAFX, &f->fx, sizeof f->fx, route);
+    pthread_mutex_unlock(&lock);
+    return ok;
+}
+
 bool coop_net_send_event_to(int pid, uint16_t type, const void *data, int len) {
     if (len < 0 || len > COOP_EVENT_DATA || type > 0xff || pid < 0 || pid >= COOP_MAX_PLAYERS) return false;
     pthread_mutex_lock(&lock);
@@ -1420,6 +1438,13 @@ static void take_events(int L, const CoopEventPacket *p) {
         if ((type == COOP_EV_KILL_QUERY || type == COOP_EV_KILL_CONFIRM) &&
             !kill_probe_route(host_mode, e->type >> 8, type, e->len)) continue;
         // Discard superseded shots before fan-out, after consuming the reliable ID.
+        if (host_mode && type == COOP_EV_STRIKE) {
+            if (target || e->len != sizeof(CoopStrike)) continue;
+            CoopStrike strike;
+            memcpy(&strike,payload,sizeof strike);
+            int owner = local_owner(strike.hash);
+            if (owner >= 0 && owner != L) continue;
+        }
         if (host_mode && type == COOP_EV_BEAM && !beam_origin_ok(L, payload, e->len)) continue;
         // Requests terminate at the host. Only its own journal can force replay.
         if (type == COOP_EV_WORLD_REQ && (!host_mode || target || e->len)) continue;

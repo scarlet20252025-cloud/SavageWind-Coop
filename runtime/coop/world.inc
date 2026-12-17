@@ -90,7 +90,7 @@ static struct {
 // rupee or a quest's pay, the partner got "items: none" and their copy of the chest stayed locked open. The wallet is
 // diffed the same way (its "before" held over a scene like the pouch's) and the gain goes out as an EV_ITEM with this
 // name; the receiver adds it to its wallet. Not with "Share rupees" on (one wallet already).
-#define FOUND_RUPEE_NAME "CurrentRupee"
+
 static int32_t rupee_prev = -1;          // our wallet at the last look (-1: no baseline)
 static int32_t rupee_buf_base = -1;      // (a gain just before a flag: the wallet before it)
 static uint64_t rupee_buf_ns;

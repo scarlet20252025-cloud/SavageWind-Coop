@@ -55,6 +55,7 @@ static struct FoeShot {
     float near_line[COOP_MAX_PLAYERS], near_d[COOP_MAX_PLAYERS];
     uint64_t near_ns[COOP_MAX_PLAYERS];
     uint64_t last_ns, born_ns;
+    CoopStrike launch;
     char foe_name[48];
 } fshots[FSHOT_MAX];
 static uint32_t shot_done_ids[32];
@@ -171,6 +172,7 @@ static void shots_scan(const float me[3], uint64_t now, bool trace) {
                     struct FoeShot *s = &fshots[free_i];
                     memset(s, 0, sizeof *s);
                     s->actor = a, s->unit = u, s->id = id, s->kind = (int8_t)k, s->foe = foe->actor;
+                    s->launch = strike_launch(foe,now);
                     memcpy(s->prev, p, 12);
                     s->last_ns = s->born_ns = now;
                     snprintf(s->foe_name, sizeof s->foe_name, "%s", foe->name);
@@ -203,8 +205,8 @@ static void shot_hit_send(struct FoeShot *s, const struct ShotTarget *t, const f
     CoopAreaFx e = {COOP_AREAFX_FOE_SHOT, (uint8_t)(k->cls | (k->knock ? COOP_SHOT_KNOCK : 0)), (int16_t)power,
                     {p[0], p[1], p[2]}, {dir[0], 0, dir[2]}, 0};
     bool extra = !t->ra->partner;  // (n5: an extra player's avatar: to that player only)
-    bool ok = coop_areafx_ok(&e) && (extra ? coop_net_send_event_to(t->ra->pid, COOP_EV_AREAFX, &e, sizeof e)
-                                           : coop_net_send_event(COOP_EV_AREAFX, &e, sizeof e));
+    CoopFlight flight = {.strike=s->launch,.projectile=s->id,.victim=t->ra->pid,.fx=e};
+    bool ok = coop_net_send_flight(t->ra->pid,&flight);
     if (ok) foe_shot_hits++;
     LOG("[coop] shots: %s's %s hit %s %d (%s, %.2f m from the body axis, %.1f m/s, power %d): %s\n", s->foe_name,
         k->name, extra ? "extra player" : "the other player", t->ra->pid, how, dist, v, power, ok ? "told them" : "NOT sent");

@@ -42,6 +42,7 @@ static struct Arrow {
     char bow[32];
     uint64_t foe;          // (protocol 50) an enemy's arrow: the enemy (that we run) that shot it; 0: ours
     float src[3];          // (foe) where its shooter was last seen (+1 m)
+    CoopStrike launch;
     char foe_name[48];
 } arrows[ARROW_MAX];
 // (protocol 74, 2026-11-19) Partner's arrows visible in flight: when our arrow leaves the bow, COOP_EV_ARROW_FLY
@@ -179,6 +180,7 @@ static void arrows_scan(const float me[3], uint64_t now, bool ours_ok, bool foes
                     memcpy(r->prev, p, 12);
                     r->last_ns = r->still_since_ns = now;  // (still_since: when it was found, for ARROW_FOE_IDLE_NS)
                     r->foe = foe->actor;
+                    r->launch = strike_launch(foe,now);
                     snprintf(r->foe_name, sizeof r->foe_name, "%s", foe->name);
                     const float *fm = (const float *)(uintptr_t)(foe->actor + ACTOR_MTX);
                     r->src[0] = fm[3], r->src[1] = fm[7] + 1.0f, r->src[2] = fm[11];
@@ -243,7 +245,9 @@ static void arrow_hit_send(struct Arrow *r, const float p[3], const float dir_in
     CoopAreaFx e = {r->foe ? COOP_AREAFX_FOE_ARROW : COOP_AREAFX_ARROW, r->type, (int16_t)power, {p[0], p[1], p[2]},
                     {dir[0], 0, dir[2]}, 0};
     bool extra = arrow_target && !arrow_target->partner;
-    bool ok = coop_areafx_ok(&e) && (extra ? coop_net_send_event_to(arrow_target->pid, COOP_EV_AREAFX, &e, sizeof e)
+    int victim = arrow_target ? arrow_target->pid : coop_net_partner_id();
+    CoopFlight flight = {.strike=r->launch,.projectile=r->id,.victim=victim,.fx=e};
+    bool ok = r->foe ? coop_net_send_flight(victim,&flight) : coop_areafx_ok(&e) && (extra ? coop_net_send_event_to(arrow_target->pid, COOP_EV_AREAFX, &e, sizeof e)
                                            : coop_net_send_event(COOP_EV_AREAFX, &e, sizeof e));
     if (ok) r->foe ? foe_arrow_hits++ : arrows_hits++;
     LOG("[coop] arrows: %s%s %s hit %s %d (%s, %.2f m from the body axis, %.1f m/s, power %d): %s\n",
