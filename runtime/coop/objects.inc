@@ -612,7 +612,7 @@ static void brk_vanished(uint32_t hash, uint16_t gen, const char *name, const fl
                          const char *why) {
     // (TBOXDROP) start the loot watch on the frame the chest is seen gone: the 0.25 s GONE debounce otherwise lets
     // auto-collected rupee actors vanish before enemyloot_frame can see them.
-    if (!strncmp(name, "TBox_", 5)) loot_break(name, hash, pos, true);
+    if (!strncmp(name, "TBox_", 5)) loot_break(name, hash, pos, coop_net_is_host());  // (TBOXONE) host is the single share source
 
     if (!hash) return;
     if (reload_guard()) {  // (RELOADGUARD: the save's teardown, not a break)
@@ -697,7 +697,8 @@ static bool brk_apply(Cpu *c, uint32_t hash, const float at[3], bool silent) {
             LOG("[coop] break: %s %u broke in the other game: broken here too (life 0)\n", o->name, hash);
             const float *m = (const float *)(uintptr_t)(o->actor + ACTOR_MTX);
             float p[3] = {m[3], m[7], m[11]};
-            loot_break(o->name, hash, p, false);  // (ENEMYLOOT: our break's loot waits for theirs)
+            bool tshare = !strncmp(o->name, "TBox_", 5) && coop_net_is_host();  // (TBOXONE)
+            loot_break(o->name, hash, p, tshare);  // (ENEMYLOOT: our break's loot waits for theirs)
         } else {
             // Live event only. A replay from farbrk_frame has no position.
             if (at && wood_crate(o->name) && crate_sync_on() && !reload_guard()) {
@@ -724,7 +725,8 @@ static bool brk_apply(Cpu *c, uint32_t hash, const float at[3], bool silent) {
         if (!silent && !brk_delete_only(b->name) && brk_kill(c, b->actor)) {
             b->kill_ns = now + BRK_KILL_NS;
             LOG("[coop] break: %s %u broke in the other game: broken here too (life 0)\n", b->name, hash);
-            loot_break(b->name, hash, b->pos, false);  // (ENEMYLOOT: our break's loot waits for theirs)
+            bool tshare = !strncmp(b->name, "TBox_", 5) && coop_net_is_host();  // (TBOXONE)
+            loot_break(b->name, hash, b->pos, tshare);  // (ENEMYLOOT: our break's loot waits for theirs)
         } else {
             LOG("[coop] break: %s %u broke in the other game: removed here\n", b->name, hash);
             uint64_t a = b->actor;

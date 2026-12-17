@@ -275,6 +275,13 @@
 ## 49 wildlife 事件接受任意 world guest（WILDLIFE4P，2026-12-18 02:53）
 
 `wildlife.inc::wildlife_event` 原来以 `origin != coop_net_partner_id()` 过滤，host 只处理当前 partner 的 WILD_POLL/ROSTER，3-4 人房额外 guest 的昆虫同步请求被丢弃。改为 wrapper：host 接受任意 `coop_net_world_players(1.0)` 里的 origin，临时 `coop_net_view(origin)` 供 `wild_here`/`wild_scan` 读该 guest 状态，处理完恢复 `coop_net_view(-1)`；guest 仍只收 host origin=0 消息。内部 `wild` 仍是单个 roster/token 状态，`wild.peer != origin` 时重置 token，因此额外 guest 交替轮询时各自重试，不是完全并行独立状态（风险：频繁切换时 roster 可能反复失效，需实测）。构建 exit 0，17 模式 ALL_OK，exe SHA-256 a0dfca642d9cfe06725ec3f7cbb30e843067456538565ad878836baef01e0977，已装本机；未实机验证。
+## 50 TBox 掉落共享单源（TBOXONE，2026-12-18 02:58）
+
+按 tboxdrop 审查 P0-3：TBox 两端都 `share=true` 同时打爆会各发一份 GONE+DROP，产生双份卢比/掉落。改为 host 作为唯一 share 源：
+- `brk_vanished` 本地发现 TBox 消失：`loot_break(..., share=coop_net_is_host())`；
+- `brk_apply` 收到远端破坏导致本地 `brk_kill` 成功：TBox 传 `share=coop_net_is_host()`（host 收到 guest 破坏时由 host 共享掉落；guest 收到 host 破坏时只开 share=false 本地去重 watch，等待 host 的副本并删除本地重复）。
+- 非 TBox（普通破坏物/木箱）行为不变。
+构建 exit 0，17 模式 + test_coop_crate ALL_OK，exe SHA-256 9d3ecfa444e1072dbc784950374720010329480d9817370cd54545dfa9e1075e，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
