@@ -302,6 +302,9 @@ recent-review 指出：guest 破坏 TBox 时 open 的 `loot_own` watch 是 `shar
 ## 55 SESSIONKILLS 周期重发仅由 host 执行（SKHOST，2026-12-18 03:36）
 
 rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把整份 SESSIONKILLS（最多 2048 条 EV_WORLD）经可靠通道发给 host，再被 host 广播；3-4 人房每个 guest 都这样做，和真正击杀的即时 EV_WORLD 重复，阻塞 GRANT/事件队列。修改：`sk_frame` 周期/出现重发只在 `coop_net_is_host()` 时执行；击杀的即时 EV_WORLD 仍在 `enemy_death_share` 发送并由可靠队列重试，host 收齐后在 `sk_frame` 对返回玩家重放。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 289572deaa87da374c6189c418ba03e204bfc0d9829cefaea682df13cedaade1，已装本机；未实机验证。
+## 56 story ACK 队列房间重置清理（ACKRESET，2026-12-18 03:40）
+
+上轮尝试把 `EvStoryAck`/`story_ack_pend` 声明前移失败后回滚；本次完整移动 `#define EV_STORY_ACK 13` + `EvStoryAck` typedef + `story_ack_pend` 声明到 `story_reset_room` 前，并在房间重置时一并 `memset`，避免旧房间的 ACK 重试带入新房间。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 05322ea020fb03a69958ee7c88cbb45eb1db812c5524ab977fc35893584ac485，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

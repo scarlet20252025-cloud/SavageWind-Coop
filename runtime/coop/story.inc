@@ -348,8 +348,11 @@ static void story_ack(const char *flow, const char *entry, bool started);
 static bool beast_join_quiet(void);  // (coop/beast.inc)
 static uint64_t story_last_event, story_call_event;
 static uint32_t story_call_depth;
+#define EV_STORY_ACK 13
+typedef struct EvStoryAck { char flow[48], entry[48]; uint32_t started; } EvStoryAck;
+static struct { EvStoryAck a; uint64_t at, next_ns; bool active; } story_ack_pend[4];
 static void story_reset_room(void) {
-    memset(story_pend, 0, sizeof story_pend);
+    memset(story_pend, 0, sizeof story_pend), memset(story_ack_pend, 0, sizeof story_ack_pend);
     story_last_event = story_call_event = story_call_depth = 0;
     story_busy_until = 0;
     evt_req.on = false;
@@ -386,12 +389,9 @@ static void storyreq_ev(const uint8_t *data, int len) {
         story_matrix[world_ev_origin] = (StoryMatrix){q, plat_now_ns()};
 }
 // Never block the simulation for peers. ACKs remain for older peers.
-#define EV_STORY_ACK 13
-typedef struct EvStoryAck { char flow[48], entry[48]; uint32_t started; } EvStoryAck;
 _Static_assert(sizeof(EvStoryAck) <= COOP_EVENT_DATA && sizeof(EvStory) <= COOP_EVENT_DATA, "story events fit an event");
 // (STORYACK) An ACK that found the reliable queue full was lost; keep up to 4 and retry for 1 s (older peers may
 // still wait on it; current peers treat the ACK as informational).
-static struct { EvStoryAck a; uint64_t at, next_ns; bool active; } story_ack_pend[4];
 static void story_ack_send(const EvStoryAck *a) {
     if (coop_net_send_event(EV_STORY_ACK, a, sizeof *a)) return;
     int k = 0;
