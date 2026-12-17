@@ -44,8 +44,12 @@ static void door_alive(Cpu *c, uint64_t a, const char *name, void *ctx) {
 // a copy of the strings at other offsets and is not an AI). If no AI object is found the caller falls back to the
 // legacy look-only path only when SAVAGEWIND_COOP_DOORS=1.
 static bool door_ai_on(void) {
+    // EXPERIMENTAL, OFF BY DEFAULT: switching the DoorRoot AI child to "Open" only makes A_AI_IS_CHILD say Open for
+    // one update; the DoorOpenAndClose action returns to Wait within 0.1 s without opening the door (measured in
+    // single-player, Kakariko SheikerDoor). The real door trigger (player action signal / params / collision) is not
+    // reproduced yet. SAVAGEWIND_COOP_DOORAI=1 enables this probe only.
     static int c_ = -1;
-    if (c_ < 0) c_ = !(getenv("SAVAGEWIND_COOP_DOORAI") && !strcmp(getenv("SAVAGEWIND_COOP_DOORAI"), "0"));
+    if (c_ < 0) c_ = getenv("SAVAGEWIND_COOP_DOORAI") && !strcmp(getenv("SAVAGEWIND_COOP_DOORAI"), "1");
     return c_;
 }
 static uint64_t door_ai_mem;
@@ -70,8 +74,9 @@ static void door_ai_change(Cpu *c, uint64_t ai, const char *name) {
     uint64_t mem = door_ai_ensure();
     if (!mem || !in_guest(ai)) return;
     snprintf((char *)(uintptr_t)(mem + 0x100), 0x40, "%s", name);
+    memset((void *)(uintptr_t)(mem + 0x180), 0, 0x80);
     Cpu saved = *c;
-    c->x[0] = ai, c->x[1] = mem + 0x100, c->x[2] = 0;
+    c->x[0] = ai, c->x[1] = mem + 0x100, c->x[2] = mem + 0x180;
     guest_call(c, A_AI_CHANGE_CHILD);
     *c = saved;
 }
@@ -134,30 +139,42 @@ static bool door_ai_open(Cpu *c, uint64_t actor, bool verbose) {
     }
     return ok;
 }
-// (diagnostic, SAVAGEWIND_COOP_DOORAI_TEST=1) open the nearest door once and log its AI objects/child names.
+// (diagnostic, SAVAGEWIND_COOP_DOORAI_TEST=1) open the nearest door once and follow the game's AI/AS after it.
 static void door_ai_test_frame(Cpu *c) {
-    static int on = -1, done;
+    static int on = -1, phase;
+    static uint64_t door, t0;
     if (on < 0) on = getenv("SAVAGEWIND_COOP_DOORAI_TEST") && !strcmp(getenv("SAVAGEWIND_COOP_DOORAI_TEST"), "1");
-    if (!on || done || !player_info_ptr() || spawn_hold()) return;
-    static bool said;
-    if (!said) said = true, LOG("[coop] doors: DOORAI TEST active in world\n");
+    if (!on || !player_info_ptr() || spawn_hold()) return;
     uint64_t now = plat_now_ns();
-    static uint64_t next_ns;
-    if (now < next_ns) return;
-    next_ns = now + 2000000000ull;
-    float me[3];
-    if (!player_pos(me)) return;
-    struct DoorFind f = {{me[0], me[1], me[2]}, 200.0f * 200.0f, 0, ""};
-    walk_actors(c, door_name, door_seen, &f);
-    if (!f.a) {
+    if (phase == 0) {
+        static uint64_t next_ns;
         static bool said_none;
-        if (!said_none) said_none = true, LOG("[coop] doors: DOORAI TEST no door within 200 m\n");
+        if (now < next_ns) return;
+        next_ns = now + 2000000000ull;
+        float me[3];
+        if (!player_pos(me)) return;
+        struct DoorFind f = {{me[0], me[1], me[2]}, 200.0f * 200.0f, 0, ""};
+        walk_actors(c, door_name, door_seen, &f);
+        if (!f.a) {
+            if (!said_none) said_none = true, LOG("[coop] doors: DOORAI TEST no door within 200 m\n");
+            return;
+        }
+        LOG("[coop] doors: DOORAI TEST found %s %.1f m\n", f.name, sqrtf(f.best));
+        bool ok = door_ai_open(c, f.a, true);
+        LOG("[coop] doors: DOORAI TEST result=%s\n", ok ? "OPENED" : "FAILED");
+        door = f.a, t0 = now, phase = 1;
         return;
     }
-    done = 1;
-    LOG("[coop] doors: DOORAI TEST found %s %.1f m\n", f.name, sqrtf(f.best));
-    bool ok = door_ai_open(c, f.a, true);
-    LOG("[coop] doors: DOORAI TEST result=%s\n", ok ? "OPENED" : "FAILED");
+    static const uint64_t at_ns[] = {100000000ull, 300000000ull, 600000000ull, 1000000000ull, 2000000000ull, 4000000000ull};
+    if (phase >= 1 && phase <= 6 && now - t0 >= at_ns[phase - 1]) {
+        uint64_t ais[8];
+        int n = door_ai_find(door, ais, 8);
+        LOG("[coop] doors: DOORAI TEST +%llus AI=%d vt=%llx Open=%d Close=%d Wait=%d\n",
+            (unsigned long long)(now - t0) / 1000000000ull, n, (unsigned long long)(n ? LD64(ais[0]) : 0),
+            n ? door_ai_is_child(c, ais[0], "Open") : -1, n ? door_ai_is_child(c, ais[0], "Close") : -1,
+            n ? door_ai_is_child(c, ais[0], "Wait") : -1);
+        phase++;
+    }
 }
 // Every frame for each avatar (multi_run): open the door it opens; close the doors whose time is up.
 static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now);
@@ -203,7 +220,7 @@ static void doors_open(Cpu *c, const float at[3], const char *as, uint64_t now) 
     // old look-only path below run (and only with SAVAGEWIND_COOP_DOORS=1, never by default).
     if (door_ai_on()) {
         if (door_ai_open(c, f.a, false)) {
-            LOG("[coop] doors: door AI opened %s (the other player plays %s, %.1f m)\n", f.name, as, sqrtf(f.best));
+            LOG("[coop] doors: door AI child switched (experimental) for %s (the other player plays %s, %.1f m)\n", f.name, as, sqrtf(f.best));
             return;
         }
         if (!doors_on()) {

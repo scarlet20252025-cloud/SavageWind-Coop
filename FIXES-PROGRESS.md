@@ -1,5 +1,7 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+**更正（18:08）**：§11 DOORAI 原生门 AI 方案实测失败（child Open 0.1s 内即回 Wait，门未真正打开），已默认关闭 `SAVAGEWIND_COOP_DOORAI`；旧动画门同步也默认关闭；本机当前构建为无门同步的安全版。此前“门已原生打开”的表述作废，详细证据见 [contact-decisions §11](docs/contact-decisions.md)。
+
 ## 2026-12-17 · DOORAI（原生门 AI，2026-12-17）：`doors.inc` 改为通过 `A_AI_CHANGE_CHILD(DoorRoot AI, "Open")` 触发游戏自己的门 AI（动画/碰撞/自动关闭都由原 AI 驱动）；在 Kakariko `TwnObj_Village_SheikerDoor_A_01` 真机验证 Wait→Open、`DOORAI TEST result=OPENED`；旧 `play_anim` 假同步仅 `SAVAGEWIND_COOP_DOORS=1` 回退。构建 exe `41b803ae…` / zip `7b8cc0c4…`，17 模式 PASS；已装本机。详见 [contact-decisions §11](docs/contact-decisions.md)。
 
 ## 2026-12-17 · MAPTPBOMB（3721213）：地图传送到 stale 队友导致 avatar 暂时 despawn，队友遥控炸弹占 spawn gap 使 avatar 重建返回 0；`pup_need` 无空检查读 `avatar.actor+ACTOR_MTX` → host `0xC0000005 @0x3a4`（朋友日志 backtrace `pup_need ← bombsnd_frame`）。已在 `pup_need` 加 `avatar.actor && avatar_alive()` 守卫、`bombsnd_frame` 的 want 加同样检查。构建 exe `b7db6bac…` / zip `96333dff…`，17 模式 PASS，已装本机（保留 play/local）；朋友需更新同一构建。详见 [contact-decisions §10](docs/contact-decisions.md)。

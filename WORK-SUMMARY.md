@@ -1,5 +1,7 @@
 # SavageWind-Coop 修复工作摘要
 
+**更正（18:08）**：§11 DOORAI 原生门 AI 方案实测失败（child Open 0.1s 内即回 Wait，门未真正打开），已默认关闭 `SAVAGEWIND_COOP_DOORAI`；旧动画门同步也默认关闭；本机当前构建为无门同步的安全版。此前“门已原生打开”的表述作废，详细证据见 [contact-decisions §11](docs/contact-decisions.md)。
+
 ## 2026-12-17 · DOORAI（原生门 AI）：`doors.inc` 通过 `actor+0x558` 控制块识别 DoorRoot AI（`+0x50..+0x80` 四个 AS 字段），调用 `A_AI_CHANGE_CHILD(ai,"Open")` 让原游戏 AI 真正开门（含碰撞与自动关闭，不再 `play_anim` 假同步）；真机验证 child Wait→Open（`DOORAI TEST result=OPENED`），17 模式 PASS，构建 exe `41b803ae…` / zip `7b8cc0c4…`；已安装本机（保留 play/local）。CUCCOVIEW/DOORSTATE/MAPTPBOMB 同包。详见 [contact-decisions §11](docs/contact-decisions.md)。
 
 ## 2026-12-17 · MAPTPBOMB（3721213）：朋友日志定位 host 闪退为地图传送队友 + 遥控炸弹的 NULL avatar 解引用（`0xC0000005 @0x3a4`，`pup_need ← bombsnd_frame`）；已在 `pup_need` 和 `bombsnd_frame` 加 avatar 存在/存活守卫。含此前的 CUCCOVIEW（恢复咕咕鸡共享可见、过场仍本机）与 DOORSTATE（默认关闭仅动画的门同步，避免堵门）。构建 exe `b7db6bac…` / zip `96333dff…`，17 模式 PASS，本机已覆盖安装；朋友需更新同一构建。详见 [contact-decisions §09–§10](docs/contact-decisions.md)。
