@@ -1,5 +1,9 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-17 · NPCMULTI（codex/coop-contact，c1f20a6）
+
+3 人及以上房间的 NPC/道路同步不再只看世界伙伴：host 遍历所有 guest 选 owner（`npc_owner_choice`，sync_policy.h 纯函数）；NPC 条目带本地 OWNER 位，由 `build_enemies_for` 转为目标 guest 的 GUEST_RUNS 并向其他人 relay owner 位姿；host 跟随用 `coop_net_enemy_pose(hash, owner_pid)` 读对应 guest link；npc_scan 距离遍历所有世界玩家；roadnpc 按 origin guest 复制/保留 traveller，talk 锁按 link 查 LOOK。测试：`tests/test_coop_net.c` 17 模式全 PASS（contact 新增 `npc_owner_choice` 断言）；完整 `Co-op/build_coop.sh` exit 0；`build/coop-dist/Co-op/savagewind.exe` SHA-256 `9f8d8888440a3836801b5b678549010fd3f03ff8f98f81825c7fd535aac494c3`；`build/coop-dist/SavageWind-Coop.zip` SHA-256 `29a0a0a558c93b526e19eb3b95475161a5b166926dca8291eeb5e5a62e99ef9f`（0.6.7，protocol 127）。未安装到游戏目录、未做启动器冒烟、未三机实测。详见 [技术决策 §08](docs/contact-decisions.md)。
+
 ## 2026-12-17 · codex/coop-contact
 
 交接补录见 [技术决策与待验证假设](docs/contact-decisions.md)。本次仅更新文档，未改变 f615e83 程序或重跑实机测试。

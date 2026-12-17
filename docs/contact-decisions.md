@@ -61,6 +61,17 @@
 - `npc.inc`/`roadnpc.inc` 帧逻辑没有独立场景测试（现有测试只覆盖纯函数策略和断言）；Keese 去重需要副本进入 `following` 且位姿新鲜，丢包/抖动时有意允许短暂重复；真实三机手感仍待验证。
 - 本机游戏目录不是新构建；必须安装 0.6.7 Contact（protocol 127）后才能实测以上修复。
 
+## 08 NPC/道路多玩家归属（NPCMULTI，2026-12-17，提交 c1f20a6，基于 f615e83）
+
+**问题**　`npc.inc` 与 `roadnpc.inc` 的归属、距离、`partner_here` 只调用 `coop_net_get_remote()`（默认 `partner_pid` 视图）；3 人房里额外 guest 不参与 NPC 归属/距离/锁定判断；host 的 `npc_follow` 用合并 `link_for()` 读位姿/标志，可能取到另一个 guest 只报 LOADED 的条目（无 MTXPOS）而释放跟随；host 复制 guest 的 road traveller 只在 partner 在/近时进行。
+**改动**　
+- `sync_policy.h`：NPC 阈值常量与纯函数 `npc_owner_choice()`（所有 guest 候选；最近者、`NPC_MARGIN`、`NPC_HOLD_NS`、谈话、host 暂停、失去加载立即换主；返回 0=host 或 guest id）；`tests/test_coop_contact.inc` 增 16 组断言覆盖上述分支。
+- `npc.inc`：`struct Npc` 增 `owner_pid`；host 用 `coop_net_enemy_candidate()` 遍历所有世界 guest 候选；NPC 条目带 `OWNER` 位（现有 `build_enemies_for` 转为目标 guest 的 `GUEST_RUNS` 并向其他 guest relay owner 位姿，线格式不变）；host 的 `npc_follow` 用 `coop_net_enemy_pose(hash, owner_pid)` 从 owner guest 的 link 读位姿+MTXPOS（guest 读 host 包）；`npc_scan` 的“最近玩家”距离在 host 上遍历 `coop_net_world_players()` 的所有世界玩家。
+- `roadnpc.inc`：`road_guest_here()` 按 origin guest 的同区/近距离状态复制和保留额外 guest 的 traveller（host 不再要求 partner 在场/在附近）；`road_talk_pose()` 按 link 查 LOOK 并取其位姿/标志（避免合并标志取到非谈话 guest 的副本）；talk hold 与 talk copy 条目支持任意 guest。
+- `enemies_frame.inc`：Keese 副本重建时清零 `keese_paired`（槽位重用边界，先前复查发现）。
+**验证**　2026-12-17 12:28 重新编译 `tests/test_coop_net.c` 并跑 17 个模式全 PASS（contact 含新增 `npc_owner_choice` 断言）；完整 `Co-op/build_coop.sh` 构建 exit 0，`build/coop-dist/Co-op/savagewind.exe` SHA-256 `9f8d8888440a3836801b5b678549010fd3f03ff8f98f81825c7fd535aac494c3`，`SavageWind-Coop.zip` SHA-256 `29a0a0a558c93b526e19eb3b95475161a5b166926dca8291eeb5e5a62e99ef9f`（0.6.7，protocol 127）；exe 含新日志字符串 `guest %d runs it now`。未安装到游戏目录（仍为旧 Travel 26e4d07 构建）、未做启动器冒烟、无三机实机。
+**边界/未测**　协议未升版（`OWNER` 位只在 host 本地列表，`build_enemies_for` 在发送前清除并转成现有 `GUEST_RUNS`/POS 位），但 **host 与所有 guest 都必须使用含本修复的同一构建**（旧 0.6.7 Contact host 仍只会把 guest NPC 给 partner，旧 guest 收到 owner 为其他 guest 的 relay 仍按原有 GUEST_RUNS 缺失逻辑跟随 host 位姿，不会跑错但 owner 归属仍旧）。NPC/道路帧逻辑无场景级测试（仅策略函数断言），尤其是 road 的 guest→host 复制、talk hold 与三 guest 切换需要实机复测；出问题可先 `SAVAGEWIND_COOP_NPC=0` / `SAVAGEWIND_COOP_ROADNPC=0` 关闭验证。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

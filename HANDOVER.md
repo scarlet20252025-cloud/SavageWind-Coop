@@ -2,7 +2,7 @@
 
 ## 2026-12-17 · Contact Battle 接手入口
 
-当前工作线为 origin/codex/coop-contact，已推送的程序基线为 f615e83。先执行 git status -sb 和 git log --first-parent -12 --oneline 检查后续变化。下方 build 16 和旧分支状态仅供追溯。
+当前工作线为 origin/codex/coop-contact，已推送的程序基线为 f615e83；本地另含 NPCMULTI 修复提交 c1f20a6（2026-12-17，未推送，见 [技术决策 §08](docs/contact-decisions.md)），构建 exe SHA-256 `9f8d8888…`。先执行 git status -sb 和 git log --first-parent -12 --oneline 检查后续变化。下方 build 16 和旧分支状态仅供追溯。
 
 优先阅读 [技术决策与待验证假设](docs/contact-decisions.md)，其中列出各项判断的证据、适用边界和验证办法。
 

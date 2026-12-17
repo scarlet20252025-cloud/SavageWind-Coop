@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-17 · NPCMULTI（c1f20a6）
+
+在 0.6.7 Contact（f615e83）之上修复 3+ 人房的 NPC/道路 partner-only 限制：host 用 `coop_net_enemy_candidate` 遍历所有 guest，`npc_owner_choice`（sync_policy.h）按距离/边距/谈话/暂停选择 owner（`struct Npc.owner_pid`）；NPC 条目经现有 OWNER 位（由 `build_enemies_for` 转换为每客机 GUEST_RUNS/relay）路由；host 的 `npc_follow` 用 `coop_net_enemy_pose(hash, owner_pid)` 读 owner guest 的位姿与 MTXPOS；`npc_scan` 距离遍历所有世界玩家；`roadnpc.inc` 按 origin guest 复制/保留 traveller，`road_talk_pose` 按 link 查 LOOK；`enemies_frame` 副本重建重置 `keese_paired`。构建：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `9f8d8888…`，zip SHA-256 `29a0a0a5…`（0.6.7，protocol 127）；`tests/test_coop_net.c` 17 模式全 PASS（contact 含 16 组 `npc_owner_choice` 断言）。未安装、未三机实测；详见 [contact-decisions §08](docs/contact-decisions.md)。
+
 ## 2026-12-17 · Contact Battle 0.6.7
 
 [技术决策记录](docs/contact-decisions.md) 按问题归纳证据、方案取舍与待验证假设。
