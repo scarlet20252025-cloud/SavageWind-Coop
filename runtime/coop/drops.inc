@@ -1261,7 +1261,18 @@ static void drops_ev(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         LOG("[coop] drops: the other player dropped %s (id %08x) - another area\n", e.name, e.id);
         return;
     }
-    if ((tree || fardrop_on()) && d > DROP_MAKE_M && drop_far_n < DROP_FAR_MAX && drop_far_find(e.id) < 0) {
+    if ((tree || fardrop_on()) && d > DROP_MAKE_M) {
+        int fk = drop_far_find(e.id);
+        if (fk >= 0) {  // retry/update of one already queued: never fall through to a far spawn_now (review)
+            drop_far_q[fk] = e, drop_far_ns[fk] = now;
+            return;
+        }
+        if (drop_far_n >= DROP_FAR_MAX) {  // queue full: drop the oldest queued far drop, queue this one
+            int oldest = 0;
+            for (int k = 1; k < drop_far_n; k++) if (drop_far_ns[k] < drop_far_ns[oldest]) oldest = k;
+            drop_far_q[oldest] = drop_far_q[drop_far_n - 1], drop_far_ns[oldest] = drop_far_ns[drop_far_n - 1];
+            drop_far_n--;
+        }
         e.flags &= ~COOP_DROP_F_MOVING;  // (it lies there by the time we come)
         memset(e.vel, 0, sizeof e.vel);
         drop_far_ns[drop_far_n] = now, drop_far_q[drop_far_n++] = e;
@@ -1596,9 +1607,10 @@ static void drops_frame(Cpu *c) {
     }
     if (!here) return;  // (out of the world: keep watching nothing until local_in_world is back)
     if (drop_hold_n && !spawn_hold()) {  // (drops that came in during the spawn hold: made now)
-        CoopDrop q[8];
+        CoopDrop q[sizeof drop_hold_q / sizeof *drop_hold_q];  // (review) must match drop_hold_q (32), was 8 -> OOB
         int n = drop_hold_n;
-        memcpy(q, drop_hold_q, sizeof q);
+        if (n > (int)(sizeof q / sizeof *q)) n = (int)(sizeof q / sizeof *q);
+        memcpy(q, drop_hold_q, (size_t)n * sizeof q[0]);
         drop_hold_n = 0;
         for (int i = 0; i < n; i++) drops_ev(c, COOP_EV_DROP, (const uint8_t *)&q[i], (int)sizeof q[i]);
     }

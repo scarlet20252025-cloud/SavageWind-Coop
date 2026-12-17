@@ -1833,6 +1833,7 @@ static void enemies_frame(Cpu *c) {
                 }
                 enemy_ai(e, true);
                 e->following = false;
+                enemy_takeover_clean(c, e);
                 bool local_hit = e->hurt_ns && now - e->hurt_ns < KICK_NS && e->last > 0 && !e->animal;
                 bool kick = kick_on() && local_hit;
                 // A real hit can enter SmallDamage while following. Mirroring Hide over its

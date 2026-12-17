@@ -288,6 +288,14 @@
 ## 52 敌包预留槽按实际新条目数计算（ENEMYRESERVE2，2026-12-18 03:21）
 
 自查 ENEMY4P：原来只要 pick/pass0 就把 cap 固定为 COOP_ENEMY_MAX-4，即使没有新条目可发也会白白少发 4 个已加载敌人，导致这些敌人的位置在 guest 端停止更新。改为先统计本地条目中 `!g_has` 的实际数量，reserve=min(fresh,4)，cap=16-reserve；无新条目时仍可发满 16 个已加载敌人。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 c2a446d01f4ddf1b1190b36c63515ca8c7845bb3415ab3636f4c366f81953a49，已装本机；未实机验证。
+## 53 回归审查高危修复（REVIEWFIX，2026-12-18 03:26）
+
+recent-review 子代理复审 c56bbaf..e1c9e78 发现并修复：
+- **drop_hold_q flush 栈越界**：队列扩到 32 但 flush 局部 `CoopDrop q[8]` + memcpy 8 条后循环读 q[8..31]（UB/丢 24 条）→ 改为与 drop_hold_q 同尺寸并限制 n。
+- **远距掉落重试落入 spawn_now**：同区 d>DROP_MAKE_M 时，若 id 已在 far 队列或队列满，之前会落到 spawn_now 在 60m 外生成后立刻被游戏删除；改为已有条目更新位置直接 return，满时淘汰最旧再入队，永不落到远距 spawn_now。
+- **Lynel 接管 layer1 清理未应用到主分支**：`enemy_takeover_clean()` 之前只插到 STAL fate 分支（1302 行），主接管分支（1834+）没调用；已补上。
+- **STORYRETRY 成功仍每 150ms 重发**：`story_pend_frame` 在 sent!=0 时未清 active，导致重复 EV_STORY/ACK 拥塞；已改为成功即 inactive；story_reset_room 清 story_pend（ACK 队列因声明顺序暂未在 reset 清，可由 1s TTL 自愈）。
+- 未改/已知限制：TBox guest 破坏且 host 未加载时，guest 的 share=false 掉落等待 6s 会 unmatched 删除；`build_objects_for` 预留 4 槽因 max=32、local≤16 实际不影响首包（guest 对象仍在第二包）；wildlife 单 roster 跨 guest 切换会令 poll.previous 失配；记录为后续。构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 0ff8b19a0f91784c5dfb2deccb9de55a1e9f4a265625519936979ab077afab32，已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

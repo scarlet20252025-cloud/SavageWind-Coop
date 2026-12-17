@@ -336,8 +336,12 @@ static void story_pend_frame(uint64_t now) {
         if (now - story_pend[i].at > 2000000000ull) { story_pend[i].active = false; continue; }
         if (now < story_pend[i].next_ns) continue;
         uint32_t sent = coop_net_send_story(&story_pend[i].e, story_pend[i].hasq ? &story_pend[i].q : NULL);
+        if (sent) {
+            LOG("[coop] story: retried cutscene %s / %s (links %x)\n", story_pend[i].e.flow, story_pend[i].e.entry, sent);
+            story_pend[i].active = false;  // (review) do not re-send the same cutscene every 150 ms after success
+            continue;
+        }
         story_pend[i].next_ns = now + 150000000ull;
-        if (sent) LOG("[coop] story: retried cutscene %s / %s (links %x)\n", story_pend[i].e.flow, story_pend[i].e.entry, sent);
     }
 }
 static void story_ack(const char *flow, const char *entry, bool started);
@@ -345,6 +349,7 @@ static bool beast_join_quiet(void);  // (coop/beast.inc)
 static uint64_t story_last_event, story_call_event;
 static uint32_t story_call_depth;
 static void story_reset_room(void) {
+    memset(story_pend, 0, sizeof story_pend);
     story_last_event = story_call_event = story_call_depth = 0;
     story_busy_until = 0;
     evt_req.on = false;
