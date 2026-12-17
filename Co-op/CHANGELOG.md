@@ -1,5 +1,34 @@
 # Savage Wind Co-op - changelog
 
+## 0.6.7 (2026-12-16)
+
+For Savage Wind 0.7.1-beta.1. **New co-op protocol (127): every player must update**; 0.6.7 doesn't connect to
+0.6.6.1 or older. The first start rebuilds the co-op files once (a few minutes).
+
+#### Fixed
+- **Rupees from chests reach your partner (#131)**: a chest with rupees in it was shared as empty, so the partner got
+  nothing and couldn't open their own copy either. Now a partner who was close gets the same rupees, like any other
+  chest item. Rupees a quest pays when you hand it in (Wild Horses, Flown the Coop and the other paying side quests)
+  are shared the same way. Not needed with "Share rupees" on (one wallet already).
+- **Your partner's remote bomb blows up with the blue rune-bomb blast (#3)**: on your screen it went off like a red
+  explosive barrel, with an orange fire blast that set the grass burning. Now it's the rune bomb's own blast and
+  sound, and no fire.
+
+## 0.6.6.1 (2026-12-16)
+
+For Savage Wind 0.7.1-beta.1. Same co-op protocol as 0.6.6 (126): it still connects to 0.6.3.x up to 0.6.6, but
+both players should update. The first start rebuilds the co-op files once (a few minutes).
+
+#### Fixed
+- **Second Wind's world was missing next to Zelda's Ballad or Linkle (discussion #15)**: the game ran, but Second
+  Wind's anvils, its other map additions and its two new shrines were not there. The co-op setup skipped Second Wind's
+  add-on content packs when a character mod was on. Tested with Second Wind + Zelda's Ballad + Linkle: the anvils are
+  there for a player in Zelda's look and for a player as Link.
+- **Linux: the launcher starts on atomic distros (Bazzite, Silverblue, Kinoite) (#130)**: it refused to start
+  ("Linked data paths are not supported: /home"). Fix sent by Gatreh. Not tested on an atomic distro here.
+- **Linux: the co-op files are no longer rebuilt at every start** (for the last few versions the launcher compared
+  them against an old version mark).
+
 ## 0.6.6 (2026-12-16)
 
 For Savage Wind 0.7.1-beta.1. Same co-op protocol as 0.6.5 (126): it still connects to 0.6.3.x, 0.6.4 and 0.6.5, but

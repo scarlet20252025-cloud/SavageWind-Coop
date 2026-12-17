@@ -17,6 +17,7 @@ ResourceSizeTable entries for the new packs are added by the runtime (runtime/se
 import argparse
 import os
 import re
+import shutil
 import sys
 import time
 import zlib
@@ -61,7 +62,7 @@ GAME = r'C:\Savage Wind\extracted\romfs'
 # (2026-11-21) x2 still crashed the same way 3 times in the 11-20 evening play (avatar/armor/horse puppet created right
 # after a shrine load: AS node allocation from the actor's heap returned null): x3, and the horse puppets get it too.
 HEAP_SCALE = float(os.environ.get('COOP_HEAP_SCALE', '3'))
-OVERLAY_VERSION = '2026-12-15-lookpacks'  # written to coop_overlay_version.txt; play_coop.ps1 expects the same text
+OVERLAY_VERSION = '2026-12-16-boomlook'  # written to coop_overlay_version.txt; play_coop.ps1 expects the same text
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'local', 'overlay')
 
 
@@ -590,6 +591,21 @@ def make_boom():
     t = link.objects['LinkTarget']
     setp(t, 'AIProgramUser', 'CoopBoom')  # (own names for the changed files: resources are cached by path)
     setp(t, 'PhysicsUser', 'CoopBoom')
+    chem = None
+    if os.environ.get('SAVAGEWIND_COOP_BOOMLOOK') != '0':
+        # (2026-12-16, GitHub #3 comment by ForciHunter: "the bomb from the other player uses the barrel explosion
+        # instead of the blue bomb explosion", it set grass on fire and looked bigger) The blast now takes the rune
+        # bomb's effect set (ElinkUser Bomb), sound set (SlinkUser RemoteBomb) and chemistry (res_type bomb_ancient,
+        # attribute 1033, as RemoteBomb.bchemical: the barrel's "BarrelBomb" type is a fire blast that lights grass).
+        # Build off switch: SAVAGEWIND_COOP_BOOMLOOK=0 (the barrel's blast as before).
+        setp(t, 'ElinkUser', 'Bomb')
+        setp(t, 'SlinkUser', 'RemoteBomb')
+        setp(t, 'ChemicalUser', 'CoopBoom')
+        chem = aamp(src, 'Actor/Chemical/BarrelBomb.bchemical')
+        body = chem.lists['chemical_root'].lists['chemical_body'].objects
+        setp(body['shape_00'], 'res_type_id', 'bomb_ancient')
+        body['rigid_c_00'].params['attribute'] = oead.aamp.Parameter(oead.U32(1033))
+        body['rigid_c_00'].params['burn_out_time'] = oead.aamp.Parameter(oead.F32(10.0))
     ai = aamp(src, 'Actor/AIProgram/BarrelBomb.baiprog')
     if os.environ.get('COOP_BOOM_DIRECT') == '1':  # (tried first, 2026-11-11: no blast, the barrel just stood there)
         root = ai.lists['AI'].lists['AI_0']
@@ -617,6 +633,9 @@ def make_boom():
     w.files[f'Actor/ActorLink/{BOOM_ACTOR}.bxml'] = link.to_binary()
     w.files['Actor/AIProgram/CoopBoom.baiprog'] = ai.to_binary()
     w.files['Actor/Physics/CoopBoom.bphysics'] = ph.to_binary()
+    if chem is not None:
+        del w.files['Actor/Chemical/BarrelBomb.bchemical']
+        w.files['Actor/Chemical/CoopBoom.bchemical'] = chem.to_binary()
     _, data = w.write()
     with open_new(os.path.join(OUT, 'Actor', 'Pack', f'{BOOM_ACTOR}.sbactorpack')) as f:
         f.write(oead.yaz0.compress(data))
@@ -2574,6 +2593,18 @@ WORLD_PACKS_LOOK_LOW = set()  # their look files (lower case, plain names) put b
 WORLD_PACKS_OWN_LOW = set()  # the world mods' own files (plain names): never put back, even when the look changes them too
 
 
+def aoc_game_file(*parts):
+    """The game's own add-on content file (e.g. Pack/AocMainField.pack): <extracted>/aoc1/<parts> on this layout,
+    <extracted>/aoc1/romfs/<parts> on others; aoc2 too. None when not found."""
+    root = os.path.dirname(GAME.rstrip('/\\'))
+    for aoc in ('aoc1', 'aoc2'):
+        for sub in ((), ('romfs',)):
+            p = os.path.join(root, aoc, *sub, *parts)
+            if os.path.isfile(p):
+                return p
+    return None
+
+
 def world_packs(out):
     """(WORLDPACKS, 2026-12-15, discussion 15 xmysteriio: Zelda's Ballad + Second Wind sat on the loading screen for
     ever) A packed world mod's files that sit inside the game's packs (Second Wind: 6023, its Bootup.pack actor and
@@ -2597,7 +2628,7 @@ def world_packs(out):
     def read_sarc(path):
         raw = open(path, 'rb').read()
         return oead.Sarc(unyaz(raw)), raw[:4] == b'Yaz0'
-    wrote, reverted, total, look_packs = [], 0, 0, []
+    wrote, reverted, total, look_packs, new_packs = [], 0, 0, [], []
     for mdir in WORLD_PACKS:
         for root, _dirs, files in os.walk(mdir):
             for f in files:
@@ -2609,9 +2640,34 @@ def world_packs(out):
                 if not (len(parts) == 2 and parts[0] == 'Pack' or len(parts) == 4 and parts[0] == 'aoc'
                         and parts[2] == 'Pack'):
                     continue
-                gp = (os.path.join(GAME, *parts) if parts[0] == 'Pack'
-                      else os.path.join(os.path.dirname(GAME.rstrip('/\\')), 'aoc1', 'romfs', *parts[2:]))
-                if not os.path.isfile(gp):
+                if parts[0] == 'Pack':
+                    gp = os.path.join(GAME, *parts)
+                else:
+                    # (AOCPACKS, 2026-12-16, discussion 15: Second Wind's anvils missing beside Zelda's Ballad) the
+                    # extracted add-on content is <extracted>/aoc1/Pack/... (no romfs folder); this looked only in
+                    # aoc1/romfs/, found no game pack and skipped every aoc pack silently: Second Wind's
+                    # AocMainField.pack (its overworld map pieces) never reached a look build.
+                    gp = aoc_game_file(*parts[2:])
+                if not gp or not os.path.isfile(gp):
+                    # (AOCPACKS) a pack the game does not have is the world mod's own (Second Wind's new shrines
+                    # aoc/0010/Pack/Dungeon200.pack, Dungeon201.pack): no look files to put back, taken whole
+                    dst = os.path.join(out, *parts)
+                    try:
+                        looky = [x.name for x in read_sarc(mp)[0].get_files() if is_look(x.name)]
+                    except (OSError, RuntimeError, ValueError) as e:
+                        looky = [f'(unreadable: {e})']
+                    if looky:
+                        print(f'mods: WARNING: world pack {rel} (not in the game) holds look files '
+                              f'({", ".join(looky[:3])}); left out')
+                        continue
+                    if not os.path.isfile(dst):
+                        os.makedirs(os.path.dirname(dst), exist_ok=True)
+                        if os.path.islink(dst):
+                            os.remove(dst)
+                        with open(mp, 'rb') as src, open_new(dst) as fh:
+                            shutil.copyfileobj(src, fh, 1 << 20)
+                        wrote.append(rel)
+                        new_packs.append(rel)
                     continue
                 try:
                     msarc, _y = read_sarc(mp)
@@ -2673,6 +2729,8 @@ def world_packs(out):
             lf.write('\n'.join(wrote) + '\n')
     print(f'mods: world packs beside the character look: {len(wrote)} pack(s) from SWMM\'s merged overlay with '
           f'{total} world file(s); {reverted} look file(s) in them kept as the game\'s')
+    if new_packs:
+        print(f'mods: world packs the game does not have, taken whole: {", ".join(new_packs)}')
     if look_packs:
         print(f'mods: world files also put into the looks\' own packs: {", ".join(look_packs)}')
 
@@ -4460,6 +4518,13 @@ def main():
     sizes[BOOM_ACTOR] = make_boom()  # (protocol 33: the other player's bomb blast, BarrelBomb's entry renamed)
     e = oead.byml.Hash(dict(byname['BarrelBomb']))
     e['name'] = BOOM_ACTOR
+    if os.environ.get('SAVAGEWIND_COOP_BOOMLOOK') != '0':  # (#3: the rune bomb's effect / sound sets, as in make_boom)
+        rb = byname.get('RemoteBomb')
+        for k in ('elink', 'slink'):
+            if rb is not None and k in rb:
+                e[k] = rb[k]
+            elif k in e:
+                del e[k]
     e['traverseDist'] = oead.F32(99999.0)
     rows.append((zlib.crc32(BOOM_ACTOR.encode()), e))
     # (2026-11-14) The other player's horse: body, mane, saddle and reins puppets (runtime/coop/horse.inc). Entry from

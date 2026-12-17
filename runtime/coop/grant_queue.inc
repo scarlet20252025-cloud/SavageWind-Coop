@@ -1,12 +1,13 @@
 // All helpers except coop_net_send_grant run under the network lock.
 // Separate per-link queues avoid stalling a fast guest behind a slow guest. Only
 // assign reliable IDs on admission; leave most wire slots free for other traffic.
+_Static_assert(COOP_GRANT_MAX + 1 <= EVENT_QUEUE, "largest grant fits an empty queue");
 #define GRANT_WINDOW (EVENT_QUEUE / 4)
 static void grant_drain(int L) {
     WorldLink *w = &wl[L];
     while (w->queued) {
         int cost = (int)w->pending[w->head].id;
-        if (w->out_count + cost > GRANT_WINDOW) break;
+        if (w->out_count && w->out_count + cost > GRANT_WINDOW) break;
         for (int i = 0; i < cost; i++) {
             const CoopEvent *e = &w->pending[w->head];
             link_push(L, e->type & 255, e->data, e->len, e->type >> 8);

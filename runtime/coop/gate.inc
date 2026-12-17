@@ -206,6 +206,9 @@ static void acq_send(void) {
     if (!acq.open) return;
     acq.open = false;
     session_flag_record(acq.w.flag, acq.w.hashid, acq.w.area);
+    // Wallet fragments must follow this flag on every link, including deferred grants.
+    for (int left = acq.rupees > 99999 ? 99999 : acq.rupees; left > 0; left -= 999)
+        acq.items[acq.n++] = (EvItem){left > 999 ? 999 : left, FOUND_RUPEE_NAME};
     if (coop_net_is_host()) recon_note_local(&acq.w, acq.items, acq.n);  // (RECON) our own share enters the journal
     uint64_t missed[COOP_MAX_PLAYERS];
     bool ok = coop_net_send_grant(&acq.w, acq.items, acq.n, missed);
@@ -214,12 +217,13 @@ static void acq_send(void) {
     for (int i = 0; i < acq.n; i++)
         snprintf(list + strlen(list), sizeof list - strlen(list), " %s x%d", acq.items[i].name, acq.items[i].count);
     LOG("[coop] share: %s at %.1f %.1f %.1f, items:%s%s\n", acq.w.flag, acq.w.pos[0], acq.w.pos[1], acq.w.pos[2],
-        acq.n ? list : " none", ok ? "" : " (no peer or at least one recipient saturated)");
+        list[0] ? list : " none", ok ? "" : " (no peer or at least one recipient saturated)");
     korok_found(acq.w.flag, acq.w.hashid, acq.w.pos);
 }
 
 static void world_reset(void) {
     flag_n = 0, pouch_prev_n = -1, acq.open = false;
+    rupee_prev = -1, rupee_buf_ns = 0;
 }
 
 static void gate_follow_ev(Cpu *c, const uint8_t *data, int len);
@@ -296,6 +300,14 @@ static void gate_release_all(void);
 static void gate_pending_frame(Cpu *c, uint64_t now);
 struct HashHit { uint32_t hid; uint64_t a; };
 static void give_shared_item(Cpu *c, const char *name, int count);
+static bool sinv_rupee_now(int32_t *out);                       // (sharedinv.inc: our wallet)
+static bool sinv_rupee_set(Cpu *c, int32_t target, int32_t *after);
+static bool shared_rupees_on(void);
+// (FOUNDRUPEES, GitHub #131) a chest's rupee / a quest's pay shared like a chest's item. SAVAGEWIND_COOP_FOUNDRUPEES=0: off.
+static bool foundrupees_on(void) {
+    static int c = -1;
+    return env_on("SAVAGEWIND_COOP_FOUNDRUPEES", &c) && !shared_rupees_on();
+}
 static bool enemyloot_on(void);  // (enemyloot.inc: SAVAGEWIND_COOP_ONEWORLD)
 static bool fruitzone_on(void);  // (trees.inc: SAVAGEWIND_COOP_FRUITZONE)
 // (ONEWORLD FARPICK) a placed weapon in a live enemy's hand here (its equipment slot 0/1): not ours to remove.
@@ -1161,6 +1173,11 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             if (plateau_has_glider() != 0) return;
             it.count = 1;
         }
+        if (!strcmp(it.name, FOUND_RUPEE_NAME) && !foundrupees_on()) {
+            LOG("[coop] share from the other player: rupees x%d not added (%s)\n", it.count,
+                shared_rupees_on() ? "Share rupees is on: one wallet" : "SAVAGEWIND_COOP_FOUNDRUPEES=0");
+            return;
+        }
         if (shared_inv_on() && sharedinv_handles_name(it.name)) return;  // (Issue #9: sharedinv syncs all pouch deltas)
         // (2026-11-15, play: "I have 2 spirit orbs, she has 1, she did the shrine's closing scene".) The orb came from
         // her clear, then the same closing scene, shared, ran here too and its own orb came on top. A shared orb that
@@ -1326,6 +1343,20 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
 
 // An item shared by the other player into our pouch (the game's pouch add), kept out of our own pouch diff.
 static void give_shared_item(Cpu *c, const char *name, int count) {
+    if (!strcmp(name, FOUND_RUPEE_NAME)) {  // (FOUNDRUPEES) into the wallet, not the pouch
+        int32_t before = 0, after = -1;
+        if (count <= 0 || !sinv_rupee_now(&before)) {
+            LOG("[coop] share from the other player: rupees x%d: our wallet is not readable: not added\n", count);
+            return;
+        }
+        sinv_rupee_set(c, before + count, &after);
+        int32_t got = after > before ? after - before : 0;
+        // (not ours to send back: into the "before" values, as a pouch item goes into pouch_prev)
+        if (rupee_prev >= 0) rupee_prev += got;
+        if (rupee_buf_ns) rupee_buf_base += got;
+        LOG("[coop] share from the other player: got rupees x%d (wallet %d -> %d)\n", count, (int)before, (int)after);
+        return;
+    }
     {
         struct { char name[64]; int32_t count; } it;
         snprintf(it.name, sizeof it.name, "%s", name);
@@ -1876,7 +1907,7 @@ static void world_frame(Cpu *c) {
                 acq.items[k].count += recent_gains[i].count;
                 from_buf[k] = true;
                 LOG("[coop] share: %s x%d more just before the flag: counted\n", recent_gains[i].name, recent_gains[i].count);
-            } else if (!drops_owns_gain(recent_gains[i].name, now) && !castle_item_own(recent_gains[i].name) && acq.n < ACQ_ITEMS) {
+            } else if (!drops_owns_gain(recent_gains[i].name, now) && !castle_item_own(recent_gains[i].name) && acq.n < 8) {
                 snprintf(acq.items[acq.n].name, sizeof acq.items[acq.n].name, "%s", recent_gains[i].name);
                 from_buf[acq.n] = gaindedup;
                 acq.items[acq.n++].count = recent_gains[i].count;
@@ -1899,7 +1930,7 @@ static void world_frame(Cpu *c) {
             int k = 0;
             while (k < acq.n && strcmp(acq.items[k].name, cur[i].name)) k++;
             if (k == acq.n) {
-                if (acq.n == ACQ_ITEMS) continue;
+                if (acq.n >= 8) continue;
                 snprintf(acq.items[acq.n].name, sizeof acq.items[acq.n].name, "%s", cur[i].name);
                 acq.items[acq.n++].count = 0;
             }
@@ -1911,6 +1942,30 @@ static void world_frame(Cpu *c) {
             acq.last_item_ns = now;
         }
     }
+    // (FOUNDRUPEES) the wallet, diffed like the pouch. A gain with no acquisition open is kept 2 s (a quest's pay can
+    // come just before its Finish flag); the first look of an acquisition takes the gain since then (or since the
+    // held "before"), later looks what came on top.
+    int32_t wallet = -1;
+    bool wallet_ok = foundrupees_on() && sinv_rupee_now(&wallet) && wallet >= 0;
+    if (wallet_ok && rupee_prev >= 0) {
+        if (!acq.open && wallet > rupee_prev) {
+            if (!rupee_buf_ns || now - rupee_buf_ns > 2000000000ull) rupee_buf_base = rupee_prev;
+            rupee_buf_ns = now;
+        } else if (acq.open) {
+            int32_t from = rupee_prev;
+            if (!acq.rupee_seen && rupee_buf_ns && now - rupee_buf_ns <= 2000000000ull && rupee_buf_base >= 0 &&
+                rupee_buf_base < from)
+                from = rupee_buf_base;
+            if (!acq.rupee_seen) rupee_buf_ns = 0;
+            acq.rupee_seen = true;
+            if (wallet > from && wallet - from <= 99999) {
+                acq.rupees += wallet - from;
+                acq.last_item_ns = now;
+                LOG("[coop] share: %s: our wallet +%d (%d -> %d): shared with it\n", acq.w.flag, (int)(wallet - from),
+                    (int)from, (int)wallet);
+            }
+        }
+    }
     // A chest's item reaches the pouch during its opening scene, before the chest's flag turns on (seen twice: the
     // flag came with no item after it). So during a scene (and 2 s after it) the "before" snapshot stays the one from
     // before the scene: a flag turning on at the scene's end still gets the items the scene gave. The window also
@@ -1920,6 +1975,8 @@ static void world_frame(Cpu *c) {
     bool scene_recent = now - event_end_ns < 2000000000ull;
     if (cn >= 0 && (acq.open || !scene_recent || pouch_prev_n < 0))
         memcpy(pouch_prev, cur, sizeof *cur * (size_t)cn), pouch_prev_n = cn;
+    if (!wallet_ok) rupee_prev = -1;
+    else if (acq.open || !scene_recent || rupee_prev < 0 || wallet < rupee_prev) rupee_prev = wallet;  // (less: spent)
     bool quiet = now - event_end_ns > ACQ_SETTLE_NS;
     // (2026-12-05, GitHub #40: ground weapons reached the partner seconds to a minute late) A placed item picked up
     // from the ground (a hashid, not a chest) brings its item in the same frame as its flag: send it 0.3 s after its

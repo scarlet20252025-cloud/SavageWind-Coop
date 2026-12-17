@@ -8,7 +8,7 @@
 // entries wait in the WORLD_PEND table (force) and are applied once it is back in the world. New event types 56/57:
 // older builds ignore them (protocol 126 unchanged). SAVAGEWIND_COOP_RECON=0 turns the journal off.
 #define RECON_MAX 512
-#define RECON_ITEMS 8
+#define RECON_ITEMS COOP_GRANT_MAX
 typedef struct {
     char flag[80];
     uint32_t crc, hashid, area;
@@ -50,8 +50,12 @@ static int recon_upsert(const char *flag, uint32_t hashid, uint32_t area, const 
     if (pos) memcpy(recon_entries[i].pos, pos, 12);
     return i;
 }
+// Repeated wallet chunks are positional. A repeat from a second player
+// must not double the same chest, but two 999 chunks are distinct.
+static int recon_wallet_part[COOP_MAX_PLAYERS];
 static void recon_note_world(const EvWorld *w) {  // (host) an accepted / stashed EV_WORLD
     int o = (world_ev_origin >= 0 ? world_ev_origin : 0) & 7;
+    recon_wallet_part[o] = 0;
     recon_cur_o[o] = recon_upsert(w->flag, w->hashid, w->area, w->pos);
 }
 static void recon_note_item_o(int o, const EvItem *it) {  // (host) an EV_ITEM that followed the origin's EV_WORLD
@@ -59,8 +63,9 @@ static void recon_note_item_o(int o, const EvItem *it) {  // (host) an EV_ITEM t
     int i = recon_cur_o[o & 7];
     if (i < 0 || i >= recon_n) return;
     ReconEntry *e = &recon_entries[i];
+    int skip = !strcmp(it->name, "CurrentRupee") ? recon_wallet_part[o & 7]++ : 0;
     for (int k = 0; k < e->n_items; k++)
-        if (!strcmp(e->items[k].name, it->name)) { e->items[k].count = it->count; return; }
+        if (!strcmp(e->items[k].name, it->name) && !skip--) { e->items[k].count = it->count; return; }
     if (e->n_items >= RECON_ITEMS) return;
     snprintf(e->items[e->n_items].name, sizeof e->items[e->n_items].name, "%s", it->name);
     e->items[e->n_items].count = it->count;
@@ -70,6 +75,7 @@ static void recon_note_item(const EvItem *it) { recon_note_item_o((world_ev_orig
 static void recon_note_local(const EvWorld *w, const EvItem *items, int n) {  // (host) our own acq_send
     int i = recon_upsert(w->flag, w->hashid, w->area, w->pos);
     if (i < 0 || i >= recon_n) return;
+    recon_wallet_part[0] = 0;
     recon_cur_o[0] = i;
     for (int k = 0; k < n; k++) recon_note_item_o(0, &items[k]);
 }
