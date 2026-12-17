@@ -3753,7 +3753,12 @@ static void armor_frame(Cpu *c, const CoopState *rs, bool have) {
         // texture/model setup when hair_tex_bind loaded the body's Modl/Tex files for the non-head Zora pieces (write
         // at 0, swgame+c276336). Keep the mod armor puppets, but bind the look textures only on the head piece; the
         // Upper/Lower puppets use their own armor model's textures. Original Link (look 0) is unchanged.
-        if (p->frames == 6 && !(avatar.look > 0 && i > 0)) hair_tex_bind(c, p);  // (2026-12-02 coop-hair)
+        // SAVAGEWIND_COOP_HAIRTEX=0 (diagnostic A/B for the Linkle Zora crash): skip the body-texture/dye-holder
+        // rebind entirely; the lookcrash report traced the crash to operator new(0x18) returning NULL, so this isolates
+        // whether hair_tex_bind's holder work is related. Default unchanged.
+        static int hairtex_c = -1;
+        if (hairtex_c < 0) hairtex_c = !(getenv("SAVAGEWIND_COOP_HAIRTEX") && !strcmp(getenv("SAVAGEWIND_COOP_HAIRTEX"), "0"));
+        if (p->frames == 6 && hairtex_c && !(avatar.look > 0 && i > 0)) hair_tex_bind(c, p);  // (2026-12-02 coop-hair)
         float fixed[12];
         if (i == 0 && p->frames >= 6 && hairbind(c, p)) continue;  // (HAIRBIND: the game places it from the body)
         // (HAIRNECK, coop/ragdoll.inc: the trunk-to-head bones placed by modifiers; the actor matrix stays the body's)

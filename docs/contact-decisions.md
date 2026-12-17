@@ -235,6 +235,9 @@
 ## 39 原生门 Open 动作 opt-in 实现（DOORNATIVE，2026-12-18 01:45）
 
 按 doorstate 逆向结果，在 `doors.inc` 新增实验路径（默认关闭，`SAVAGEWIND_COOP_DOORS_NATIVE=1` 启用）：门 AI 对象 `door_ai_find`（actor+0x558 树中 AI 页 vtable）→ `door_native_call` 构造 SafeString AS 名（Slide/In/Push_L/R/Pull_L/R，按旧门型/玩家 AS 映射）→ 调用 1.9.0 原生 Open `0x700082790c(ai, owner, SafeString*)`，owner 由 `0x700151ec28()` 获取；首指令校验 `LD32(0x700082790c)==0xa9ba7bfd && LD32(0x700151ec28)==0xf0004ba0`，失败则禁用。未实现 Close 远端同步（依赖门 AI 自身 CloseWaitFrame）；未在真机/分屏验证（需确认 0x82790c 是否真正移动碰撞、是否依赖本地玩家/owner、不同门型 AS 是否正确）。构建 exit 0，17 模式 ALL_OK，exe SHA-256 767f1a25cef6d96706cfe8642942f64fbc98fdbeebadc2174d55fd876fc191f0，已装本机。
+## 40 HAIRTEX A/B 开关与 sk 发送进度修复（2026-12-18 01:57）
+
+按 lookcrash 报告加入诊断开关 `SAVAGEWIND_COOP_HAIRTEX=0`：跳过 `armor_frame` 的 `hair_tex_bind`（含 dye holder/纹理重绑），用于 Linkle 卓拉服崩溃 A/B（默认行为不变；此前已实测崩溃由 `operator new(0x18)` 未判空导致，需验证是否与 hair_tex_bind 的 holder 分配相关）。同时修 `gate.inc::sk_frame`：周期 15s 重发不再打断正在发送的 `sk_send_i` 进度（仅当 sk_send_i<0 时触发周期重发；发完更新下一次 resend_ns），避免队列阻塞时反复只发头部。构建 exit 0，17 模式 ALL_OK，exe SHA-256 289966f6c5e5f28dcbf7ca080cbc93f0ca6f83d978a41b3b11975f38e4c7f2d3，已装本机。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

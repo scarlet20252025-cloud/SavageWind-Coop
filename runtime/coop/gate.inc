@@ -759,7 +759,7 @@ static void sk_frame(Cpu *c) {
     coop_net_view(-1);
     bool appeared = (players & ~players_was) || (inw & ~inworld_was);
     uint64_t now = plat_now_ns();
-    if (sk_n && (appeared || (inw && now >= resend_ns))) {
+    if (sk_n && (appeared || (sk_send_i < 0 && inw && now >= resend_ns))) {
         sk_send_i = 0;
         resend_ns = now + 15000000000ull;
         LOG("[coop] session kills: %s (players %x -> %x, in-world %x -> %x): sending our %d kills\n",
@@ -776,7 +776,7 @@ static void sk_frame(Cpu *c) {
         if (!coop_net_send_event(EV_WORLD, &w, sizeof w)) break;  // (queue full: again next frame)
         sk_send_i++;
     }
-    if (sk_send_i >= sk_n) sk_send_i = -1;
+    if (sk_send_i >= sk_n) sk_send_i = -1, resend_ns = plat_now_ns() + 15000000000ull;
 }
 
 // (WORLDPEND) A shared flag that arrived while we were too far from it or in another area was dropped for good:
