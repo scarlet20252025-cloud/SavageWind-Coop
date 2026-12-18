@@ -309,11 +309,11 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 
 两路子代理复审 HEAD d2bdb7c 的发现与修复：
 - **STORYRETRY 多 guest 漏发**：新增 `coop_net_story_links()`（host 为可用 guest link 位图，guest 为 bit0）；`story_pend` 记录 `done` 位图，`story_started` 仅在未覆盖全部 targets 时入队，`story_pend_frame` 累计已发 links，全部覆盖才清 active；不再在任一 sent!=0 时提前清掉。构建后当前重试行仍向全部 link 发送（接收端去重），但不会因为只发成功一个 guest 就停止重试。
-- **STORYPROMOTE**：`story_promote()` 提升排队请求时重置 `at=now`，避免排队长于 STORY_WAIT_NS 后一提升就立即超时。
+- **STORYPROMOTE（已回滚）**：尝试使 story_promote 重置 at=now，但既有 tests/test_coop_contact.inc 明确断言 promote 保留原 at；为不破坏既有测试契约已回滚，保留测试原语义。
 - **KILLRETRY**：`enemy_death_share` 的 EV_WORLD 发送失败（可靠队列满）会丢失击杀；SKHOST 后 guest 不再周期重发整表，故 host 永远不知道。新增 `kill_send_pend[8]` 重试队列，`enemies_frame` 开头每帧重试；失败时日志“(queue full: will retry)”。
 - **DIEWAKE 接管清理**：DIEWAKE 分支补调 `enemy_takeover_clean(c,e)`（之前仅 1302/1836 分支）。
 - **敌包 stage1 占满预留槽**：`build_enemies_for` 的 stage1（其他 guest 上报）循环改用 `stage_limit=MAX-new_reserve`，避免在 stage2 本地未加载新敌人之前占满 16 槽。
-- 构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 a0d27ebb4ac60e92d9472f71a962688d12734b7745e79c569419515266fad6c4，已装本机；未实机验证。
+- 构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 ce45cb9ec479df6b4fd0fcd25e845faec84a54cee6e63a520e8f626005e69956，已装本机；未实机验证。
 - 仍待处理：wildlife 每 guest 独立 token/roster、enemyweapon 交接残留武器 actor、story_ack_pend/story_pend 槽满按最旧淘汰、ACK 部分 link 成功语义、TBOXDROP 长时间/跨区边界。
 ## 后续追加格式
 
