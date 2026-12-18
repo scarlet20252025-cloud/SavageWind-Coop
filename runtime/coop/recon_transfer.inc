@@ -26,6 +26,38 @@ static void recon_req_ev(int origin) {
 }
 
 static uint64_t recon_requested, recon_requester;
+// (RECONALL, 2026-12-18: late joiners / reloads missed quest and Divine Beast progress flags that were only sent
+// as one-off EV_WORLD events: chest/quest flags the host itself set never entered the journal unless acq_send did.)
+// The host periodically scans the known named progress flags (world.inc named table: quest steps, terminals,
+// Clear_Remains, Die_PGanon, IsGet_App_*Relic, towers, rune flags...) and records the ones that are set. Receivers
+// get them through the existing force replay, where the usual area/distance rule is bypassed.
+static uint64_t recon_scan_ns;
+static int recon_scan_i;
+static void recon_scan_local_flags(uint64_t now) {
+    if (now < recon_scan_ns || !local_in_world() || !player_info_ptr()) return;
+    recon_scan_ns = now + 1000000000ull;
+    char area[96];
+    uint32_t ar = local_area(area, sizeof area);
+    float pos[3] = {0};
+    memcpy(pos, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
+    for (int k = 0; k < 32; k++) {
+        if (recon_scan_i >= named_n) { recon_scan_i = 0; break; }
+        const char *nm = named[recon_scan_i++].name;
+        if (!nm[0] || !strncmp(nm, "MainField_Enemy_", 16) || !strncmp(nm, "Location_", 9) ||
+            !strncmp(nm, "Open_Dungeon", 12) || !strncmp(nm, "Enter_Dungeon", 13) || strstr(nm, "TBox_") ||
+            !strncmp(nm, "MainField_Obj_", 14))
+            continue;
+        if (gdt_get_bool(nm) != 1) continue;
+        EvWorld w;
+        memset(&w, 0, sizeof w);
+        snprintf(w.flag, sizeof w.flag, "%s", nm);
+        w.area = ar;
+        memcpy(w.pos, pos, 12);
+        int before = recon_n;
+        recon_note_local(&w, NULL, 0);
+        if (recon_n > before) LOG("[coop] recon: local progress recorded %s\n", nm);
+    }
+}
 static void recon_frame(Cpu *c, uint64_t now) {
     (void)c;
     if (!recon_on() || !coop_net_on()) {
@@ -41,11 +73,17 @@ static void recon_frame(Cpu *c, uint64_t now) {
             return;
         }
         static const uint8_t empty = 0;
+        static bool was_in;
+        bool in = local_in_world();
+        if (!in) recon_requested = 0;  // (RECONALL) a reload/respawn leaves the world: ask for a fresh snapshot on return
+        else if (!was_in) recon_requested = 0, recon_requester = 0;
+        was_in = in;
         if (host && (host != recon_requested || ours != recon_requester) && local_in_world() &&
             coop_net_send_event(COOP_EV_WORLD_REQ, &empty, 0)) recon_requested = host, recon_requester = ours;
         return;
     }
     recon_requested = 0;
+    recon_scan_local_flags(now);
     for (int pid = 1; pid < COOP_MAX_PLAYERS; pid++) {
         ReconTransfer *t = &recon_tx[pid];
         if (!t->session || now < t->next_ns) continue;
