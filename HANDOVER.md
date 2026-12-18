@@ -7,6 +7,7 @@
 - **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.8-合并版.zip`（含 `savagewind.exe`、`SavageWind-Coop-0.6.8.zip`、`manifest.json`、`01-先看这里.txt`、`LOCAL-COOP-TEST.md`、`analyze_coop_log.py`、`USER-FEEDBACK.md`、`contact-decisions.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`）。朋友更新时必须用同一构建，保留各自 `play`/`local`。
 - **已验证（自动化）**：`Co-op/build_coop.sh` exit 0；`tests/test_coop_net.c` 17 模式（contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync）；`tests/test_coop_crate.c` 通过。命令见 `docs/LOCAL-COOP-TEST.md`。
 - **尚未验证（必须实机）**：所有近期修复都只有代码审查/合成测试证据，**没有用当前构建完成真实 2–4 人联机回归**。优先按 `docs/USER-FEEDBACK.md` 的 #1–#5 实测：Lynel 过场/owner 抖动/原地跑步与崩溃；4 人 Magnesis/对象可见性；怪物/动物（fauna/wildlife/horse）；TBox 打爆→卢比落地→对方拾取；换房/重读后的 SESSIONKILLS/RECON；Linkle 卓拉服崩溃（capstone 指向 HLE `operator new(0x18)` 未判空，LOOKSCRASH2 仅收窄纹理绑定未验证）；读档 0xC0000409 崩溃仍缺新日志。
+- **待解线索清单**：统一维护在 [`OPEN-LEADS.md`](OPEN-LEADS.md)（每条 `LEAD-XX` 记录状态、证据/假设、影响、下一步验证/修复、代码入口、相关提交）。接手前先看该文件，修复/验证完成后更新状态并提交；已解决项必须写证据，不能只删条目。
 - **排查与提交规范**：先读 `docs/contact-decisions.md`（§50–§56 为最近修复），改前看 `docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`；每项改动构建、跑 17 模式 + crate 单测、安装、更新文档、提交推送、同步交付包；不清楚的根因必须保留为“假设/待验证”，不要凭直觉宣称修复。日志用 `python tools/analyze_coop_log.py "E:\Games\...\Co-op\play\savagewind.log"` 汇总。
 
 
