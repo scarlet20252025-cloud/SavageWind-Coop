@@ -102,6 +102,16 @@
   - 上游后续版本同步（当前 `upstream/main` v0.6.8 `2a406ab`，定期 `git fetch upstream` 对比合并）。
 - **下一步**：逐项审查并补纯函数/网络测试；实机日志用 `python tools/analyze_coop_log.py` 汇总。
 
+## LEAD-13 · v0.6.9 合并后的语义/测试差异（2026-12-18）
+- **状态**：待验证/待讨论（中高）
+- **已做**：合入上游 v0.6.9 `a37f491`（protocol 128），解决 gate.inc/coop_net.c 冲突；17 网络模式 + crate + 上游 downed 两测试通过；构建/安装完成（exe `66d8df4f…`）。
+- **新问题**：
+  1. `test_coop_guardian.c` 断言 `beam_shot_send` 后 `!beam_guardian_aiming(1001u)` 失败：本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now`（保持 550ms beam recovery 锁，源自本地 48bc95a），上游测试期望 shot 立即释放 pre-shot grace lock。需决定：保留本地防 owner 换手语义并更新测试，或按上游改回；实机验证 Guardian 炮弹飞行中 owner 是否被换手。
+  2. 上游 v0.6.9 把 `world_event` 里的 reward 传递从本地 `reward_route()`（per-origin RewardRoute，`pending_routes.inc`）换成 `peer_world_taken/peer_world_chest/peer_world_map`；本次冲突 hunk 用 `reward_route()->taken` 兼容，但上游新增的 FOUNDRUPEES/SMALLKEY/OWNPLAYEDITEMS/新 EV_ITEM 路径的 chest/map 标记与 `peer_world_chest` 语义需逐路径核对，避免新版本箱子/物品归属误判。
+  3. 上游新增 32 Guardian lasers（`BEAM_LASERS`）、Yiga reveal 修复、downed/revive 与我方本地 owner/beam/story/kill 修改的交互需实机回归；`Co-op/VERSION` 0.6.9 / protocol 128，好友必须全员同步升级（旧 0.6.8/127 无法互连）。
+  4. `test_coop_flow.inc` 版本断言改为 `>=127`（当前 128），后续升级继续检查测试断言。
+- **验证**：先按 `docs/LOCAL-COOP-TEST.md` 实机验证 0.6.9 新特性（小钥匙、水花、Yiga reveal、倒地/复活、多 Guardian 激光）+ 我方原修复；guardian 测试再据实机结论决定是补测试契约还是改本地锁策略。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

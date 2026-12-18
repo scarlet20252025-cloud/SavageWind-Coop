@@ -315,6 +315,13 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **敌包 stage1 占满预留槽**：`build_enemies_for` 的 stage1（其他 guest 上报）循环改用 `stage_limit=MAX-new_reserve`，避免在 stage2 本地未加载新敌人之前占满 16 槽。
 - 构建 exit 0，17 模式 + crate 单测 ALL_OK，exe SHA-256 ce45cb9ec479df6b4fd0fcd25e845faec84a54cee6e63a520e8f626005e69956，已装本机；未实机验证。
 - 仍待处理：wildlife 每 guest 独立 token/roster、enemyweapon 交接残留武器 actor、story_ack_pend/story_pend 槽满按最旧淘汰、ACK 部分 link 成功语义、TBOXDROP 长时间/跨区边界。
+## 58 合并上游 v0.6.9（protocol 128）与学到的经验/新问题（2026-12-18 10:26）
+
+- **上游新增**：v0.6.9 `a37f491` 基于 `cfa2ede`/`b987bdb`/`3418c8c`/`818b379` 等：shrine/Divine Beast 小钥匙共享（`SMALLKEY`，EV_ITEM 名 `SmallKey`）、伙伴水花（#31）、Yiga reveal 崩溃修复（#135/#136）、倒地/复活可靠性（#134/#137）、Guardian 激光 `BEAM_LASERS` 6→32（#138）、自动 <=1200B MTU UDP 分块等；`Co-op/VERSION` 0.6.9，`COOP_VERSION=128`。
+- **合并冲突**：`runtime/coop/gate.inc`（acq_send 的 FOUNDRUPEES/SMALLKEY 块、rupees_share_on 与 SMALLKEY 邻近、ownplayed `peer_world_taken`）与 `runtime/coop_net.c`（版本号与 kill_probe include）。解决：保留本地 `include "coop/kill_probe.h"`，采用 `COOP_VERSION 128`；gate 保留 `rupees_share_on()` + 上游 SMALLKEY/FOUNDRUPEES 发送；上游 OWNPLAYEDITEMS 分支改用本地 `reward_route()->taken`（本分支用 `pending_routes.inc` 的 per-origin RewardRoute 替代上游静态 `peer_world_taken/peer_world_chest/peer_world_map`）。**新问题/待验证**：上游 `peer_world_*` 与本地 `reward_route()` 语义不完全等价，需实机/后续审查确认新 EV_ITEM/SMALLKEY/OWNPLAYEDITEMS 路径的 chest/map 标记；已在 OPEN-LEADS LEAD-13 记录。
+- **测试**：新增/改测试桩（`test_coop_guardian.c` 增 owner_pid/beam_launch_ns/strike/spawned/guest_runs/world_ev_origin/coop_net_is_host + include beam_watch/strike；downed 两测试补 travel_guard include 与 coop_net_* 桩；`test_coop_flow.inc` 版本断言改 `COOP_VERSION>=127`）。结果：17 模式 + `test_coop_crate` + upstream `test_coop_downed`/`test_coop_downed_die` 全 PASS；**`test_coop_guardian.c` 仍失败**在 `assert(!beam_guardian_aiming(1001u))`（上游测试期望 shot 后立即释放 pre-shot grace lock；本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now` 以保持 550ms beam recovery 锁，见 `runtime/coop/beams.inc` 与 48bc95a）。这是已知本地语义 vs 上游测试契约差异，不能靠改测试掩盖，列入 LEAD-13 待实机/设计决定。
+- 构建 exit 0，exe SHA-256 66d8df4f29d42b99ac614784d56810706518572c46f796192fa807f3c6afcf05，已安装本机游戏目录（0.6.9/protocol 128，保留 play/local）；全员必须同步更新到 protocol 128。
+- **经验**：上游并发大改时，代码自动合并可能把新变量（`peer_world_taken`）与本地旧结构（`reward_route()`）混在同函数；必须逐冲突块按语义合并并用全部上游测试验证，不能只看“无冲突标记”。协议号改变会影响好友互连与日志/测试断言。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
