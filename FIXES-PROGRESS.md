@@ -1,5 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-19 00:03 · 水咒盖侬战斗卡动作 / 神兽内 Open_Dungeon 重试循环（GANDAMAGE / SHCEND）
+- 用户 23:54 反馈三人打完水咒盖侬后另两人黑屏卡死、战斗中水位/物理结构抽搐、盖侬招式不同步；23:57:48 本机崩溃（0xC0000409，`FATAL: no function at f800000070010965`，退出神兽回 MainField 后创建 player 0 avatar 时）。**关键**：整局仍是 21:54 启动的旧进程 32716（11:29 构建 `6d0156ab…`），22:08–23:45 修复全未加载；23:58 后的 PID 33380 才加载 23:45 构建 `5be788a0…`。
+- GANDAMAGE（§66）：`stuck_oneshot()` 加 `Damage_Last*`（boss 接管后卡 `Damage_Last_Loop` ≈80s，同 LYNELROAR）。
+- SHCEND（§66）：`shrine_door_watch` 的 `door_retry` 只在 `MainField` 发送；止住 `Open_Dungeon007` 在 RemainsWater 每 250ms 重试（2857 行日志）。
+- 崩溃（LEAD-16）未修：旧构建、guest 间接调用目标损坏，待新构建复现。
+- 构建 exit 0、17 模式 + crate PASS；exe `7eb1c017…`；**未实机**。
+
 ## 2026-12-18 晚 · 实机问题批（LYNELROAR / RESPAWN-SAVE / VAHWATER+BEASTLATE / RECONALL / VAHICE）
 - 22:08 **LYNELROAR**：`stuck_oneshot()` 加入 `Roar*`，Lynel 接管卡 RoarLoop 约 40 秒后能自恢复（§61）。
 - 22:27 **RESPAWN-SAVE**：`coop_respawn` 默认改 `2`（Last save point，不再死亡自动传送队友）；本机 ini 同步；UI/downed 兜底一致（§62）。

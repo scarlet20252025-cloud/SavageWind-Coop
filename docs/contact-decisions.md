@@ -383,6 +383,25 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 
 **验证**：`Co-op/build_coop.sh` exit 0（无 error/warning）；17 网络模式全部 PASS；`test_coop_crate` PASS。exe SHA-256 `5be788a0dca015229da17acfc6327945e3500bb3ef431366ed261efae02a96b3`（0.6.9.1，protocol 128），已热替换。**未实机**：神兽内 Cryonis 副本能否触发 `BoxWaterCancelIceMaker` 停水/停水车；静止器 3 人跨端发射；PulleyLift 平静机关是否抖。**必须退出重开**（运行中的 21:54 进程仍是旧 exe）且双方更新到同一构建。
 
+## 66 Waterblight Ganon 战斗抽搐/黑屏与退出神兽后的崩溃（GANDAMAGE / SHCEND，2026-12-19 00:03）
+
+**用户反馈（12-18 23:54）**：三人打完水咒盖侬后除用户外另两人黑屏卡死；战斗中极卡、水位疯狂上下抽搐涨落、物理结构抽搐、盖侬招式完全不同步。23:57:48 本机又崩溃。
+
+**关键前提**：23:54 任务管理器显示本机 `savagewind.exe` 仍是 PID 32716（21:54 启动，11:29 构建 `6d0156ab…`）。这一整局（含 boss 战）都是旧构建：22:08–23:45 的 LYNELROAR / RESPAWN-SAVE / VAHWATER+BEASTLATE / RECONALL / VAHICE 全部未加载。23:57:48 崩溃后 23:58 启动的 PID 33380 才加载 23:45 构建 `5be788a0…`。
+
+**日志证据**（`E:\肥鱼不乐园\botw-coop-research\collected-logs\crash-20261218-2357\savagewind.log`，56291 行，进程 32716）：
+- 崩溃：`exit.log` 23:57:48 退出码 `0xC0000409`；日志 56247 `FATAL: no function at f800000070010965 (lr=7001096d10 _ZdaPvRKSt9nothrow_t+20a4f0)`，x8=`f800000070010965`；guest frames `7001524f1c 700151f66c 70015151ac 7000ef6454 7000f94638 7000eb08a8 7000eb0204 7002645d40 700264c4c4`。此前 15 行：56135 `local area MainField`（离开神兽回到主世界）→ 56232 `spawn Dm_CoopLinkS at 3325.39 245.26 -484.46` → 56235 `spawn Dm_CoopA_Armor_002_Head` → 56243 `look: … 3 texture(s) of Model/LnkV.Tex bound` → 56244 `bmod: 2369 allocated (0x140 bytes each), 0 reused, 0 released, 0 pooled` → 56245 `look: avatar body hidden under "Dm_CoopA_Armor_002_Head"` → 56246 `looks: avatar of player 0 in colour 6 (stain 5: 1 native-dyed + 0 cloth-tinted, body)` → FATAL。最后 RomFS：`Model/LnkV.sbfres`、`PlayerVAnimation.sbfres`、`Dm_CoopA_Armor_002_Head.sbactorpack`、`CoopV_001.sbfres`。**性质**：guest 的间接调用目标损坏（高 32 位 `f8000000` + `70010965`），属 LEAD-01（HLE/对象损坏）与 LEAD-06 域；不是本轮改动的文件。本轮未修，需新构建复现后定位。日志已复制保存于上述目录（未提交）。
+- 战斗抽搐：对象表 80 个、`DgnObj_IbutsuWaterPlane*` 576 次 claim、`DgnObj_RemainsTerminalBody_A` 55 次 4–9 m 跳变；`beast: the other player turned part…` 1747 行、`shrine: Open_Dungeon007 opened here…` 2857 行、`uplog Enemy_SiteBoss_Spear …` 248 行。水位/物理抽抽与 23:45 VAHICE/VAHWATER2 所修的对象洪水同源（旧构建仍在运行，所以仍复现）；23:45 构建已排除静态水体/终端体。
+- 黑屏：45368/45371 用户收到别人的 `Demo044_0 / ClearRemainsWater`，因 67 m `too far` 未开；45517 用户本机开 ClearRemainsWater，另两人 ACK `not started there`（45530/45575）；46030 起别人反复触发 `Demo044_0 / PGanonAppearAgain`，用户本机 46429 跟着开 `Demo712_3 / Demo712_3`、48139 `Demo712_3 / Die`；52369 仍在收到别人的 `ClearRemainsWater`（too far 54 m）。`Die_PGanonWater` 用户侧 48521（t=7001）`turned on here`、48585 发出 `items: none`；但用户侧直到 53379（t=7236）才收到别处的 `Die_PGanonWater`。Boss 在 48666/49450/55938 反复 `attached: life 1/800`（PGanonAppearAgain 重播 + boss 重挂）。**假设**：另两人卡在各自死亡/过场/读档（黑屏）期间，世界状态未能应用 `Die_PGanonWater`，导致 boss 反复重挂；**数据缺口**：没有另两人的日志，不能定案。
+- Boss 卡动作：52340 `Enemy_SiteBoss_Spear 781518966: this side runs it now (AI on), mid-fight: kicked awake` → 52345 `wake: awake (AS Damage_Last_Loop)` → 54999/55134/55554 `target change waits for its action to end (AS Damage_Last_Loop)` 直到日志末（≈80 s）。
+
+**修改**：
+- **GANDAMAGE**（`runtime/coop/enemies.inc::stuck_oneshot`）：加入 `strstr(as, "Damage_Last")`；接管后 3 秒仍停在该状态时走既有恢复（给回 own AS → stop → kick）。与 §61 LYNELROAR 同类。
+- **SHCEND**（`runtime/coop/gate.inc::shrine_door_watch`）：`door_retry` 只在 `MainField` 才清重试并调用 `shrine_door_send`，否则保留到 20 秒超时。根因：死亡读档后 `reloadsync` 恢复 `Open_Dungeon007`，flag watch 误判为“新打开”并设 retry；`shrine_door_send` 在非 MainField 早退却不更新 `door_sent_ns`，watch 每 250ms 清 retry 再调一次 → 2857 行日志/无意义循环。
+- 崩溃（`no function at f800000070010965`）本轮**未修**：只有旧构建实例，指向 guest 间接调用目标损坏，属 LEAD-01/06；已记入 OPEN-LEADS LEAD-16。
+
+**验证**：build exit 0；17 模式 PASS；crate PASS。exe SHA-256 `7eb1c0174d030270a7868e28e8430c7514021009d57a7afd71777913e951d658`（0.6.9.1 / protocol 128），已热替换。**未实机验证**；当前 PID 33380 仍是 `5be788a0`（23:45）构建，要拿到 GANDAMAGE/SHCEND 需再退出重开。日志采集：`collect_coop_logs.ps1`（三人都要，只有一端无法证明跨端）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

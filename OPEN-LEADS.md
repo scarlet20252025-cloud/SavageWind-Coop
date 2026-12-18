@@ -127,6 +127,13 @@
 - **下一步（实机）**：退出重开 `5be788a0…` 构建，双方同 SHA；在 Vah Ruta 内：队友放 Cryonis 堵喷水口 → 双方日志都出 `cryonis: block … sent` / `from the other player: copy`，水车同时停；用静止器定物体并由一人击打释放 → 另一端出 `frozen by the other player's Stasis` / `Stasis ended: following`，物体同步飞出；若仍不同步，**收集双端日志**（`collect_coop_logs.ps1`）按 `stasis:`/`objects:`/`cryonis:` 行号对齐。
 - **代码入口**：`runtime/coop/runes.inc`（ice_frame together）、`runtime/coop/objects.inc`（obj_name skip、obj_is_shrine_hazard、adoption/send priority）。
 
+## LEAD-16 · 退出 Vah Ruta 回主世界创建 avatar 时崩溃（`no function at f800000070010965`）
+- **状态**：待实机/待定位（高，2026-12-18 23:57 旧构建）
+- **现象/证据**：`exit.log` 23:57:48 退出码 `0xC0000409`；日志 56247 `FATAL: no function at f800000070010965 (lr=7001096d10 …)`，x8=`f800000070010965`；guest frames `7001524f1c 700151f66c 70015151ac 7000ef6454 7000f94638 7000eb08a8 7000eb0204 7002645d40 700264c4c4`。前 15 行：`local area MainField` → `spawn Dm_CoopLinkS`（player 0 的 avatar）→ `spawn Dm_CoopA_Armor_002_Head` → `look: … 3 texture(s) of Model/LnkV.Tex bound` → `bmod: 2369 allocated` → `look: avatar body hidden under "Dm_CoopA_Armor_002_Head"` → `looks: avatar of player 0 in colour 6 ...` → FATAL。日志保存在 `E:\肥鱼不乐园\botw-coop-research\collected-logs\crash-20261218-2357\savagewind.log`（未提交）。
+- **假设**：guest 间接调用目标被破坏（高 32 位 `f8000000`，低 32 `70010965`）；与 LEAD-01（HLE 分配/对象损坏）或 LEAD-06（读档/过场崩溃族）同域，或 avatar/looks 设置时对已释放/未完成对象取 vtable。**注意该崩溃发生在旧构建 `6d0156ab…`（21:54 进程）**，是否在新构建复现未知。
+- **下一步**：新构建复现后立即保存 `savagewind.log`/`exit.log`（`tools\collect_coop_logs.ps1`，先采集再重开）；按 `docs/contact-decisions.md §66` 对齐最后 20 行；可试 `SAVAGEWIND_COOP_HAIRTEX=0`、`SAVAGEWIND_COOP_BMODREUSE=1` A/B；用 capstone 对 `swgame.dll+0xc44f3a9 / +0xc4338fa / +0xab0b994`（host 帧）与 guest 0x7001096d10 定位调用来源。
+- **代码入口**：`runtime/coop/avatar.inc`（`model_damage_color`/`unit_clothes_color` 等对 vtable 的读取）、`runtime/coop/looks.inc`、`runtime/coop/avatarfx.inc`。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

@@ -2313,10 +2313,19 @@ static void shrine_door_watch(uint64_t now) {
             LOG("[coop] shrine: Open_Dungeon%03d never sent: not back in the world within 20 s\n", door_retry.d);
             door_retry.until_ns = 0;
         } else if (local_in_world() && player_info_ptr()) {
-            char flag[24];
-            snprintf(flag, sizeof flag, "Open_Dungeon%03d", door_retry.d);
-            door_retry.until_ns = 0;
-            shrine_door_send(flag, (const float *)(uintptr_t)(player_info_ptr() + 0x88));
+            // (SHCEND, 2026-12-18 23:57 crash log: after a death reload in Vah Ruta the restored Open_Dungeon007 flag
+            // armed this retry. shrine_door_send returns early outside MainField, but the watch cleared door_retry
+            // and called it again every 250 ms: 2857 "Open_Dungeon007 opened here; sent once we are back in the
+            // world (in world 1, area MainFieldDungeon/RemainsWater)" lines in ~12 min. Only consume the retry where
+            // a shrine door flag can actually be sent; otherwise leave it armed until the 20 s timeout.)
+            char area[96];
+            local_area(area, sizeof area);
+            if (!strcmp(area, "MainField")) {
+                char flag[24];
+                snprintf(flag, sizeof flag, "Open_Dungeon%03d", door_retry.d);
+                door_retry.until_ns = 0;
+                shrine_door_send(flag, (const float *)(uintptr_t)(player_info_ptr() + 0x88));
+            }
         }
     }
     uint64_t mgr = LD64(A_GDT_MGR), tp = in_guest(mgr) ? LD64(mgr + 0xc00) : 0;

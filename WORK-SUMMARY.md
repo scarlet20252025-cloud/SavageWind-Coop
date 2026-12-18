@@ -1,6 +1,12 @@
 # SavageWind-Coop 修复工作摘要
 
-## 2026-12-18 晚 · Vah Ruta 静止器/冰封喷水口同步（最新）
+## 2026-12-19 00:03 · 水咒盖侬战斗与退出神兽后的崩溃（最新）
+- 用户 23:54：三人打完水咒盖侬，另两人黑屏卡死；战斗极卡、水位/物理结构抽搐、盖侬招式不同步；23:57:48 本机 0xC0000409 崩溃。核对：这一局仍是 21:54 启动的旧进程 32716（11:29 构建 `6d0156ab…`），22:08 后修复未加载；23:58 PID 33380 才加载 23:45 构建。
+- 日志证据与假设见 `docs/contact-decisions.md §66`；崩溃 `FATAL: no function at f800000070010965`（退出神兽回 MainField 创建 player 0 avatar 时）记 LEAD-16，未修。
+- 修复：GANDAMAGE（`stuck_oneshot()` 加 `Damage_Last*`，boss 接管卡 `Damage_Last_Loop` ≈80s）；SHCEND（`shrine_door_watch` 只在 MainField 发 `door_retry`，止住 `Open_Dungeon007` 每 250ms 重试/2857 行日志）。
+- exe `7eb1c0174d030270a7868e28e8430c7514021009d57a7afd71777913e951d658`；17 模式 + crate PASS；未实机。
+
+## 2026-12-18 晚 · Vah Ruta 静止器/冰封喷水口同步
 - 用户 23:28 反馈神兽内静止器物体「本机动了队友完全没动」、冰封喷水口后队友水车停而本机仍喷水/转，怀疑物理判定修改。日志核对：运行中的 21:54 进程是 11:29 构建 `6d0156ab…`，22:08 后修复全未加载；且 `ice_frame` 的 `together` 只有 CDungeon/overworld，神兽 `MainFieldDungeon/RemainsWater` 里 Cryonis 完全不发送（日志 25605 后无任何 cryonis 行）；PHYS4P 后对象表涨到 80，`DgnObj_IbutsuWaterPlane*` 576 次 claim、`DgnObj_RemainsTerminalBody_A` 55 次 claim，16 槽对象包被挤爆。
 - 修复（§65）：VAHICE（神兽内 Cryonis 同区判定与对象一致）、VAHWATER2（skip 收窄到静态水体；PulleyLift 保留并作为平静机关；终端体/入口跳过）、STASISCLAIM（对方活跃 STASIS/CARRIED 认领优先于本机被动所有权）、STASISPRIO（stasis/carried 对象排在对象包最前）。
 - exe `5be788a0dca015229da17acfc6327945e3500bb3ef431366ed261efae02a96b3`，17 模式 + crate PASS，已热替换；未实机，需退出重开后双方一致构建验证。
