@@ -322,13 +322,13 @@ static struct { char flow[48], entry[48]; uint64_t at; } story_mine;  // the eve
 // (STORYRETRY) A story start that found a guest's reliable queue full was never sent again. Keep it and retry for a
 // short window; receivers already dedupe the same flow/entry (story_in/story_queue/story_done).
 #define STORY_PEND_MAX 4
-static struct { EvStory e; CoopStoryReq q; bool hasq, active; uint64_t at, next_ns; } story_pend[STORY_PEND_MAX];
-static void story_pend_add(const EvStory *e, const CoopStoryReq *q) {
+static struct { EvStory e; CoopStoryReq q; bool hasq, active; uint32_t done; uint64_t at, next_ns; } story_pend[STORY_PEND_MAX];
+static void story_pend_add(const EvStory *e, const CoopStoryReq *q, uint32_t done) {
     int k = 0;
     while (k < STORY_PEND_MAX && story_pend[k].active) k++;
     if (k == STORY_PEND_MAX) k = 0;
     story_pend[k].e = *e; story_pend[k].hasq = q != NULL; if (q) story_pend[k].q = *q;
-    story_pend[k].active = true; story_pend[k].at = plat_now_ns(); story_pend[k].next_ns = 0;
+    story_pend[k].active = true; story_pend[k].done = done; story_pend[k].at = plat_now_ns(); story_pend[k].next_ns = 0;
 }
 static void story_pend_frame(uint64_t now) {
     for (int i = 0; i < STORY_PEND_MAX; i++) {
@@ -336,9 +336,12 @@ static void story_pend_frame(uint64_t now) {
         if (now - story_pend[i].at > 2000000000ull) { story_pend[i].active = false; continue; }
         if (now < story_pend[i].next_ns) continue;
         uint32_t sent = coop_net_send_story(&story_pend[i].e, story_pend[i].hasq ? &story_pend[i].q : NULL);
-        if (sent) {
-            LOG("[coop] story: retried cutscene %s / %s (links %x)\n", story_pend[i].e.flow, story_pend[i].e.entry, sent);
-            story_pend[i].active = false;  // (review) do not re-send the same cutscene every 150 ms after success
+        uint32_t targets = coop_net_story_links();
+        story_pend[i].done |= sent & targets;
+        if (!targets || (story_pend[i].done & targets) == targets) {
+            LOG("[coop] story: retried cutscene %s / %s (links %x, done %x)\n", story_pend[i].e.flow, story_pend[i].e.entry,
+                sent, story_pend[i].done);
+            story_pend[i].active = false;  // (review) all current targets sent: stop re-sending
             continue;
         }
         story_pend[i].next_ns = now + 150000000ull;
@@ -518,8 +521,9 @@ static void story_started(const char *flow, const char *entry, uint64_t now, uin
         if (in_guest(ev) && in_guest(ev + 0x1a4 + 0x30)) memcpy(q.m, (void *)(uintptr_t)(ev + 0x1a4), sizeof q.m);
         bool qok = in_guest(ev) && coop_storyreq_ok(&q) && dist3(e.pos, (float[3]){q.m[3], q.m[7], q.m[11]}) < 40.0f;
         uint32_t recipients = coop_net_send_story(&e, qok ? &q : NULL);
-        bool sent = recipients != 0;
-        if (!sent) story_pend_add(&e, qok ? &q : NULL);
+        uint32_t targets = coop_net_story_links();
+        bool sent = targets ? ((recipients & targets) == targets) : true;
+        if (targets && !sent) story_pend_add(&e, qok ? &q : NULL, recipients & targets);
         LOG("[coop] story: cutscene %s / %s here: %s\n", flow, entry, sent ? "told the other player" : "queue full (will retry)");
     }
 }

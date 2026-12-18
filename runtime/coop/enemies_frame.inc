@@ -80,6 +80,21 @@ static void world_flags(uint64_t now, const float *me) {
 // our table dies here, its flag goes to every partner (EV_WORLD, no protocol change); world_event sets it there at any
 // distance and in any area (an older partner keeps its distance rule). Placed enemies only: a flag must exist (random
 // spawns have none); not Stal (they get up again at night). SAVAGEWIND_COOP_FARDEATH=0: off.
+// (KILLRETRY) A kill EV_WORLD whose reliable queue was full used to be lost for good (sk_record happened before the
+// send, and SKHOST makes only the host replay SESSIONKILLS). Keep up to 8 failed kill flags and retry them each frame.
+#define KILLPEND_MAX 8
+static struct { EvWorld w; bool active; } kill_send_pend[KILLPEND_MAX];
+static void enemy_kill_pend_add(const EvWorld *w) {
+    for (int k = 0; k < KILLPEND_MAX; k++) if (!kill_send_pend[k].active) { kill_send_pend[k].w = *w, kill_send_pend[k].active = true; return; }
+    kill_send_pend[0].w = *w;  // full: overwrite slot 0
+}
+static void enemy_kill_retry(void) {
+    for (int k = 0; k < KILLPEND_MAX; k++)
+        if (kill_send_pend[k].active && coop_net_send_event(EV_WORLD, &kill_send_pend[k].w, sizeof kill_send_pend[k].w)) {
+            LOG("[coop] enemy kill retried: %s\n", kill_send_pend[k].w.flag);
+            kill_send_pend[k].active = false;
+        }
+}
 static void enemy_death_share(Cpu *c, struct Enemy *e) {
     (void)c;
     static uint32_t sent[64];
@@ -102,10 +117,11 @@ static void enemy_death_share(Cpu *c, struct Enemy *e) {
         w.pos[0] = LDF32(e->actor + ACTOR_MTX + 12), w.pos[1] = LDF32(e->actor + ACTOR_MTX + 28),
         w.pos[2] = LDF32(e->actor + ACTOR_MTX + 44);
     w.hashid = e->hash, w.area = here;
-    if (!coop_net_send_event(EV_WORLD, &w, sizeof w)) return;
+    bool ok = coop_net_send_event(EV_WORLD, &w, sizeof w);
+    if (!ok) enemy_kill_pend_add(&w);
     sent[sent_next] = e->hash, sent_next = (sent_next + 1) % 64;
-    LOG("[coop] enemy %s %u died here: its flag %s goes to the partners (any distance%s)\n", e->name, e->hash, w.flag,
-        wflag < 0 ? "; no such game flag: killed by hash on their side" : "");
+    LOG("[coop] enemy %s %u died here: its flag %s goes to the partners%s (any distance%s)\n", e->name, e->hash, w.flag,
+        ok ? "" : " (queue full: will retry)", wflag < 0 ? "; no such game flag: killed by hash on their side" : "");
 }
 static void enemy_entry(Cpu *c, struct Enemy *e, CoopEnemyDamage *o) {
     *o = (CoopEnemyDamage){.hash = e->hash, .damage = e->own};
@@ -786,6 +802,7 @@ static bool stal_skull_hit(Cpu *c, struct Enemy *e) {
 }
 
 static void enemies_frame(Cpu *c) {
+    enemy_kill_retry();  // (KILLRETRY)
     hpmax_publish();  // (HPGAUGE, GitHub #118 bug 7: last frame's scaled enemies for the health bar's max life)
     // (dev) `coop flinch <actor hex | 0>`: the partner-hit feedback on that enemy (0: the nearest shared enemy)
     if (flinch_dev_actor && local_in_world() && player_info_ptr()) {
@@ -1820,6 +1837,7 @@ static void enemies_frame(Cpu *c) {
                     env_on("SAVAGEWIND_COOP_DIEWAKE", &diewake_c)) {
                     enemy_ai(e, true);
                     e->following = false;
+                    enemy_takeover_clean(c, e);
                     int32_t dl = (int32_t)LD32(e->actor + ENEMY_LIFE);
                     if (dl > 0) {
                         if (!enemy_hit(e->actor, dl)) ST32(e->actor + ENEMY_LIFE, 0);

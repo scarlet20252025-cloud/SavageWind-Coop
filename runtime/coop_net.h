@@ -1016,6 +1016,7 @@ typedef struct {
 typedef struct EvStory { char flow[48], entry[48]; float pos[3]; uint32_t area; } EvStory;
 // Host: successful recipients. Guest: all world recipients via the host, or none.
 uint32_t coop_net_send_story(const EvStory *story, const CoopStoryReq *req);
+uint32_t coop_net_story_links(void);  // (STORYRETRY) links a story start would be sent to (bitmask)
 bool coop_storyreq_ok(const CoopStoryReq *e);  // (the receiver's validation; tests)
 // (120, PING, GitHub #87) A player pointed at a spot (the scope + ZL, runtime/coop/ping.inc): ADD shows it to the
 // other players in the same area for `secs` seconds (a marker in the world and on the map; one per player, a new one

@@ -14,6 +14,7 @@ static unsigned story_count;
 static void story_promote(void) {
     if (story_in.pending || !story_count) return;
     story_in = story_queue[0];
+    story_in.at = plat_now_ns();  // (STORYPROMOTE) a queued request must not expire by its queue wait time
     --story_count;
     memmove(story_queue, story_queue + 1, story_count * sizeof *story_queue);
 }

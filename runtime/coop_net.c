@@ -1329,6 +1329,22 @@ uint32_t coop_net_send_story(const EvStory *story, const CoopStoryReq *req) {
     return sent;
 }
 
+uint32_t coop_net_story_links(void) {
+    uint32_t m = 0;
+    pthread_mutex_lock(&lock);
+    if (!host_mode) {
+        if (link_on(0) && have_peer && peer_session && guest_partner) m = 1u << 0;
+    } else {
+        for (int L = 1; L < COOP_MAX_PLAYERS; L++) {
+            if (!link_on(L)) continue;
+            if (L == partner_pid && !(have_peer && peer_session)) continue;
+            m |= 1u << L;
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return m;
+}
+
 bool coop_net_send_event(uint16_t type, const void *data, int len) {
     if (type == COOP_EV_WORLD && len == sizeof(EvWorld)) return coop_net_send_grant(data, NULL, 0, NULL);
     if (len < 0 || len > COOP_EVENT_DATA || type > 0xff) return false;
@@ -2852,6 +2868,16 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
     q->count = 0;
     bool pick = enemypick_on() && other_world_guest(g);
     int n_local = pick ? local_enemy_count : (local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
+    int new_reserve = 0;
+    if (pick) {
+        int fresh = 0;
+        for (int i = 0; i < n_local; i++) {
+            int ow0 = (int)((local_enemies[i].flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+            if (!(ow0 == g || link_loaded(g, local_enemies[i].hash, now))) fresh++;
+        }
+        new_reserve = fresh < 4 ? fresh : 4;
+    }
+    int stage_limit = pick ? COOP_ENEMY_MAX - new_reserve : COOP_ENEMY_MAX;
     // Include shared guest-only enemies before unrelated local entries.
     // Otherwise a busy host can fill all 16 slots before naming their runner.
     // In legacy mode keep local entries ahead of all relays.
@@ -2863,16 +2889,7 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
             // (ENEMY4P) In multi-world rooms leave 4 slots free for host-side entries g has not loaded yet (new spawns,
             // travellers, host NPCs); otherwise g's 16 slots filled with its own loaded enemies and the new ones never
             // reached it.
-            int cap = COOP_ENEMY_MAX;
-            if (pick && pass == 0) {
-                int fresh = 0;
-                for (int i = 0; i < n_local; i++) {
-                    int ow0 = (int)((local_enemies[i].flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-                    if (!(ow0 == g || link_loaded(g, local_enemies[i].hash, now))) fresh++;
-                }
-                int reserve = fresh < 4 ? fresh : 4;
-                cap = COOP_ENEMY_MAX - reserve;
-            }
+            int cap = (pick && pass == 0) ? stage_limit : COOP_ENEMY_MAX;
             for (int i = 0; i < n_local && q->count < cap; i++) {
                 CoopEnemyDamage o = local_enemies[i];
                 if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
@@ -2909,10 +2926,10 @@ static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
         int pass = phase == 1 ? 0 : phase - 2;
         // Enemies only other guests report: those g has loaded first (whom to follow), then run-time enemies of another
         // guest (g makes a copy), then damage totals.
-        for (int L = 1; L < COOP_MAX_PLAYERS && q->count < COOP_ENEMY_MAX; L++) {
+        for (int L = 1; L < COOP_MAX_PLAYERS && q->count < stage_limit; L++) {
             if (L == g || !link_on(L)) continue;
             const WorldLink *w = &wl[L];
-            for (int i = 0; i < w->n && q->count < COOP_ENEMY_MAX; i++) {
+            for (int i = 0; i < w->n && q->count < stage_limit; i++) {
                 const CoopEnemyDamage *s = &w->en[i];
                 if (!w->heard[i] || now - w->heard[i] > RELAY_FRESH_NS || in_packet(q, s->hash)) continue;
                 bool spawned = (s->flags & COOP_ENEMY_SPAWNED) != 0;
