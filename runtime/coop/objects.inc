@@ -220,8 +220,11 @@ static bool shrine_calm_on(void) {
     return env_on("SAVAGEWIND_COOP_SHRINE_CALM", &on);
 }
 static bool obj_is_shrine_hazard(const char *n) {
+    // (VAHWATER2) "PulleyLift": Vah Ruta's water-wheel-driven lifts (DgnObj_IbutsuWaterPulleyLift_B_01). They run
+    // from the local water state in both games; shared as a regular object they were claimed back and forth by
+    // both players. Treated as a calm mechanism (the owner's pose is followed; a non-owner guest does not claim).
     static const char *const parts[] = {"HangedLamp", "SpikeBall", "SliderBlock", "IronDoor", "DoorIron",
-                                        "BoardIron", "Seesaw", "Pendulum", "Roller", "Piston"};
+                                        "BoardIron", "Seesaw", "Pendulum", "Roller", "Piston", "PulleyLift"};
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
         if (strstr(n, parts[i])) return true;
     return false;
@@ -281,9 +284,18 @@ static bool obj_name(const char *n) {
     // (WATERPLANE, 2026-12-18 log: dozens of DgnObj_IbutsuWaterPlane_NoneModel* water planes in a shrine were being
     // claimed/moved every frame as physics objects, flooding claims and hiding the real Magnesis object; water
     // levels are synced by water.inc, not as rigid objects)
-    static const char *const skip[] = {"DgnObj_Hrl_", "DgnObj_hrl_", "DgnObj_DungeonWater", "DgnObj_IbutsuWater", "DgnObj_Pillar",
-                                       "DgnObj_Entrance", "DgnObj_Goal", "DgnObj_Warp", "DgnObj_DownloadTerminal",
-                                       "DgnObj_RemainsDownloadTerminal", "DgnObj_WallSpike", "DgnObj_FenceDynamic",
+    // (VAHWATER2, 2026-12-18 23:40 live log, player 2 in Vah Ruta: still 80 shared objects / a 16-slot object packet.
+    //  DgnObj_IbutsuWaterPulleyLift_B_01 (4, the water-wheel-driven lifts) is the one DgnObj_IbutsuWater* that really
+    //  moves; the former prefix also skipped it, so its stopped/turning state was no longer shared at all. Only the
+    //  water surface / trunk model pieces stay skipped; PulleyLift is a shared calm mechanism (see obj_is_shrine_hazard).
+    //  DgnObj_RemainsTerminalBody_A was still churning: "taken over here (moved 8 m off; claim 30)" / "is the other
+    //  player's now (claim 31)" 55 times - terminal bodies are driven by the terminal flags (beast.inc), not physics.)
+    static const char *const skip[] = {"DgnObj_Hrl_", "DgnObj_hrl_", "DgnObj_DungeonWater", "DgnObj_IbutsuWaterPlane",
+                                       "DgnObj_IbutsuWaterBody", "DgnObj_IbutsuWaterLump", "DgnObj_IbutsuWaterLeg",
+                                       "DgnObj_IbutsuWaterHead", "DgnObj_IbutsuWaterNose", "DgnObj_Pillar",
+                                       "DgnObj_Entrance", "DgnObj_DungeonEntrance", "DgnObj_Goal", "DgnObj_Warp",
+                                       "DgnObj_DownloadTerminal", "DgnObj_RemainsDownloadTerminal",
+                                       "DgnObj_RemainsTerminalBody", "DgnObj_WallSpike", "DgnObj_FenceDynamic",
                                        "BoxWaterCancelIceMaker", "Obj_HeartUtuwa",
                                        "DgnMrgPrt", "DgnObj_SwitchStep", "Obj_Tree", "Obj_Plant", "Obj_Flower",
                                        "Obj_Mineral", "Obj_Rock",
@@ -1244,11 +1256,20 @@ static void objects_frame(Cpu *c) {
             LOG("[coop] objects: %s %u follows our maze tilt (claim %u)\n", o->name, o->hash, o->gen);
         }
         // A newer claim of theirs wins (a tie: the lower player id) - not while our player holds it or our Stasis/Magnesis does.
+        // (STASISCLAIM, 2026-12-18 live log: DgnObj_AncientBall_05 "frozen by our Stasis: ours (claim 1)" on guest 2;
+        //  the host independently held claim 1 too (auto-claim / earlier touch). Equal gens -> the lower pid (host)
+        //  won, so the host ignored the guest's Stasis claim: the ball moved on the guest's screen only. A remote
+        //  ACTIVE Stasis (or carry) is an unambiguous local interaction and beats an owner who is merely resting,
+        //  even on an equal/older gen; the follower keeps the higher gen so its next claim is still newer.)
+        bool theirs_strong = theirs && (ro.flags & (COOP_OBJ_STASIS | COOP_OBJ_CARRIED));
         if (theirs && !holding && !frozen && !mag_holding && o->owner != 2 &&
-            (o->owner == 0 || (int16_t)(ro.gen - o->gen) > 0 || (ro.gen == o->gen && ro.pid < local_pid))) {
-            LOG("[coop] objects: %s %u is the other player's now (claim %u, player %u)\n", o->name, o->hash, ro.gen,
-                ro.pid);
-            o->owner = 2, o->gen = ro.gen, o->opid = (int8_t)ro.pid, o->have_put = false, o->matched = false;
+            (o->owner == 0 || (int16_t)(ro.gen - o->gen) > 0 || (ro.gen == o->gen && ro.pid < local_pid) ||
+             (o->owner == 1 && theirs_strong))) {
+            LOG("[coop] objects: %s %u is the other player's now (claim %u, player %u%s)\n", o->name, o->hash, ro.gen,
+                ro.pid, o->owner == 1 && theirs_strong && (int16_t)(ro.gen - o->gen) <= 0 ? ", active Stasis/carry" : "");
+            uint16_t g = o->gen;
+            if ((int16_t)(ro.gen - g) > 0) g = ro.gen;
+            o->owner = 2, o->gen = g, o->opid = (int8_t)ro.pid, o->have_put = false, o->matched = false;
             o->changed_ns = now;
         } else if (theirs && o->owner == 2 && (ro.pid != (uint8_t)o->opid || ro.gen != o->gen) &&
                    (int16_t)(ro.gen - o->gen) >= 0) {
@@ -1603,18 +1624,25 @@ static void objects_frame(Cpu *c) {
         }
     }
     if (brk_on()) brk_frame(c, now, me, &nr, overworld);
-    // What we own: the most recently moved first, the rest in turns.
+    // What we own: active Stasis/carry first, the most recently moved next, the rest in turns.
+    // (STASISPRIO, 2026-12-18: Vah Ruta had 80 shared objects for 16 packet slots; a frozen/launched Stasis object
+    //  could fall out of the "moved within 2 s" top-12 and was only sent in the slow rotation, so the other game
+    //  showed it not moving. Active Stasis / carry objects now always occupy the first slots.)
     int owned[OBJ_MAX], on_ = 0;
     for (int i = 0; i < obj_n; i++)
         if (objs[i].owner == 1) owned[on_++] = i;
-    for (int a = 0; a < on_; a++)  // (few: insertion sort by moved_ns, newest first)
-        for (int b = a; b > 0 && objs[owned[b]].moved_ns > objs[owned[b - 1]].moved_ns; b--) {
+    for (int a = 0; a < on_; a++)  // (insertion sort: active Stasis/carry first, then moved_ns newest first)
+        for (int b = a; b > 0; b--) {
+            struct Obj *cur = &objs[owned[b]], *prev = &objs[owned[b - 1]];
+            int uc = cur->stasis || cur->carried, up = prev->stasis || prev->carried;
+            if (uc == up ? cur->moved_ns <= prev->moved_ns : !uc) break;
             int t = owned[b]; owned[b] = owned[b - 1]; owned[b - 1] = t;
         }
     int fresh = 0;
     // Keep a few rotating slots even when more than one packet of bodies moves.
     int priority_limit = on_ > COOP_OBJ_MAX - out_n ? COOP_OBJ_MAX - 4 : COOP_OBJ_MAX;
-    while (fresh < on_ && now - objs[owned[fresh]].moved_ns < 2000000000ull && out_n < priority_limit) {
+    while (fresh < on_ && (objs[owned[fresh]].stasis || objs[owned[fresh]].carried ||
+                           now - objs[owned[fresh]].moved_ns < 2000000000ull) && out_n < priority_limit) {
         struct Obj *o = &objs[owned[fresh++]];
         CoopObject e = {.hash = o->hash, .gen = o->gen, .flags = (uint8_t)(COOP_OBJ_OWNED | (o->carried ? COOP_OBJ_CARRIED : 0) | (o->stasis ? COOP_OBJ_STASIS : 0))};
         memcpy(e.pos, (void *)(uintptr_t)(o->body + 0x1a0), 12);

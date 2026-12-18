@@ -119,6 +119,14 @@
 - **#1054/#1011**（Stasis+ 冻结 boulder c0000005）：与本 fork STASISLAUNCH/时停飞行器同步相关，需实机确认；#1158 堆损坏、#640 长局崩溃已在基础 0.7.x 修复，本 fork 若仍崩优先查 co-op HLE 泄漏（LEAD-01）。
 - **#1341/#1466/#1656**（Linkle 模组换装崩溃）：上游归为 SWMM+ mod 问题，无可直接合入补丁，继续按 LEAD-01 A/B 诊断。
 
+## LEAD-15 · Vah Ruta 静止器/冰封喷水口/对象包洪水（2026-12-18 23:45，VAHICE）
+- **状态**：已实现，待实机验证（高）
+- **现象/证据**：用户 23:28 在神兽 Vah Ruta 内：静止器定住的物体本机动了队友完全没动；队友用冰封住喷水口后队友水车停了本机仍喷水/转。日志（21:54 启动的旧构建 `6d0156ab…`）：25605 行进入 `MainFieldDungeon/RemainsWater` 后全日志无 `cryonis:` 行；对象表峰值 80、`DgnObj_IbutsuWaterPlane*` 576 次 claim、`DgnObj_RemainsTerminalBody_A` 55 次 claim；`DgnObj_AncientBall_05 frozen by our Stasis … (claim 1)` → 10s 后 `released here`，只有本机记录。
+- **原因假设**：① `runes.inc::ice_frame` 的 `together` 只认 CDungeon*/overworld，神兽区域 Cryonis 被完全关闭；② PHYS4P（`e6edaeb`）把所有非 overworld 对象纳入共享，16 槽对象包被 80 个静态水体/终端体挤爆，静止器状态被排到轮转槽；③ host/guest 若各自独立持有同代 claim，平手规则（低 pid 胜）会让 host 忽略 guest 的 STASIS；④ VAHWATER 的 `DgnObj_IbutsuWater` 前缀误伤 PulleyLift。
+- **已做**（§65）：VAHICE / VAHWATER2 / STASISCLAIM / STASISPRIO（详见 `docs/contact-decisions.md §65`）。
+- **下一步（实机）**：退出重开 `5be788a0…` 构建，双方同 SHA；在 Vah Ruta 内：队友放 Cryonis 堵喷水口 → 双方日志都出 `cryonis: block … sent` / `from the other player: copy`，水车同时停；用静止器定物体并由一人击打释放 → 另一端出 `frozen by the other player's Stasis` / `Stasis ended: following`，物体同步飞出；若仍不同步，**收集双端日志**（`collect_coop_logs.ps1`）按 `stasis:`/`objects:`/`cryonis:` 行号对齐。
+- **代码入口**：`runtime/coop/runes.inc`（ice_frame together）、`runtime/coop/objects.inc`（obj_name skip、obj_is_shrine_hazard、adoption/send priority）。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

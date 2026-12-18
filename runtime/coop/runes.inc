@@ -405,8 +405,13 @@ static void ice_frame(Cpu *c) {
             coop_net_view(p);
             bool ok = coop_net_get_remote(&rs, &rage);
             coop_net_view(-1);
+            // (VAHICE, 2026-12-18 23:35 play report: inside Vah Ruta (MainFieldDungeon/RemainsWater) the partner
+            // froze a water spout with Cryonis; their water/wheel stopped and ours kept spraying and turning. The area
+            // gate here only let CDungeon* and nearby overworld players count as together, so in a Divine Beast no
+            // block was ever sent or accepted (ice_frame also dropped/broke copies). Same rule as objects.inc PHYS4P:
+            // any non-overworld area shares with a same-area player regardless of distance; overworld stays 120 m.)
             together = ok && rage < 3.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here &&
-                       (!strncmp(area, "CDungeon", 8) || (overworld && dist3(me, rs.pos) < 120.0f));
+                       (!overworld || dist3(me, rs.pos) < 120.0f);
         }
     }
     if (rune_aim_ns != aim_seen_ns) {  // (bugs B4) which rune was it? (the avatar code only sees "a rune is aimed")

@@ -21,6 +21,8 @@
 | 15 | 教学机器人本地/同步 | P2 | TUTORIALOWN 排除 Enemy_Guardian_Mini_Practice | 未实机 |
 | 16 | 门/箱/Key item 等其他同步 | P2 | 按用户最新反馈排序，暂缓门 | — |
 | 17 | 用户体验/交付：桌面整洁、键位分享、README 汉化、文档、自测指南 | P2 | 已完成 README.zh-CN、键位分享、LOCAL-COOP-TEST、analyze_coop_log.py | 已交付 |
+| 18 | 神兽 Vah Ruta：静止器定住的物体本机动了、队友那边完全没动 | P0 | 旧构建日志：32884 `DgnObj_AncientBall_05 frozen by our Stasis: ours (claim 1)` → 32913 `released here`，仅本机记录；同局对象表 80 个、`DgnObj_IbutsuWaterPlane*` 576 次 claim、16 槽对象包 | STASISPRIO（stasis/carried 排序最前）+ STASISCLAIM（对方活跃 STASIS 认领优先）+ VAHWATER2 降对象数；未实机（§65） |
+| 19 | 神兽 Vah Ruta：冰封喷水口后队友水车停，本机仍喷水/水车仍转 | P0 | `runes.inc::ice_frame` together 只认 CDungeon*/overworld；日志 25605 进入 `MainFieldDungeon/RemainsWater` 后无任何 `cryonis:` 行 | VAHICE：together 改为任意非 overworld 同区（2026-12-18 23:45，§65）；未实机 |
 
 ## 2026-12-18 03:03 更新（round 23–28 对应修复）
 - #1 过场：STORYRETRY（开场通知队列满 2s 重试）、STORYBURST（inbox 4→8 满时淘汰最旧）、STORYACK（ACK 1s 重试）已实现；evanim/astree 动作帧一致性仍待实机。

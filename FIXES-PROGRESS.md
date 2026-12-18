@@ -1,5 +1,13 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-18 晚 · 实机问题批（LYNELROAR / RESPAWN-SAVE / VAHWATER+BEASTLATE / RECONALL / VAHICE）
+- 22:08 **LYNELROAR**：`stuck_oneshot()` 加入 `Roar*`，Lynel 接管卡 RoarLoop 约 40 秒后能自恢复（§61）。
+- 22:27 **RESPAWN-SAVE**：`coop_respawn` 默认改 `2`（Last save point，不再死亡自动传送队友）；本机 ini 同步；UI/downed 兜底一致（§62）。
+- 22:47 **VAHWATER / BEASTLATE**：Vah Ruta 静态水体/机关从对象同步排除；`beast_catchup_frame` 支持 host 在神兽外给内部晚到队友发 Die_PGanon/Clear_Remains/IsGet_App_*/Enter_Remains/Appear（§63）。
+- 23:05 **RECONALL**：host 每秒扫描 `named[]` 进度旗标写入 RECON journal；guest 读档/重进世界后重新请求快照（§64）；tests/test_coop_sync 加 `COOP_SYNC_TEST` 保护（`1b47839`）。
+- 23:45 **VAHICE / VAHWATER2 / STASISCLAIM / STASISPRIO**（§65）：`runes.inc::ice_frame` 的 `together` 从 CDungeon-only 改为任意非 overworld 同区（修复神兽内 Cryonis 完全不发送/副本被拆 → 队友冰封喷水口后本机仍喷水/水车仍转）；`obj_name` 跳过前缀 `DgnObj_IbutsuWater` 收窄为 Plane/Body/Lump/Leg/Head/Nose（保留 PulleyLift 共享 + 加入 `obj_is_shrine_hazard`）；跳过 `DgnObj_RemainsTerminalBody`、`DgnObj_DungeonEntrance`；发送排序 stasis/carried 永远优先；接收端接受对方活跃 STASIS/CARRIED 认领（平手/略旧 gen 也接受，保留较大 gen）。构建 exit 0、17 模式 PASS、crate PASS；exe `5be788a0…`，未实机。
+- 注：以上 22:08–23:45 的构建都要**退出游戏重开**才生效；用户 21:54 启动的进程一直跑 11:29 的旧 exe（`6d0156ab…`）。
+
 ## 2026-12-18 · 回归审查与后续修复（fffec9d..cbfdc43）
 - EVANIMCAP（§51）evanim actor 列表容量 COOP_MAX_PLAYERS*24。
 - ENEMYRESERVE2（§52）敌包预留槽按实际未加载条目精确计算。

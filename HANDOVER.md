@@ -1,6 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-18 08:42 · 当前最新状态（先读本节）
+## 2026-12-18 23:47 · 当前最新状态（先读本节）
+
+- **分支/HEAD**：`codex/coop-contact`；`git log --oneline -5` 已含 `1b47839`（RECONALL 测试保护）、`d1d2e01`（RECONALL）、`3503682`（VAHWATER/BEASTLATE）、`669d5e7`（RESPAWN-SAVE）、`d988675`（LYNELROAR）；本轮追加 VAHICE/VAHWATER2/STASISCLAIM/STASISPRIO。已推送 origin/main 与 origin/codex/coop-contact。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `5be788a0dca015229da17acfc6327945e3500bb3ef431366ed261efae02a96b3`（0.6.9.1，protocol 128），已热替换到本机 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op`（旧 exe 备份 `savagewind.exe.prev46` = `6ba32c84…` RECONALL 构建）。**运行中的旧进程（如 21:54 启动的 32716）需退出重开才生效**。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（已同步 exe、manifest、文档、`01-先看这里.txt`）。
+- **本轮修复摘要**：VAHICE（神兽 `MainFieldDungeon/RemainsWater` 内 Cryonis 同区判定改为与对象同步一致）、VAHWATER2（`DgnObj_IbutsuWater` 跳过前缀收窄为静态水体部件，恢复 PulleyLift 共享并列为平静机关；补跳过 RemainsTerminalBody/DungeonEntrance）、STASISCLAIM（对方活跃 STASIS/CARRIED 认领优先于本机被动所有权）、STASISPRIO（stasis/carried 对象发送优先级最高）。详见 `docs/contact-decisions.md §61–§65`。
+- **已验证（自动化）**：`Co-op/build_coop.sh` exit 0（无 warning/error）；`tests/test_coop_net.c` 17 模式全 PASS；`tests/test_coop_crate.c` PASS。
+- **尚未验证（必须实机）**：神兽内 Cryonis 副本能否触发 `BoxWaterCancelIceMaker` 停水/停水车；静止器 3 人跨端发射；PulleyLift 平静机关是否仍抖；以及 §61–§64 的批次。需要退出重开、双方同 SHA 构建（protocol 128）后复测；只给一端日志时无法证明跨端状态。
+- **排查与提交规范**：先读 `docs/contact-decisions.md`（最新 §65）、`docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`；每项改动构建、跑 17 模式 + crate 单测、安装、更新文档、提交推送、同步交付包；不清楚的根因必须保留为“假设/待验证”。日志用 `python tools/analyze_coop_log.py "E:\Games\...\Co-op\play\savagewind.log"` 汇总；异常后先 `collect_coop_logs.ps1`（双端）。
+
+## 2026-12-18 08:42 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支**：`codex/coop-contact`，当前 HEAD 合并提交 `42acfb9`（已合入上游 v0.6.9.1 / protocol 128），`origin/main` 与 `origin/codex/coop-contact` 均已同步。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `28b95feb3527c61d7acbc8c0db4008eab4c80338ed134c8d78cd15da1b551c2d`（0.6.9.1，protocol 128）。已安装到本机 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op`（保留 `play`/`local`/根目录 `mods`，旧文件备份在 `Co-op.bak-files-20261218`）。

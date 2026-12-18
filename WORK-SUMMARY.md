@@ -1,5 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-18 晚 · Vah Ruta 静止器/冰封喷水口同步（最新）
+- 用户 23:28 反馈神兽内静止器物体「本机动了队友完全没动」、冰封喷水口后队友水车停而本机仍喷水/转，怀疑物理判定修改。日志核对：运行中的 21:54 进程是 11:29 构建 `6d0156ab…`，22:08 后修复全未加载；且 `ice_frame` 的 `together` 只有 CDungeon/overworld，神兽 `MainFieldDungeon/RemainsWater` 里 Cryonis 完全不发送（日志 25605 后无任何 cryonis 行）；PHYS4P 后对象表涨到 80，`DgnObj_IbutsuWaterPlane*` 576 次 claim、`DgnObj_RemainsTerminalBody_A` 55 次 claim，16 槽对象包被挤爆。
+- 修复（§65）：VAHICE（神兽内 Cryonis 同区判定与对象一致）、VAHWATER2（skip 收窄到静态水体；PulleyLift 保留并作为平静机关；终端体/入口跳过）、STASISCLAIM（对方活跃 STASIS/CARRIED 认领优先于本机被动所有权）、STASISPRIO（stasis/carried 对象排在对象包最前）。
+- exe `5be788a0dca015229da17acfc6327945e3500bb3ef431366ed261efae02a96b3`，17 模式 + crate PASS，已热替换；未实机，需退出重开后双方一致构建验证。
+- 22:08–23:05 批次（LYNELROAR/RESPAWN-SAVE/VAHWATER/BEASTLATE/RECONALL）一并记录在 `docs/contact-decisions.md` §61–§64。
+
 ## 2026-12-18 · 回归审查后修复
 - 子代理 recent-review 复审 c56bbaf..e1c9e78 找出 4 个高危回归：drop_hold_q 栈越界、远距掉落重试落入 spawn_now、主接管漏清理 layer1、STORYRETRY 重复发送；均已修复（§53）。另修 guest TBox 在 host 未加载时掉落被误删（§54）、EVANIM 容量（§51）、敌包预留槽精确计算（§52）。
 - 最新 exe 66a70b97401f768886d096dbabac5fab4d77a17d1e4e3638bb3f13d2d3982a83；17 模式 + crate 单测通过；未实机验证。

@@ -363,6 +363,26 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - guest 原先只在 host session 变化或自身 session 变化时请求 `EV_WORLD_REQ`；同一 session 内读档/死亡重进/回到世界不会重新要快照，于是本地存档回滚后进度分叉。
 - 本轮在 `recon_transfer.inc` 修改：① `recon_scan_local_flags` 每秒扫描 `named[]` 已知进度旗标（跳过 `MainField_Enemy_`、`Location_`、`Open/Enter_Dungeon`、`TBox_`、`MainField_Obj_`），值为 1 时用 `recon_note_local` 写入 host journal（上限仍 RECON_MAX=512，按 `named` 顺序逐批）；② guest 侧 `was_in` 检测到离开世界（读档/复活）或重新进入世界时清 `recon_requested/recon_requester`，强制重新请求 host 快照；③ 既有的 force replay（`world_force_apply` 绕过区域/距离）负责把差异应用到 guest，并保留 BEASTLATE 的神兽 catch-up 作为同区快速路径。
 - 构建 exit 0，17 网络模式 + crate 单测 ALL_OK，exe SHA-256 6ba32c84e16a3c6fc6e9181874a1b2fedd183b91dbce25bf750f1b3785e731a6，已热替换（运行中旧进程需退出重开）；未实机验证。**注意**：journal 仍只有 512 槽；如 `named` 条目很多，旧条目会被淘汰/新条目可能暂时没入日志（扫描循环持续补齐）；`world_force_apply` 对每个旗标调用原有 `world_event`，个别的 quest 事件副作用仍需实机确认。
+## 65 Vah Ruta 静止器/冰封喷水口同步（VAHICE / VAHWATER2 / STASISCLAIM / STASISPRIO，2026-12-18 23:45）
+
+**用户反馈（12-18 23:28）**：神兽 Vah Ruta 内（1）静止器定住的物体「我这里动了队友那里完全没动」；（2）用冰封住喷水口后队友水车停了，本机还在喷水、还在转；（3）怀疑是之前「物理判定修改」导致。
+
+**日志证据**（本机 `Co-op/play/savagewind.log`；游戏进程 32716 于 21:54 启动 = 11:29 构建 `6d0156ab…`，**不含** 22:08 后的 LYNELROAR/RESPAWN-SAVE/VAHWATER/BEASTLATE/RECONALL）：
+- 25605 行 `local area MainFieldDungeon/RemainsWater` 之后全日志没有任何 `cryonis:` 行；本机 cryonis 行只在 24953–25219（进入神兽前）。`runes.inc::ice_frame` 的 `together` 只接受 `CDungeon*` 或 overworld 120m 内：`MainFieldDungeon/RemainsWater` 两者都不满足 → 冰柱从不发送，收到的副本也会被 `!together` 分支拆掉。
+- 共享对象表峰值 80（`objects: 80 forgotten`）：`DgnObj_IbutsuWaterPlane*` 576 次 claim、`DgnObj_RemainsTerminalBody_A` 55 次（`taken over here (moved 8.48 m off; claim 30)` / `is the other player's now (claim 31)` 交替）、`DgnObj_FenceDynamic_B` 42、`DgnObj_WallSpike_B_01` 50、`DgnObj_IbutsuWaterPulleyLift_B_01` 36。根因是 `e6edaeb`（PHYS4P）把对象共享的「同区」判定从 `CDungeon*` 扩到所有非 overworld 区域（`!overworld`），Vah Ruta 的静态水体/终端/机关全部进入物理对象表；每个对象包只有 `COOP_OBJ_MAX=16` 槽，`objects_frame` 只让 2 秒内动过的对象进前 12（`priority_limit`）+ 4 槽轮转，静止器对象在 80 个对象中被挤出优先槽。
+- 32884 `objects: DgnObj_AncientBall_05 4083263771 frozen by our Stasis: ours (claim 1)` → 32913 `stasis: … released here (at -0.00 35.01 13.99)`（t=4858.8 → 4868.9，约 10 秒）；之后 32978/33022、33060/33087、33330/33371、34604/34644 重复。本机是玩家 2（guest），日志里只有本机的 frozen/released，没有 `frozen by the other player's Stasis`。**数据缺口**：没有队友日志，无法证明队友端收到/没收到；不能把假设当结论。
+- 22:49 `3503682`（VAHWATER）的跳过前缀 `DgnObj_IbutsuWater` 过宽：把真正会动的 `DgnObj_IbutsuWaterPulleyLift_B_01`（水车带动的升降机构，4 个，36 次 claim）也排除了；同时漏了 `DgnObj_RemainsTerminalBody_A`（终端本体，应由终端旗标/beast.inc 驱动）；`DgnObj_DungeonEntrance_A_01` 也不在 `DgnObj_Entrance` 前缀下。
+
+**修改**（`runtime/coop/runes.inc`、`runtime/coop/objects.inc`）：
+- **VAHICE**：`ice_frame` 的 `together` 改为「任意非 overworld 区域，同区玩家即算在一起；overworld 仍要求 120m 内」，与 PHYS4P 的对象共享规则一致。神兽内冰柱会发送、复制、跟随、破坏。
+- **VAHWATER2**：`obj_name` 的 skip 由 `DgnObj_IbutsuWater` 收窄为 `DgnObj_IbutsuWaterPlane/Body/Lump/Leg/Head/Nose`；保留 `DgnObj_IbutsuWaterPulleyLift` 共享并加入 `obj_is_shrine_hazard`（平静机关，非 owner 的 guest 不抢）；新增 skip `DgnObj_RemainsTerminalBody`、`DgnObj_DungeonEntrance`。
+- **STASISPRIO**：`objects_frame` 发送排序中 `stasis`/`carried` 对象永远排最前（不再受大量对象挤占）；这两个状态也不再要求 `moved_ns` 在 2 秒内。
+- **STASISCLAIM**：接收端采纳对方认领的条件增加「对方带活跃 `COOP_OBJ_STASIS`（或 `CARRIED`）且本机没有主动持握/冻结/磁力时，即使 gen 相等/略旧也接受对方为 owner（保留两端较大的 gen）」。**可证伪假设**：若 host 端也独立持有同代 claim（例如自动 claim/先碰过），原平手规则按低 pid（host 0 胜 guest 2）会忽略 guest 的静止器；本机日志看不到 host 端，因此列为候选原因。实测若两条 `log` 里仍没有队友端 `frozen by the other player's Stasis`，需要队友日志按 `stasis:`/`frozen_there` 对齐再判。
+
+**取舍/边界**：`DgnObj_IbutsuWaterPulleyLift` 恢复共享后可能仍有本地水流/物理与 owner pose 打架；加入 `shrine_hazard` 只禁止非 owner guest 的被动认领，owner（host）仍可 claim，未实机。`DgnObj_RemainsTerminalBody` 的激活视觉改由终端旗标同步驱动，若某终端体本身需要物理位移（未发现证据）需恢复。
+
+**验证**：`Co-op/build_coop.sh` exit 0（无 error/warning）；17 网络模式全部 PASS；`test_coop_crate` PASS。exe SHA-256 `5be788a0dca015229da17acfc6327945e3500bb3ef431366ed261efae02a96b3`（0.6.9.1，protocol 128），已热替换。**未实机**：神兽内 Cryonis 副本能否触发 `BoxWaterCancelIceMaker` 停水/停水车；静止器 3 人跨端发射；PulleyLift 平静机关是否抖。**必须退出重开**（运行中的 21:54 进程仍是旧 exe）且双方更新到同一构建。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
