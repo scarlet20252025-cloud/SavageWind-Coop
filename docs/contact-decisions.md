@@ -322,6 +322,11 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **测试**：新增/改测试桩（`test_coop_guardian.c` 增 owner_pid/beam_launch_ns/strike/spawned/guest_runs/world_ev_origin/coop_net_is_host + include beam_watch/strike；downed 两测试补 travel_guard include 与 coop_net_* 桩；`test_coop_flow.inc` 版本断言改 `COOP_VERSION>=127`）。结果：17 模式 + `test_coop_crate` + upstream `test_coop_downed`/`test_coop_downed_die` 全 PASS；**`test_coop_guardian.c` 仍失败**在 `assert(!beam_guardian_aiming(1001u))`（上游测试期望 shot 后立即释放 pre-shot grace lock；本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now` 以保持 550ms beam recovery 锁，见 `runtime/coop/beams.inc` 与 48bc95a）。这是已知本地语义 vs 上游测试契约差异，不能靠改测试掩盖，列入 LEAD-13 待实机/设计决定。
 - 构建 exit 0，exe SHA-256 66d8df4f29d42b99ac614784d56810706518572c46f796192fa807f3c6afcf05，已安装本机游戏目录（0.6.9/protocol 128，保留 play/local）；全员必须同步更新到 protocol 128。
 - **经验**：上游并发大改时，代码自动合并可能把新变量（`peer_world_taken`）与本地旧结构（`reward_route()`）混在同函数；必须逐冲突块按语义合并并用全部上游测试验证，不能只看“无冲突标记”。协议号改变会影响好友互连与日志/测试断言。
+## 59 合并上游 v0.6.9.1（protocol 128，RUPEESAVE）与学习点（2026-12-18 11:22）
+
+- 上游 `abf658b`（v0.6.9.1，仍是 protocol 128）：`runtime/coop/sharedinv.inc::sinv_rupee_set` 在写内存两份钱包缓冲前先调用游戏自己的 `gdt_set_s32(c, "CurrentRupee", target)`，使共享/找零后的钱包数值随存档落盘、读档后不被回滚（GitHub #131 后续修复）。新增 `SAVAGEWIND_COOP_RUPEESAVE=0` 可退回只写内存的内存模式（默认开）。
+- 合并无冲突（仅 sharedinv.inc / VERSION / CHANGELOG / COOP-HOWTO）；构建 exit 0，17 网络模式 + crate 单测 ALL_OK；exe SHA-256 28b95feb3527c61d7acbc8c0db4008eab4c80338ed134c8d78cd15da1b551c2d，已安装本机（0.6.9.1 / protocol 128，保留 play/local）。
+- **经验/新问题**：这仍是“写入必须走游戏自己的持久化 setter，不能只改缓存/内存”的同一类引擎逻辑（与 STAMSAVE 同型）；本分支的 RUPEE_SHARE（默认关）与 FOUNDRUPEES 钱包分享需注意不要在 `gdt_set_s32` 前/后被旧的自写覆盖；后续若启用 RUPEE_SHARE 需补同类持久化。好友必须同样更新到 0.6.9.1（protocol 仍 128，但建议统一版本）。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

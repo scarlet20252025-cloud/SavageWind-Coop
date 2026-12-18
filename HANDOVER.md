@@ -2,9 +2,9 @@
 
 ## 2026-12-18 08:42 · 当前最新状态（先读本节）
 
-- **分支**：`codex/coop-contact`，当前 HEAD 合并提交 `bf1b70b`（已合入上游 v0.6.9 / protocol 128），`origin/main` 与 `origin/codex/coop-contact` 均已同步。
-- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `66d8df4f29d42b99ac614784d56810706518572c46f796192fa807f3c6afcf05`（0.6.9，protocol 128）。已安装到本机 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op`（保留 `play`/`local`/根目录 `mods`，旧文件备份在 `Co-op.bak-files-20261218`）。
-- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9-合并版.zip`（含 `savagewind.exe`、`SavageWind-Coop-0.6.9.zip`、`manifest.json`、`01-先看这里.txt`、`OPEN-LEADS.md`、`LOCAL-COOP-TEST.md`、`analyze_coop_log.py`、`collect_coop_logs.ps1`、`USER-FEEDBACK.md`、`contact-decisions.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`）。朋友更新时必须用同一 0.6.9/protocol 128 构建，保留各自 `play`/`local`。
+- **分支**：`codex/coop-contact`，当前 HEAD 合并提交 `42acfb9`（已合入上游 v0.6.9.1 / protocol 128），`origin/main` 与 `origin/codex/coop-contact` 均已同步。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `28b95feb3527c61d7acbc8c0db4008eab4c80338ed134c8d78cd15da1b551c2d`（0.6.9.1，protocol 128）。已安装到本机 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op`（保留 `play`/`local`/根目录 `mods`，旧文件备份在 `Co-op.bak-files-20261218`）。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版.zip`（含 `savagewind.exe`、`SavageWind-Coop-0.6.9.zip`、`manifest.json`、`01-先看这里.txt`、`OPEN-LEADS.md`、`LOCAL-COOP-TEST.md`、`analyze_coop_log.py`、`collect_coop_logs.ps1`、`USER-FEEDBACK.md`、`contact-decisions.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`）。朋友更新时必须用同一 0.6.9/protocol 128 构建，保留各自 `play`/`local`。
 - **已验证（自动化）**：`Co-op/build_coop.sh` exit 0；`tests/test_coop_net.c` 17 模式（contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync）；`tests/test_coop_crate.c` 通过。命令见 `docs/LOCAL-COOP-TEST.md`。
 - **尚未验证（必须实机）**：所有近期修复都只有代码审查/合成测试证据，**没有用当前构建完成真实 2–4 人联机回归**。优先按 `docs/USER-FEEDBACK.md` 的 #1–#5 实测：Lynel 过场/owner 抖动/原地跑步与崩溃；4 人 Magnesis/对象可见性；怪物/动物（fauna/wildlife/horse）；TBox 打爆→卢比落地→对方拾取；换房/重读后的 SESSIONKILLS/RECON；Linkle 卓拉服崩溃（capstone 指向 HLE `operator new(0x18)` 未判空，LOOKSCRASH2 仅收窄纹理绑定未验证）；读档 0xC0000409 崩溃仍缺新日志。
 - **待解线索清单**：统一维护在 [`OPEN-LEADS.md`](OPEN-LEADS.md)（每条 `LEAD-XX` 记录状态、证据/假设、影响、下一步验证/修复、代码入口、相关提交）。接手前先看该文件，修复/验证完成后更新状态并提交；已解决项必须写证据，不能只删条目。
