@@ -6,7 +6,9 @@ static bool local_in_world(void) { return true; }
 #include "coop/recon_journal.inc"
 #include "coop/pending_routes.inc"
 #define Cpu void
+#define COOP_SYNC_TEST 1
 #include "coop/recon_transfer.inc"
+#undef COOP_SYNC_TEST
 #undef Cpu
 
 static void test_motion(int fps) {

@@ -31,6 +31,7 @@ static uint64_t recon_requested, recon_requester;
 // The host periodically scans the known named progress flags (world.inc named table: quest steps, terminals,
 // Clear_Remains, Die_PGanon, IsGet_App_*Relic, towers, rune flags...) and records the ones that are set. Receivers
 // get them through the existing force replay, where the usual area/distance rule is bypassed.
+#ifndef COOP_SYNC_TEST
 static uint64_t recon_scan_ns;
 static int recon_scan_i;
 static void recon_scan_local_flags(uint64_t now) {
@@ -58,6 +59,7 @@ static void recon_scan_local_flags(uint64_t now) {
         if (recon_n > before) LOG("[coop] recon: local progress recorded %s\n", nm);
     }
 }
+#endif
 static void recon_frame(Cpu *c, uint64_t now) {
     (void)c;
     if (!recon_on() || !coop_net_on()) {
@@ -83,7 +85,9 @@ static void recon_frame(Cpu *c, uint64_t now) {
         return;
     }
     recon_requested = 0;
+#ifndef COOP_SYNC_TEST
     recon_scan_local_flags(now);
+#endif
     for (int pid = 1; pid < COOP_MAX_PLAYERS; pid++) {
         ReconTransfer *t = &recon_tx[pid];
         if (!t->session || now < t->next_ns) continue;

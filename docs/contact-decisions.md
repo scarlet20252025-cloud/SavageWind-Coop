@@ -362,7 +362,7 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - `RECON` journal 原先只记录 host 的 `acq_send`（收购/宝箱）和从 guest 收到的世界事件；host 自己完成的 quest/神兽旗标（`Water_Relic_Step*`、`Die_PGanonWater`、`Clear_RemainsWater`、`IsGet_App_*Relic`、`Access_AllTerminal*`、终端、塔/符文等）若没走 acq_send，就不进日志；
 - guest 原先只在 host session 变化或自身 session 变化时请求 `EV_WORLD_REQ`；同一 session 内读档/死亡重进/回到世界不会重新要快照，于是本地存档回滚后进度分叉。
 - 本轮在 `recon_transfer.inc` 修改：① `recon_scan_local_flags` 每秒扫描 `named[]` 已知进度旗标（跳过 `MainField_Enemy_`、`Location_`、`Open/Enter_Dungeon`、`TBox_`、`MainField_Obj_`），值为 1 时用 `recon_note_local` 写入 host journal（上限仍 RECON_MAX=512，按 `named` 顺序逐批）；② guest 侧 `was_in` 检测到离开世界（读档/复活）或重新进入世界时清 `recon_requested/recon_requester`，强制重新请求 host 快照；③ 既有的 force replay（`world_force_apply` 绕过区域/距离）负责把差异应用到 guest，并保留 BEASTLATE 的神兽 catch-up 作为同区快速路径。
-- 构建 exit 0，17 网络模式 + crate 单测 ALL_OK，exe SHA-256 c8a862b04f44c688c97ded50d9103a67cbce2fb8cef04f87f3b8905708927219，已热替换（运行中旧进程需退出重开）；未实机验证。**注意**：journal 仍只有 512 槽；如 `named` 条目很多，旧条目会被淘汰/新条目可能暂时没入日志（扫描循环持续补齐）；`world_force_apply` 对每个旗标调用原有 `world_event`，个别的 quest 事件副作用仍需实机确认。
+- 构建 exit 0，17 网络模式 + crate 单测 ALL_OK，exe SHA-256 6ba32c84e16a3c6fc6e9181874a1b2fedd183b91dbce25bf750f1b3785e731a6，已热替换（运行中旧进程需退出重开）；未实机验证。**注意**：journal 仍只有 512 槽；如 `named` 条目很多，旧条目会被淘汰/新条目可能暂时没入日志（扫描循环持续补齐）；`world_force_apply` 对每个旗标调用原有 `world_event`，个别的 quest 事件副作用仍需实机确认。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
