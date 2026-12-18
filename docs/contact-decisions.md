@@ -402,6 +402,60 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 
 **验证**：build exit 0；17 模式 PASS；crate PASS。exe SHA-256 `7eb1c0174d030270a7868e28e8430c7514021009d57a7afd71777913e951d658`（0.6.9.1 / protocol 128），已热替换。**未实机验证**；当前 PID 33380 仍是 `5be788a0`（23:45）构建，要拿到 GANDAMAGE/SHCEND 需再退出重开。日志采集：`collect_coop_logs.ps1`（三人都要，只有一端无法证明跨端）。
 
+## 67 NPC 原地踏步 / 跟随状态抖动（调查中，2026-12-19 00:23，**未改代码**）
+
+**用户反馈**：`npc也还是原地踏步`（当前会话，PID 33380，加载 23:45 构建 `5be788a0…`），要求从底层逻辑严谨推断，不要凭直觉乱改。本轮只做代码审查与日志统计，不构建、不安装、不改行为。
+
+**机制（`runtime/coop/npc.inc`）**：
+- host 用 `npc_owner_choice()`（`sync_policy.h`：距离、`NPC_MARGIN=20m`、`NPC_HOLD_NS=10s`、4m 谈话强制、host 暂停）为每个 NPC 选 owner；owner 自己跑 AI，每包把矩阵位置/朝向/AS 放进敌人包（NPC `HashId`，`NPC_SEND_MAX=10`，敌人/动物之后抢 16 槽）。
+- 非 owner 端：`npc_follow()` 置 `ENEMY_SKIP_AI`，位置按 30%/帧（>8m 瞬移）平滑到远端 `p` 并 `npc_put`；AS 不同则 `play_anim(remote as)`；per-frame job 由 `thaw_call` 放行推进骨骼并在每个 job 后 `npc_reapply()` 写回 `shown`。
+- `lock`：本机玩家距 NPC <`NPC_TALK_R=4m`（离开 <5m）或本机有事件（`evcalm_held()` 或 `framepace_in_event()`，NPCEVENT 后任意事件）时，强制本机 `mine=true` 自己跑 AI。
+
+**当前会话实测（`Co-op/play/savagewind.log`，00:00–00:22，~1300 s）**：
+- `follows the other side` 262 次 / `own AI again` 253 次；`Npc_Zora126` 34/33，`Npc_Zora002` 20/19，`Zora007/008/011/012` 15–16/15–16。释放原因以 `no position from the other side` 最多，其次 `this side runs it now`、`our player is close / in an event`。
+- 262 次跟随开始时的双方距离有 33 次 ≥0.5 m，最大 40.0 / 38.1 / 37.2 / 34.5 / 23.5 m → 跟随前两端已各自跑过 AI、位置分叉，跟随一开始 30%/帧滑过去。
+- `Npc_Zora028/029` 在同一位置（36–38 m）被反复 `tracked` 16–18 次 → 在 `NPC_SYNC_MAX=16` 的容量边界被踢出/加回。
+
+**已确定的状态机缺陷（代码+日志）**：
+- A. `NPC_MAX_AGE=1.0 s` 同时用于“远端姿态新鲜度”和“host 的 GUEST_RUNS 标志新鲜度”。敌人早已因同一现象（丢一包/缺一槽即两端同时跑 AI）用 `LYNELHOLD` 把 `ENEMY_FOLLOW_MAX_AGE` 从 1 s 提到 3 s（`coop_net_enemy_candidate` 注释），NPC 仍是 1 s；3 人房经 host 中继 + 16 个 NPC 抢 10 个名额，1 s 必然反复释放。
+- B. `NPC_SYNC_MAX=16` 但 `NPC_SEND_MAX=10`，且 NPC 条目排在敌人/动物之后抢 16 槽。城镇里 tracked 常达 16，第 11–16 名无处发送；`coop_net_enemy_candidate` 候选要求 guest 的 LOADED 报告在 3 s 内持续到达，候选一闪失 host 就立即强制换主（`cur>0 && !cur_ok`，绕过 10 s hold）。`Npc_Zora126` 的 follows↔own AI 每 6–20 s 一次即此。
+- C. `lock` 只在本机生效：guest 玩家靠近/本机事件时 guest 自己跑 AI，host 不知情仍可能判定自己跑 → 同一 NPC 两端 AI 并跑、位置分叉；事件/离开后恢复跟随即滑动。
+
+**“原地踏步”的直接机理（尚无位置采样证实，列候选）**：
+- 只有跟随者会“动画在走、位置不动”：AS 被强制成远端 Walk/Run，位置钉在 `shown`。若远端 `p` 未前进（远端也在跟随/被钉住、多端互指），或本端位置写回未生效（per-frame job 不全经过 thaw/reapply），即原地踏步。
+- 明确可疑点：`npc_follow` 的 `same` 用“远端 p 与已平滑的 `shown`”的距离（`d2<0.0004` 即 2 cm）决定是否调用 `npc_put`，而不是比较 actor 实际位置；慢速移动时 `shown` 已收敛到 2 cm 内，`npc_put` 不再调用。若该 NPC 的 job 不经过 `npc_reapply`，actor 就会停在原地而 AS 在播 Walk（阈值随帧率：110 fps 约 0.66 m/s）。是否如此需实测 `npc_reapply` 是否覆盖该 actor 的 job。
+- 另一可能：`host` 端 owner 自身是跟随者（candidate/flag 抖动）却仍被另一 guest 当作 owner 姿态源。
+
+**下一步（未做）**：先加非侵入诊断（following 的 NPC 每 0.5 s：actor 实际矩阵位置 / `shown` / 远端 `p` / AS / AI 位 / body 是否存在；谁清了 AI 位），跑一局钉死“原地”是哪一端、哪个量；同时把 A/B/C 按既有 enemies 模式修正（3 s TTL；发送名额与 tracked 对齐、归属优先保送；`lock` 让 host 知情避免双 AI），每条配 `sync_policy.h`/`test_coop_contact` 纯逻辑测试，构建、17 模式 + crate 后再交付。另：00:06 的 MAGHOLD2/MAGPROX 等磁力归属改动只在源码、未安装、未提交，等一并按证据复核。
+
+## 68 NPC 同步状态机加固 + 磁力持有对象归属（2026-12-19 00:45，**仅离线验证**）
+
+**背景**：用户 00:12 报 `npc也还是原地踏步`，并明确 `目前要实机验证这些很困难，你先把能做的和能检查的都做到完美，别只凭主观臆断`。本轮只做可从代码/日志证明的修正 + 纯逻辑测试；不声称已修好“原地踏步”的观感，也没有多机实机。
+
+### NPC（§67 的 A/B/C 三条确定缺陷 + 两条加固）
+
+- **NPCTTL**：`NPC_MAX_AGE` 1.0 → **3.0 s**（移入 `sync_policy.h`，同时管“远端姿态新鲜度”和“host 标志新鲜度”），与敌人 `ENEMY_FOLLOW_MAX_AGE=3`（`LYNELHOLD` 对同一“丢一包→两端同时跑 AI”的修复）对齐。证据：当前会话 22 分钟 262 次 follows / 253 次 own AI，主因 `no position from the other side` 在 1 s 过期。判定提取为纯函数 `npc_host_runs(known, age, flags, max_age)`，`tests/test_coop_contact.inc` 有断言（2.99 s 仍跟、3.0 s 释放、GUEST_RUNS / 未加载 / 未听过不跟、旧 1.0 s 窗口会释放）。
+- **NPCSEND**：`NPC_SEND_MAX` 10 → `NPC_SYNC_MAX`（16）。`npc_frame` 发条目分三档：0 我们正在跑的（POS+MTXPOS+AS）、1 host 上 `guest_runs` 的（GUEST_RUNS+OWNER 路由）、2 其余（LOADED 标志，供候选投票）；16 条敌人包被截断时先保前两档。`enemies_frame` 在 host 长表（48）里补上没进前 16 的 NPC 条目（`npc_added`），3 人房 `build_enemies_for` 才能把它们的标志发给对应 guest。证据：当前会话 unique NPC 30 个、同时 tracked 16 个，而每包最多发 10 个 → 第 11–16 名永远无标志/位姿，候选/归属来回翻。
+- **NPCKEEP**：`npc_scan` 选表加迟滞 `npc_keep_pick()`：已知且存活条目带 5 m 选表加权（score = dist - 5），新 NPC 必须近 ≥5 m 才能顶掉旧条目；`Npc_Zora028/029` 一个会话被重 `tracked` 42/34 次（16 槽边界抖动、每次都丢 follow 状态）应不再发生。纯逻辑测试覆盖：新 1 m 更近不顶、已知 10 m 抵住新 8/c 与 9 m、新 4 m 可顶、全选最近。
+- **NPCSTEP**：`npc_follow` 的 30%/帧 改为帧率无关 `npc_follow_step(dt) = 1 - 0.7^(dt*60)`（与敌人 `follow_step` 同式；30/60/120 fps 一秒后残差相同，测试断言 60 fps 一步 = 120 fps 两步、30 fps 一步 = 60 fps 两步）。`npc_frame` 自己取 `plat_now_ns` 差值（clamp 0.002–0.1 s）供平滑用。
+- **NPCPUT**：去掉 `same`（远端与“已平滑 shown”<2 cm 且朝向近同 → 跳过 `npc_put`）的跳过逻辑，following 每帧都写 `npc_put`。旧判断比较的是 p 与 shown、不是 actor 实际位置；慢速移动时 shown 会收敛到 2 cm 内导致写停，若该 NPC 的 job 未全部经 `npc_reapply`，actor 停住而强制的 Walk/Run AS 继续播 → 正是“原地踏步”的一类可能机理。每帧一次写与 `npc_reapply` 做的事相同、成本可忽略。**注：这是消除一类可能，不等于已证明现场“原地踏步”就是它；仍需 NPCDIAG 实测钉死。**
+- **NPCDIAG**：`npcpos`（仅 `SAVAGEWIND_COOP_NPCLOG=1` 或 `coop npc` 时输出，常规日志无额外量）增加 `shown` 位置、`ai on|off`（实际 skip-AI 位）、`body`、owner 的远端 `p/as/age/flags`，用于下一次采样直接区分“远端 p 不动/本地写回未生效力/多端互指”。
+
+### 磁力（承接 00:06 未提交改动，本轮复核并补测试）
+
+- **MAGPROX**：`moving_claim_ok` 移除 `my_d < 2.0 && 更近者` 例外，改为纯函数 `obj_moving_claim_ok(shrine_calm, remote_moving, local_active)`：远端正移动 body 时只有本地主动交互（carry/Stasis/Magnesis/gyro）可拿，旁观者靠近不再抢。依据：旧例外让旁观 follower 用 proximity 抢成更高 gen；持有者因 Magnesis 拒绝 adoption 却保留旧 gen → 两端同时 owner/发不同位姿 → 抽搐（机理推断，无包级证据）。
+- **MAGHOLD2 / HOLDREASSERT / STASISCLAIM2**：主动持有（Magnesis / 搬运 / Stasis / gyro）在远端 claim gen ≥ 本地时再抬一代 `gen=max+1`，统一为 `obj_active_keep(local_owner, theirs, remote_gen, local_gen)`（含 16-bit wrap 测试）；避免“持有者旧 gen、对方新 gen”双 owner。
+- **MAGSEND**：`struct Obj` 增 `mag` 标志（每帧重算），Magnesis 持有的对象与 Stasis/carry 同列发送优先级（`priority_limit` 内先发、不受 2 s moved 窗口限制），防止在 16 槽对象包里被挤掉导致跟随端样本断流。
+- **MAGDIAG**：本地 Magnesis 抓/放时打一行 `magnesis: our rune holds <ptr> (shared object: <name|not in the shared table>) / released`，常规日志仅状态变化时各一行，用于验证 `MagneConnect` `+0x331/+0x318` 偏移与对象匹配（该偏移仍只有代码/注释来源，没有独立反汇编证据）。
+- **已知未解边界**：两名玩家同时用 Magnesis/搬运抓住同一物体时，`obj_active_keep` 会让双方 gen 交替 +1（谁都不放），本轮无确定性仲裁（缺 wire 上的 active 标志、协议不动）；仅单方主动持有时成立。上游对象表 80 个的场景已由 VAHWATER2 减轻，未实机复测。
+
+### 验证与产物
+
+- 新增纯逻辑断言：`PASS npc: TTL window, frame-rate independent follow step, keep hysteresis`；`PASS object ownership: active re-assert and no passive claim of a moving remote body`（在 `test_coop_net contact` 内）。
+- `Co-op/build_coop.sh` exit 0（日志 `botw-coop-research/build-20261219-npc.log`）；17 个模式（contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync）全 PASS；`test_coop_crate` exit 0。
+- exe SHA-256 `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`（0.6.9.1 / protocol 128）；已热替换安装、提交并推送（见提交记录）。
+- **未实机验证**：所有 NPC/磁力行为改变；`coop npc`/NPCLOG 需开发模式/环境变量重启才能采样；用户当前进程仍是 23:45 构建 `5be788a0…`，需再退出重开才会加载本构建。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

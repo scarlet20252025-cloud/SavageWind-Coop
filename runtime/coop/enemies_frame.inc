@@ -1969,6 +1969,7 @@ static void enemies_frame(Cpu *c) {
         }
     int npc_first = picked;
     for (int j = 0; j < npc_n && picked < COOP_ENEMY_MAX; j++) out[picked++] = npc_out[j];  // (npc.inc)
+    int npc_added = picked - npc_first;  // (NPCSEND: host keeps the rest in the long list below, for build_enemies_for)
     if (npclog_on()) {  // (dev, a two-game test: what the packet holds - real enemies must come before townspeople)
         static uint64_t pk_ns;
         if (now - pk_ns > 5000000000ull) {
@@ -1999,6 +2000,10 @@ static void enemies_frame(Cpu *c) {
                 enemy_entry(c, &enemies[j], &out[picked++]);
                 sent[j] = true;
             }
+        // (NPCSEND, 2026-12-19) NPCs that did not fit the first 16 packet entries still go into the host's long
+        // list: build_enemies_for() picks each guest's 16 from it, so their LOADED / GUEST_RUNS flags can still
+        // reach the guest that owns them (before, NPCs 11..16 never left the host at all).
+        for (int j = npc_added; j < npc_n && picked < COOP_ENEMY_LOCAL_MAX; j++) out[picked++] = npc_out[j];
     }
     coop_net_set_enemies(out, picked);
     // For the job threads (enemy_thawed): the actors of the copies that follow the host now.

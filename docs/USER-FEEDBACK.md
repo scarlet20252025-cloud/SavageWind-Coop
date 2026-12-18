@@ -23,6 +23,9 @@
 | 17 | 用户体验/交付：桌面整洁、键位分享、README 汉化、文档、自测指南 | P2 | 已完成 README.zh-CN、键位分享、LOCAL-COOP-TEST、analyze_coop_log.py | 已交付 |
 | 18 | 神兽 Vah Ruta：静止器定住的物体本机动了、队友那边完全没动 | P0 | 旧构建日志：32884 `DgnObj_AncientBall_05 frozen by our Stasis: ours (claim 1)` → 32913 `released here`，仅本机记录；同局对象表 80 个、`DgnObj_IbutsuWaterPlane*` 576 次 claim、16 槽对象包 | STASISPRIO（stasis/carried 排序最前）+ STASISCLAIM（对方活跃 STASIS 认领优先）+ VAHWATER2 降对象数；未实机（§65） |
 | 19 | 神兽 Vah Ruta：冰封喷水口后队友水车停，本机仍喷水/水车仍转 | P0 | `runes.inc::ice_frame` together 只认 CDungeon*/overworld；日志 25605 进入 `MainFieldDungeon/RemainsWater` 后无任何 `cryonis:` 行 | VAHICE：together 改为任意非 overworld 同区（2026-12-18 23:45，§65）；未实机 |
+| 20 | 磁力控制的物体剧烈抽搐 | P0 | 新会话 0 条 `held by our Magnesis`（未证明本地抓取检测）；旧局 80 对象/终端体 churn；无包级证据 | MAGPROX（移动中不因靠近被抢）+ obj_active_keep（主动持有再抬 gen）+ MAGSEND（磁力对象优先发）+ MAGDIAG（§68）；未实机；双方同时持有无解 |
+| 21 | NPC 原地踏步 | P0 | 新会话 22 min：262 follows / 253 own AI；Zora126 34/33；Zora028/029 重 tracked 42/34；30 个 NPC 抢 16 槽、只发 10 个 | NPCTTL 3s + NPCSEND 16 + NPCKEEP 迟滞 + NPCSTEP 帧率无关 + NPCPUT 不再跳过写 + NPCDIAG（§67/§68）；未实机，“原地踏步”直接机理待 NPCDIAG 采样 |
+| 22 | 退出神兽回主世界建 avatar 时崩溃（`no function at f800000070010965`） | P1 | 旧构建 2026-12-18 23:57:48，0xC0000409；§66 / LEAD-16 | 未修；需新构建复现与栈定位 |
 
 ## 2026-12-18 03:03 更新（round 23–28 对应修复）
 - #1 过场：STORYRETRY（开场通知队列满 2s 重试）、STORYBURST（inbox 4→8 满时淘汰最旧）、STORYACK（ACK 1s 重试）已实现；evanim/astree 动作帧一致性仍待实机。

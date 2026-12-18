@@ -452,6 +452,56 @@ static int contact_main(void) {
     assert(npc_owner_choice(6, nd, 5, 0, 0, 100, false) == 1);              // guest about to talk
     assert(npc_owner_choice(6, nd, 2, 0, 0, 100, false) == 0);              // host about to talk, no less near
     assert(npc_owner_choice(4, nd, 60, 1, 0, 100, false) == 2);             // current owner lost it: another guest at once
+    // (NPCTTL, NPCSTEP, NPCKEEP, 2026-12-19: see sync_policy.h)
+    assert(npc_host_runs(true, 0.0, COOP_ENEMY_LOADED, NPC_MAX_AGE));
+    assert(npc_host_runs(true, 2.99, COOP_ENEMY_LOADED, NPC_MAX_AGE));
+    assert(!npc_host_runs(true, 3.0, COOP_ENEMY_LOADED, NPC_MAX_AGE));      // 1 s used to release here
+    assert(!npc_host_runs(true, 1.0, COOP_ENEMY_LOADED, 1.0));              // the old 1 s window
+    assert(!npc_host_runs(false, 0.1, COOP_ENEMY_LOADED, NPC_MAX_AGE));     // never heard
+    assert(!npc_host_runs(true, 0.1, 0, NPC_MAX_AGE));                      // not loaded
+    assert(!npc_host_runs(true, 0.1, COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS, NPC_MAX_AGE));  // guest owns it
+    {
+        float a = npc_follow_step(1.0f / 60.0f), b = npc_follow_step(1.0f / 120.0f), c = npc_follow_step(1.0f / 30.0f);
+        float r60 = 1.0f - a;
+        assert(fabsf(a - 0.3f) < 1e-4f);                                   // 30% per frame at 60 fps as before
+        assert(fabsf(r60 - (1.0f - b) * (1.0f - b)) < 1e-4f);              // 1/60 s: one 60 fps step == two 120 fps steps
+        assert(fabsf(r60 * r60 - (1.0f - c)) < 1e-4f);                     // 1/30 s: two 60 fps steps == one 30 fps step
+        assert(npc_follow_step(0.0f) > 0.0f && npc_follow_step(1.0f) <= 1.0f);
+    }
+    {
+        float dist[4] = {10, 11, 12, 40};
+        bool known[4] = {true, false, false, false};
+        int out[4] = {0};
+        assert(npc_keep_pick(dist, known, 4, 2, out) == 2 && out[0] == 0 && out[1] == 1);
+        float dist2[3] = {9, 10, 12};                                      // a newcomer 1 m nearer does not evict a known entry
+        bool known2[3] = {false, true, false};
+        assert(npc_keep_pick(dist2, known2, 3, 2, out) == 2 && out[0] == 0 && out[1] == 1);
+        float dist3[3] = {9, 12, 20};                                      // 6 m nearer: newcomer at 12 (score 12) not < known 9-5=4
+        bool known3[3] = {false, true, false};
+        assert(npc_keep_pick(dist3, known3, 3, 2, out) == 2 && out[0] == 0 && out[1] == 1);
+        float dist4[4] = {8, 9, 10, 11};                                   // known at 10 (score 5) survives a new 8 (score 8)
+        bool known4[4] = {false, false, true, false};
+        assert(npc_keep_pick(dist4, known4, 4, 1, out) == 1 && out[0] == 2);
+        float dist6[4] = {4, 9, 10, 11};                                   // ... but a new at 4 (score 4 < 5) replaces it
+        assert(npc_keep_pick(dist6, known4, 4, 1, out) == 1 && out[0] == 0);
+        float dist7[4] = {5, 6, 7, 8};                                     // all new: nearest first, table size 3
+        bool known7[4] = {false, false, false, false};
+        assert(npc_keep_pick(dist7, known7, 4, 3, out) == 3 && out[0] == 0 && out[1] == 1 && out[2] == 2);
+    }
+    puts("PASS npc: TTL window, frame-rate independent follow step, keep hysteresis");
+    // (OBJARB, 2026-12-19: shared physics ownership helpers used by objects.inc)
+    assert(obj_active_keep(false, false, 0, 0));           // not ours: claim it
+    assert(!obj_active_keep(true, false, 0, 0));           // ours, no remote claim: nothing to bump
+    assert(!obj_active_keep(true, true, 4, 5));            // remote claim is older: keep as is
+    assert(obj_active_keep(true, true, 5, 5));             // equal generation: re-assert above it
+    assert(obj_active_keep(true, true, 6, 5));             // newer remote claim: re-assert above it
+    assert(obj_active_keep(true, true, 0, 65535));         // 16-bit wrap: 0 follows 65535 (+1)
+    assert(!obj_active_keep(true, true, 65535, 0));        // ... and 65535 is older than 0 (-1)
+    assert(obj_moving_claim_ok(false, true, false));       // calm rules off: old behaviour
+    assert(obj_moving_claim_ok(true, false, false));       // body not moving: normal claim path
+    assert(!obj_moving_claim_ok(true, true, false));       // remote moving + no local interaction: no passive steal
+    assert(obj_moving_claim_ok(true, true, true));         // our own active interaction may claim a moving body
+    puts("PASS object ownership: active re-assert and no passive claim of a moving remote body");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

@@ -1,6 +1,13 @@
 # SavageWind-Coop 修复工作摘要
 
-## 2026-12-19 00:03 · 水咒盖侬战斗与退出神兽后的崩溃（最新）
+## 2026-12-19 00:45 · NPC 状态机加固 + 磁力对象归属（最新，离线验证）
+- 用户：NPC 仍原地踏步 + 磁力物体抽搐；`实机验证困难，先把能做的和能检查的都做到完美，别凭主观臆断`。
+- NPC 当前日志实据：22 分钟 262 次 follows / 253 次 own AI；Zora126 34/33；Zora028/029 在 16 槽边界重 tracked 42/34；30 个 unique NPC。详见 `docs/contact-decisions.md §67/§68`。
+- 改动：NPC TTL 1→3 s；发送上限 10→16 + 三档优先级 + host 长表补 NPC；选表 5 m 迟滞；跟随平滑帧率无关；跟随每帧写 `npc_put`（去掉按 shown 的 skip）；`npcpos` 加 `shown/ai/body/remote`。
+- 磁力：主动持有再抬 gen（`obj_active_keep`）；移动中的远端物体不被旁观者靠近抢（`obj_moving_claim_ok`）；磁力对象优先发（`Obj.mag`）；`MAGDIAG` 抓/放日志。
+- 纯逻辑测试 2 组新增；build exit 0、17 模式 + crate PASS；exe `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`；未实机（LEAD-17）。
+
+## 2026-12-19 00:03 · 水咒盖侬战斗与退出神兽后的崩溃
 - 用户 23:54：三人打完水咒盖侬，另两人黑屏卡死；战斗极卡、水位/物理结构抽搐、盖侬招式不同步；23:57:48 本机 0xC0000409 崩溃。核对：这一局仍是 21:54 启动的旧进程 32716（11:29 构建 `6d0156ab…`），22:08 后修复未加载；23:58 PID 33380 才加载 23:45 构建。
 - 日志证据与假设见 `docs/contact-decisions.md §66`；崩溃 `FATAL: no function at f800000070010965`（退出神兽回 MainField 创建 player 0 avatar 时）记 LEAD-16，未修。
 - 修复：GANDAMAGE（`stuck_oneshot()` 加 `Damage_Last*`，boss 接管卡 `Damage_Last_Loop` ≈80s）；SHCEND（`shrine_door_watch` 只在 MainField 发 `door_retry`，止住 `Open_Dungeon007` 每 250ms 重试/2857 行日志）。

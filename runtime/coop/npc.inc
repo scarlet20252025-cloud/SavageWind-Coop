@@ -24,12 +24,16 @@
 // SAVAGEWIND_COOP_NPC=0: off (each game runs its own NPCs, as before). Dev: `coop npc` logs the table;
 // SAVAGEWIND_COOP_NPCLOG=1 logs every tracked NPC's position once a second (tests).
 #define NPC_SYNC_MAX 16
-#define NPC_SEND_MAX 10
+// (NPCSEND, 2026-12-19) Was 10 while the table holds 16: in Zora's Domain 16 NPCs are tracked at once and the 6
+// farthest were never in any packet, so the other side only saw their LOADED flag go stale and handed them back and
+// forth. The packet slots still cap what actually leaves (real enemies first); npc_frame orders the most important
+// entries first below.
+#define NPC_SEND_MAX NPC_SYNC_MAX
 #define NPC_RADIUS 60.0f
-// NPC_TALK_R / NPC_TALK_LEAVE_R / NPC_MARGIN / NPC_HOLD_NS and npc_owner_choice() live in sync_policy.h (testable;
-// NPCMULTI: all world guests are candidates, not only the world partner).
+// NPC_TALK_R / NPC_TALK_LEAVE_R / NPC_MARGIN / NPC_HOLD_NS, npc_owner_choice(), NPC_MAX_AGE, npc_host_runs(),
+// npc_follow_step() and npc_keep_pick() live in sync_policy.h (testable; NPCMULTI: all world guests are candidates,
+// not only the world partner).
 #define NPC_SCAN_NS 2000000000ull
-#define NPC_MAX_AGE 1.0          // s: an older position and the copy runs its own AI again
 static bool npc_on(void) {
     static int on = -1;
     if (on < 0) on = look_on("SAVAGEWIND_COOP_NPC");
@@ -198,23 +202,42 @@ static void npc_scan(Cpu *c) {
     static struct Npc next[NPC_SYNC_MAX];
     int nn = 0;
     bool kept[NPC_SYNC_MAX] = {0};
-    for (int i = 0; i < npc_seen.n && nn < NPC_SYNC_MAX; i++) {
+    // (NPCKEEP, 2026-12-19) keep known entries against slightly nearer newcomers (sync_policy.h npc_keep_pick):
+    // Zora's Domain had 30 NPCs within range of 3 players and 16 table slots; Npc_Zora028/029 were re-tracked
+    // 42/34 times in one session, each time losing follow state and re-running their own AI.
+    static uint64_t cactor[64];
+    static float cdist[64];
+    static bool cknown[64];
+    static int cj[64];
+    static uint32_t chash[64];
+    static char cname[64][48];
+    int cn = 0;
+    for (int i = 0; i < npc_seen.n && i < 64; i++) {
         uint64_t a = npc_seen.s[i].actor;
         int j = 0;
         while (j < npc_count && npcs[j].actor != a) j++;
-        if (j < npc_count && npc_alive(&npcs[j])) {  // (known: keep its state)
-            next[nn] = npcs[j];
-            next[nn++].dist = npc_seen.s[i].dist;
-            kept[j] = true;
+        bool alive = j < npc_count && npc_alive(&npcs[j]);
+        uint32_t hash = alive ? npcs[j].hash : actor_hash(c, a);
+        if (!alive && !hash) continue;  // (run-time NPC: each game its own)
+        cactor[cn] = a, cdist[cn] = npc_seen.s[i].dist, cknown[cn] = alive, cj[cn] = alive ? j : -1, chash[cn] = hash;
+        snprintf(cname[cn], sizeof cname[cn], "%s", npc_seen.s[i].name);
+        cn++;
+    }
+    int pick[64];
+    int pn = npc_keep_pick(cdist, cknown, cn, NPC_SYNC_MAX, pick);
+    for (int pi = 0; pi < pn; pi++) {
+        int i = pick[pi];  // original (nearest first) order
+        if (cknown[i]) {  // (known: keep its state)
+            next[nn] = npcs[cj[i]];
+            next[nn++].dist = cdist[i];
+            kept[cj[i]] = true;
             continue;
         }
-        uint32_t hash = actor_hash(c, a);
-        if (!hash) continue;  // (run-time NPC: each game its own)
         struct Npc *n = &next[nn++];
         memset(n, 0, sizeof *n);
-        n->hash = hash, n->actor = a, n->unit = LD64(a + PROC_UNIT), n->unit_id = LD32(a + PROC_ID);
-        n->dist = npc_seen.s[i].dist, n->mine = true;
-        snprintf(n->name, sizeof n->name, "%s", npc_seen.s[i].name);
+        n->hash = chash[i], n->actor = cactor[i], n->unit = LD64(cactor[i] + PROC_UNIT), n->unit_id = LD32(cactor[i] + PROC_ID);
+        n->dist = cdist[i], n->mine = true;
+        snprintf(n->name, sizeof n->name, "%s", cname[i]);
         LOG("[coop] npc %s %u tracked (%.1f m)\n", n->name, n->hash, n->dist);
     }
     for (int j = 0; j < npc_count; j++)
@@ -235,8 +258,8 @@ static void npc_owner(struct Npc *n, uint32_t area, bool in_event, bool paused, 
     uint32_t f = 0;
     double age = 99;
     bool known = coop_net_remote_enemy_flags(n->hash, &f, &age);
-    if (!coop_net_is_host()) {  // guest: ours unless the host says it runs it
-        bool host_runs = known && age < NPC_MAX_AGE && (f & COOP_ENEMY_LOADED) && !(f & COOP_ENEMY_GUEST_RUNS);
+    if (!coop_net_is_host()) {  // guest: ours unless the host says it runs it (NPCTTL: 3 s flag window)
+        bool host_runs = npc_host_runs(known, age, f, NPC_MAX_AGE);
         n->mine = !host_runs || lock;
         return;
     }
@@ -266,7 +289,7 @@ static void npc_owner(struct Npc *n, uint32_t area, bool in_event, bool paused, 
 }
 
 // ---- follower: the owner's pose and AS
-static void npc_follow(Cpu *c, struct Npc *n) {
+static void npc_follow(Cpu *c, struct Npc *n, float step) {
     float p[3], rot[4];
     double age = 99;
     char as[32] = "";
@@ -309,12 +332,15 @@ static void npc_follow(Cpu *c, struct Npc *n) {
     if (n->body && !(in_guest(n->body) && LD64(n->body) == RIGID_BODY_VT)) n->body = 0;
     float d2 = 0;
     for (int k = 0; k < 3; k++) d2 += (p[k] - n->shown[k]) * (p[k] - n->shown[k]);
-    // (leave it alone when it already matches: no write below 2 cm and a near-equal facing)
-    float dq = fabsf(rot[0] * n->rot[0] + rot[1] * n->rot[1] + rot[2] * n->rot[2] + rot[3] * n->rot[3]);
-    bool same = d2 < 0.0004f && dq > 0.9999f;
-    for (int k = 0; k < 3; k++) n->shown[k] = d2 > 64.0f ? p[k] : n->shown[k] + (p[k] - n->shown[k]) * 0.3f;
+    // (NPCPUT, 2026-12-19) Always write the pose while following. The old `same` skip (remote within 2 cm of the
+    // already-smoothed shown and near-equal facing -> no npc_put) compared the remote pose with shown, not with
+    // where the actor really is: a slow NPC's shown converges inside 2 cm of p, the write stops, and if its
+    // per-frame jobs do not all pass npc_reapply the actor stays put while its forced Walk/Run AS keeps playing
+    // (the "NPC walks in place" report). npc_reapply already writes shown after every thawed job; the same write
+    // once per frame costs nothing and removes that failure class.
+    for (int k = 0; k < 3; k++) n->shown[k] = d2 > 64.0f ? p[k] : n->shown[k] + (p[k] - n->shown[k]) * step;
     memcpy(n->rot, rot, sizeof n->rot);
-    if (!same) npc_put(n->actor, n->body, n->shown, n->off, n->rot);
+    npc_put(n->actor, n->body, n->shown, n->off, n->rot);
     if (as[0]) {
         char cur[64];
         player_as_name(c, n->actor, cur, sizeof cur);
@@ -346,6 +372,15 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         if (!on) return 0;
     }
     was_on = true;
+    // (NPCSTEP, 2026-12-19) frame time for the follower smoothing; same clamp as enemies_frame's enemy_frame_dt.
+    static uint64_t last_frame_ns;
+    float dt = 1.0f / 60.0f;
+    if (last_frame_ns && now > last_frame_ns) {
+        float d = (float)((now - last_frame_ns) / 1e9);
+        if (d >= 0.002f && d <= 0.1f) dt = d;
+    }
+    last_frame_ns = now;
+    float step = npc_follow_step(dt);
     if (now >= npc_scan_ns) {
         npc_scan_ns = now + NPC_SCAN_NS;
         npc_scan(c);
@@ -381,7 +416,7 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
         if (n->mine) {
             if (n->following) npc_release(n, n->lock ? "our player is close / in an event" : "this side runs it now");
         } else {
-            npc_follow(c, n);
+            npc_follow(c, n, step);
         }
         if (n->following && pub < NPC_SYNC_MAX) {
             npc_pub_actor[pub] = 0;  // (invalid while rewritten)
@@ -395,21 +430,31 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
     // packet entries: the nearest loaded NPCs (npcs[] is nearest first from the last scan)
     int m = 0;
     if (paused && !coop_net_is_host()) max = 0;  // (a paused guest: the host runs them, see above)
-    for (int i = 0; i < npc_count && m < max; i++) {
-        struct Npc *n = &npcs[i];
-        if (!n->actor) continue;
-        CoopEnemyDamage *o = &out[m++];
-        *o = (CoopEnemyDamage){.hash = n->hash, .flags = COOP_ENEMY_LOADED};
-        if (coop_net_is_host() && n->guest_runs) {
-            o->flags |= COOP_ENEMY_GUEST_RUNS;
-            if (n->owner_pid > 0) o->flags |= (uint32_t)(n->owner_pid & 7) << COOP_ENEMY_OWNER_SHIFT;
-        }
-        if (n->mine && !n->following) {
-            const float *mt = (const float *)(uintptr_t)(n->actor + ACTOR_MTX);
-            o->flags |= COOP_ENEMY_POS | COOP_ENEMY_MTXPOS;
-            o->pos[0] = mt[3], o->pos[1] = mt[7], o->pos[2] = mt[11];
-            mtx_quat(mt, o->rot);
-            player_as_name(c, n->actor, o->as, sizeof o->as);
+    // (NPCSEND, 2026-12-19) when the 16-entry enemy packet cuts the tail off, emit the entries that matter first:
+    // (0) the NPCs we run now (their POS/AS must reach the followers), (1, host) the NPCs a guest runs (the
+    // GUEST_RUNS + owner routing tells that guest to run them), (2) the rest by distance (LOADED flags only, used
+    // for the candidate votes and to keep the host's view of who has the NPC loaded).
+    for (int pass = 0; pass < 3 && m < max; pass++) {
+        for (int i = 0; i < npc_count && m < max; i++) {
+            struct Npc *n = &npcs[i];
+            if (!n->actor) continue;
+            bool runs_here = n->mine && !n->following;
+            bool host_runs_guest = coop_net_is_host() && n->guest_runs;
+            int cls = runs_here ? 0 : host_runs_guest ? 1 : 2;
+            if (cls != pass) continue;
+            CoopEnemyDamage *o = &out[m++];
+            *o = (CoopEnemyDamage){.hash = n->hash, .flags = COOP_ENEMY_LOADED};
+            if (host_runs_guest) {
+                o->flags |= COOP_ENEMY_GUEST_RUNS;
+                if (n->owner_pid > 0) o->flags |= (uint32_t)(n->owner_pid & 7) << COOP_ENEMY_OWNER_SHIFT;
+            }
+            if (runs_here) {
+                const float *mt = (const float *)(uintptr_t)(n->actor + ACTOR_MTX);
+                o->flags |= COOP_ENEMY_POS | COOP_ENEMY_MTXPOS;
+                o->pos[0] = mt[3], o->pos[1] = mt[7], o->pos[2] = mt[11];
+                mtx_quat(mt, o->rot);
+                player_as_name(c, n->actor, o->as, sizeof o->as);
+            }
         }
     }
     if (npclog_on() || npc_report) {
@@ -422,9 +467,23 @@ static int npc_frame(Cpu *c, uint64_t now, CoopEnemyDamage *out, int max) {
                 const float *mt = (const float *)(uintptr_t)(n->actor + ACTOR_MTX);
                 char cur[64];
                 player_as_name(c, n->actor, cur, sizeof cur);
-                LOG("[coop] npcpos %u %s at %.2f %.2f %.2f as %s %s%s dist %.1f\n", n->hash, n->name, mt[3], mt[7],
-                    mt[11], cur[0] ? cur : "-", n->following ? "follows" : n->mine ? "runs" : "waits",
-                    n->lock ? " (close)" : "", n->dist);
+                // (NPCDIAG, 2026-12-19) with SAVAGEWIND_COOP_NPCLOG=1 or `coop npc`: the local actor position vs the
+                // smoothed pose we write, whether the skip-AI bit is really set, and the owner's remote pose/age.
+                float rp[3] = {0, 0, 0}, rr[4] = {0, 0, 0, 1};
+                char ras[32] = "";
+                double rage = -1;
+                int rsrc = -1;
+                uint64_t rstamp = 0;
+                uint32_t rflags = 0;
+                int runner = coop_net_is_host() && n->guest_runs && n->owner_pid > 0 ? n->owner_pid : 0;
+                coop_net_enemy_pose(n->hash, runner, rp, rr, &rage, ras, sizeof ras, &rstamp, &rsrc, &rflags);
+                LOG("[coop] npcpos %u %s at %.2f %.2f %.2f as %s %s%s dist %.1f shown %.2f %.2f %.2f ai %s body %d "
+                    "remote %.2f %.2f %.2f %s age %.2f flags %x\n",
+                    n->hash, n->name, mt[3], mt[7], mt[11], cur[0] ? cur : "-",
+                    n->following ? "follows" : n->mine ? "runs" : "waits", n->lock ? " (close)" : "", n->dist,
+                    n->shown[0], n->shown[1], n->shown[2],
+                    (LD8(n->actor + ENEMY_FLAGS) & ENEMY_SKIP_AI) ? "off" : "on", n->body ? 1 : 0,
+                    rp[0], rp[1], rp[2], ras[0] ? ras : "-", rage, rflags);
             }
             if (npc_report) LOG("[coop] npc: %d tracked, %s\n", npc_count, coop_net_is_host() ? "host" : "guest");
             npc_report = 0;

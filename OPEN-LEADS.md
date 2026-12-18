@@ -134,6 +134,14 @@
 - **下一步**：新构建复现后立即保存 `savagewind.log`/`exit.log`（`tools\collect_coop_logs.ps1`，先采集再重开）；按 `docs/contact-decisions.md §66` 对齐最后 20 行；可试 `SAVAGEWIND_COOP_HAIRTEX=0`、`SAVAGEWIND_COOP_BMODREUSE=1` A/B；用 capstone 对 `swgame.dll+0xc44f3a9 / +0xc4338fa / +0xab0b994`（host 帧）与 guest 0x7001096d10 定位调用来源。
 - **代码入口**：`runtime/coop/avatar.inc`（`model_damage_color`/`unit_clothes_color` 等对 vtable 的读取）、`runtime/coop/looks.inc`、`runtime/coop/avatarfx.inc`。
 
+## LEAD-17 · NPC 原地踏步 / 磁力物体抽搐的真实观感验证（2026-12-19 00:45，离线已加固，待实机）
+- **状态**：待实机 + 待 NPCDIAG 采样；P0。相关：LEAD-11（4 人 Magnesis/Stasis 可见性）、§67、§68。
+- **已证实的代码/日志事实**：见 §67（NPC：262 follows / 253 own AI、1 s `NPC_MAX_AGE`、`NPC_SEND_MAX=10 < 16`、`NPC_SYNC_MAX=16` 边界、30 个 unique NPC、Zora028/029 重 tracked 42/34）与 §68（对象：主动持有 reassert、无 passive proximity 抢、Magnesis 优先发）。当前会话 0 条 `held by our Magnesis`，不能据此判定偏移错或抓取未检测；`magbeam.inc` 的 `+0x331/+0x318` 仍只有代码/注释来源。
+- **本轮修改**：`sync_policy.h` 新增 `npc_host_runs/npc_follow_step/npc_keep_pick/obj_active_keep/obj_moving_claim_ok`；`npc.inc` 改 TTL 3 s、发送 16 条按 3 档优先、选表 5 m 迟滞、帧率无关平滑、跟随每帧写 `npc_put`、`npcpos` 加 `shown/ai/body/remote` 诊断；`enemies_frame.inc` host 长表补 NPC；`objects.inc` MAG* 与 `mag` 发送优先。
+- **未证明/未做**：NPC“原地踏步”的直接机理（跟随端位置写回 vs 远端姿态源不动 vs 多端互指）需实机开 `SAVAGEWIND_COOP_NPCLOG=1`（或开发模式 `coop npc`）采样 `npcpos`；磁力抽搐无包级证据；双方同时用 Magnesis/搬运抓同一物体仍会 gen 互抬，无确定性仲裁；协议未改、未实机。
+- **复现/采样**：任一端重启加环境变量 `SAVAGEWIND_COOP_NPCLOG=1`，或开发模式控制台 `coop npc`；抓 `savagewind.log` 后 grep `npcpos`/`npc ` 与 `magnesis:`/`held by our Magnesis`/`held by the other player's Magnesis`。三方日志分别采集（`tools\collect_coop_logs.ps1`）。
+- **提交/构建**：exe `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`，17 模式 + crate PASS。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

@@ -161,6 +161,7 @@ static struct Obj {
     bool life_tried, hit;
     // Stasis (2026-11-14, protocol 43; runes.inc)
     bool stasis;            // our Stasis holds it (we own it and send COOP_OBJ_STASIS)
+    bool mag;               // (MAGHOLD2) our Magnesis holds it this frame: send first, like Stasis/carry
     bool frozen_there;      // the other player's Stasis holds it: our copy is fixed at their pose
     bool fake_fixed;        // (`coop stasisfake`: we fixed the body ourselves)
     // hinged objects (2026-11-16, HINGE)
@@ -1106,6 +1107,18 @@ static void objects_frame(Cpu *c) {
     int local_pid = coop_net_my_id();
     uint64_t frozen_actor = stasis_target(c);  // (what our Stasis holds now, 0: nothing)
     uint64_t mag_held = shrine_calm_on() ? obj_magnesis_held() : 0;  // (what our Magnesis holds now, 0: nothing)
+    {  // (MAGDIAG) one line when our rune starts/stops holding a body, and whether our shared table knows it:
+        // verifies the MagneConnect manager offsets (+0x331 request / +0x318 held) and the object match on a real grab.
+        static uint64_t mag_said;
+        if (mag_held != mag_said) {
+            const char *mn = "not in the shared table";
+            for (int k = 0; k < obj_n; k++)
+                if (objs[k].actor == mag_held || objs[k].rb == mag_held || objs[k].body == mag_held) { mn = objs[k].name; break; }
+            LOG("[coop] magnesis: our rune %s %llx (shared object: %s)\n", mag_held ? "holds" : "released",
+                (unsigned long long)mag_held, mag_held ? mn : "-");
+            mag_said = mag_held;
+        }
+    }
     CoopObject out[COOP_OBJ_MAX];
     int out_n = rails_fill(c, out, 4);  // (rails.inc) the host's rail lifts first
     static int rr;  // round-robin start among owned objects (more than fit in a packet)
@@ -1172,6 +1185,7 @@ static void objects_frame(Cpu *c) {
         float pos[3], rot[4];
         memcpy(pos, (void *)(uintptr_t)(o->body + 0x1a0), 12);
         memcpy(rot, (void *)(uintptr_t)(o->body + 0x1d0), 16);
+        o->mag = false;  // (MAGHOLD2: set again below when our rune holds this body this frame)
         if (overworld && o->owner == 0 && !obj_near_any(&nr, me, pos, 120.0f)) {
             objs[i--] = objs[--obj_n];
             continue;
@@ -1196,7 +1210,10 @@ static void objects_frame(Cpu *c) {
         // Our player holds it: ours at once (a newer claim; no settle/calm wait: lifting is unambiguous).
         bool holding = held && o->actor == held;
         if (holding) {
-            if (o->owner != 1) {
+            // (HOLDREASSERT, 2026-12-18: our carried object stays ours against a newer remote claim - the old code
+            // kept sending the old gen while the other side's claim was higher, so both games owned it and the
+            // object twitched. Active interaction always bumps the gen above any claim of theirs.)
+            if (obj_active_keep(o->owner == 1, theirs, ro.gen, o->gen)) {
                 uint16_t g = o->gen;
                 if (have_ro && (int16_t)(ro.gen - g) > 0) g = ro.gen;
                 o->owner = 1, o->gen = (uint16_t)(g + 1), o->changed_ns = now;
@@ -1214,7 +1231,9 @@ static void objects_frame(Cpu *c) {
         bool fake = stasis_fake_holds(o->hash, now);
         bool frozen = (frozen_actor && o->actor == frozen_actor) || fake;
         if (frozen) {
-            if (o->owner != 1) {
+            // (STASISCLAIM2, same re-assert: the adoption branch below refuses while `frozen`, so without bumping the
+            // gen here a guest's higher claim would leave both games owning the frozen object until it is released.)
+            if (obj_active_keep(o->owner == 1, theirs, ro.gen, o->gen)) {
                 uint16_t g = o->gen;
                 if (have_ro && (int16_t)(ro.gen - g) > 0) g = ro.gen;
                 o->owner = 1, o->gen = (uint16_t)(g + 1), o->changed_ns = now;
@@ -1236,7 +1255,13 @@ static void objects_frame(Cpu *c) {
             LOG("[coop] stasis: %s %u released here (at %.2f %.2f %.2f)\n", o->name, o->hash, pos[0], pos[1], pos[2]);
         }
         bool mag_holding = mag_held && (mag_held == o->rb || mag_held == o->body || mag_held == o->actor);
-        if (shrine_calm_on() && mag_holding && !holding && !frozen && o->owner != 1) {
+        o->mag = mag_holding;
+        // (MAGHOLD2, 2026-12-18 00:06 "Magnesis-controlled items twitch": while our rune holds the body the adoption
+        // branch below refuses, so if a follower's proximity claim had a higher gen we kept sending the old one and
+        // BOTH sides owned the body (they pulled with Magnesis, we held our copy) -> wild twitching. Re-assert our
+        // ownership with a fresh gen whenever a remote claim is equal or newer.)
+        if (shrine_calm_on() && mag_holding && !holding && !frozen &&
+            obj_active_keep(o->owner == 1, theirs, ro.gen, o->gen)) {
             uint16_t g = o->gen;
             if (have_ro && (int16_t)(ro.gen - g) > 0) g = ro.gen;
             o->owner = 1, o->gen = (uint16_t)(g + 1), o->changed_ns = o->moved_ns = now;
@@ -1247,8 +1272,7 @@ static void objects_frame(Cpu *c) {
         bool maze_ball = gyro_maze_ball(o->hash, &gyro_driving);
         // The active maze driver needs their own ball physics immediately on takeover. A previous
         // owner's recurring pose would otherwise pin this copy before it could roll and claim itself.
-        if (gyro_driving && !holding && !frozen &&
-            (o->owner != 1 || (theirs && (int16_t)(ro.gen - o->gen) >= 0))) {
+        if (gyro_driving && !holding && !frozen && obj_active_keep(o->owner == 1, theirs, ro.gen, o->gen)) {
             uint16_t g = o->gen;
             if (theirs && (int16_t)(ro.gen - g) > 0) g = ro.gen;
             o->owner = 1, o->gen = (uint16_t)(g + 1), o->changed_ns = o->moved_ns = now;
@@ -1483,8 +1507,12 @@ static void objects_frame(Cpu *c) {
             float near_margin = owner_d < 3.0f && env_on("SAVAGEWIND_COOP_BOTHNEAR", &bothnear_c) ? 1.0f : 0.0f;
             // (RIVERFLOAT) their velocity reads 0 now and then: what moved in the last 3 s counts as moving for a claim.
             if (river && o->ro_move_ns && now - o->ro_move_ns < 3000000000ull) ro_moving = true;
-            bool moving_claim_ok = !shrine_calm_on() || !ro_moving || holding || mag_holding || frozen ||
-                                   gyro_driving || (my_d < 2.0f && my_d + near_margin < owner_d);
+            // (MAGPROX, 2026-12-18: the old `my_d < 2.0 && closer` exception let a bystander steal a body the remote
+            // owner was actively moving (Magnesis): the owner's game refused our claim while its own rune held it,
+            // both sides kept sending different poses and the item twitched. A remotely MOVING object is no longer
+            // taken over by mere proximity - only by our own active interaction (carry / Magnesis / Stasis / gyro).)
+            bool moving_claim_ok = obj_moving_claim_ok(shrine_calm_on(), ro_moving,
+                                                       holding || mag_holding || frozen || gyro_driving);
             float settle_m = (cratefix_on() && obj_is_crate(o->name)) ? 0.12f : 0.03f;
             if (!theirs) {  // (they stopped sending it: it stays where it is, nobody's)
                 o->owner = 0, o->have_put = false, o->changed_ns = now;
@@ -1631,17 +1659,19 @@ static void objects_frame(Cpu *c) {
     int owned[OBJ_MAX], on_ = 0;
     for (int i = 0; i < obj_n; i++)
         if (objs[i].owner == 1) owned[on_++] = i;
-    for (int a = 0; a < on_; a++)  // (insertion sort: active Stasis/carry first, then moved_ns newest first)
+    for (int a = 0; a < on_; a++)  // (insertion sort: active Stasis/carry/Magnesis first, then moved_ns newest first)
         for (int b = a; b > 0; b--) {
             struct Obj *cur = &objs[owned[b]], *prev = &objs[owned[b - 1]];
-            int uc = cur->stasis || cur->carried, up = prev->stasis || prev->carried;
+            int uc = cur->stasis || cur->carried || cur->mag, up = prev->stasis || prev->carried || prev->mag;
             if (uc == up ? cur->moved_ns <= prev->moved_ns : !uc) break;
             int t = owned[b]; owned[b] = owned[b - 1]; owned[b - 1] = t;
         }
     int fresh = 0;
     // Keep a few rotating slots even when more than one packet of bodies moves.
     int priority_limit = on_ > COOP_OBJ_MAX - out_n ? COOP_OBJ_MAX - 4 : COOP_OBJ_MAX;
-    while (fresh < on_ && (objs[owned[fresh]].stasis || objs[owned[fresh]].carried ||
+    // (MAGHOLD2: an object our Magnesis holds gets the same guaranteed priority as Stasis/carry: while the rune
+    // holds a still body we still send its pose every packet, and it can not fall out of the 16-slot packet.)
+    while (fresh < on_ && (objs[owned[fresh]].stasis || objs[owned[fresh]].carried || objs[owned[fresh]].mag ||
                            now - objs[owned[fresh]].moved_ns < 2000000000ull) && out_n < priority_limit) {
         struct Obj *o = &objs[owned[fresh++]];
         CoopObject e = {.hash = o->hash, .gen = o->gen, .flags = (uint8_t)(COOP_OBJ_OWNED | (o->carried ? COOP_OBJ_CARRIED : 0) | (o->stasis ? COOP_OBJ_STASIS : 0))};

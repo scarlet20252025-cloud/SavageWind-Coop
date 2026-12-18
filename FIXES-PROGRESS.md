@@ -1,5 +1,11 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-19 00:45 · NPC 同步状态机加固 + 磁力持有归属（§67/§68，仅离线验证）
+- 用户报 NPC 原地踏步 + 磁力物体抽搐，要求先做能离线做完/检查的严谨修正（实机困难）。
+- NPC：`NPC_MAX_AGE` 1→3 s（对齐 `LYNELHOLD`）；`NPC_SEND_MAX` 10→16 且按“本机在跑 > host 指派的 guest 归属 > 其余”优先发；`npc_scan` 选表 5 m 迟滞（治 Zora028/029 重 tracked 42/34 次）；跟随平滑改帧率无关 `npc_follow_step(dt)`；去掉 `same` 跳过 `npc_put`；`npcpos` 加 `shown/ai/body/remote p/as/age`。
+- 磁力：`obj_moving_claim_ok` 去掉“更近 2 m 的旁观者”例外；`obj_active_keep` 统一主动持有再抬 gen（carry/Stasis/Magnesis/gyro）；`struct Obj.mag` 让磁力对象与 Stasis/carry 同列发送优先级；`MAGDIAG` 抓放一行日志。
+- 纯逻辑测试：contact 模式新增 `npc: TTL window, frame-rate independent follow step, keep hysteresis`、`object ownership: active re-assert and no passive claim...`。build exit 0、17 模式 + crate PASS；exe `1e55c9ee…`；**未实机**，`npcpos` 采样与双持有 Magnesis 仍是开放边界（LEAD-17）。
+
 ## 2026-12-19 00:03 · 水咒盖侬战斗卡动作 / 神兽内 Open_Dungeon 重试循环（GANDAMAGE / SHCEND）
 - 用户 23:54 反馈三人打完水咒盖侬后另两人黑屏卡死、战斗中水位/物理结构抽搐、盖侬招式不同步；23:57:48 本机崩溃（0xC0000409，`FATAL: no function at f800000070010965`，退出神兽回 MainField 后创建 player 0 avatar 时）。**关键**：整局仍是 21:54 启动的旧进程 32716（11:29 构建 `6d0156ab…`），22:08–23:45 修复全未加载；23:58 后的 PID 33380 才加载 23:45 构建 `5be788a0…`。
 - GANDAMAGE（§66）：`stuck_oneshot()` 加 `Damage_Last*`（boss 接管后卡 `Damage_Last_Loop` ≈80s，同 LYNELROAR）。

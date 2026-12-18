@@ -67,3 +67,65 @@ static int npc_owner_choice(unsigned mask, const float d[COOP_MAX_PLAYERS], floa
     if (now >= since_ns && now - since_ns < NPC_HOLD_NS) return cur;
     return want;
 }
+
+// (NPCTTL, 2026-12-19) How long a guest trusts the last host flag entry for an NPC before running its own AI.
+// Inlined with NPC_MAX_AGE = 1.0 s until now. One Zora's Domain session (2026-12-19 00:00-00:22, guest 2, 3 players)
+// logged 262 "follows the other side" and 253 "own AI again"; most releases said "no position from the other side"
+// within 1 s of the last packet. Enemies raised the same window to 3 s (LYNELHOLD, ENEMY_FOLLOW_MAX_AGE) for exactly
+// this flap: a lost packet or a missing slot made both sides run the AI, then snap back on the next packet.
+// known: a flag entry exists for this hash; age: seconds since it arrived; flags: its low flags bits.
+#define NPC_MAX_AGE 3.0
+static bool npc_host_runs(bool known, double age, uint32_t flags, double max_age) {
+    return known && age >= 0 && age < max_age && (flags & COOP_ENEMY_LOADED) && !(flags & COOP_ENEMY_GUEST_RUNS);
+}
+// (NPCSTEP) The follower's catch-up fraction for one frame lasting dt_s seconds. The old fixed 0.3 per frame meant
+// 30% at 60 fps, 15% at 30 fps and 45% at 120 fps; same formula as enemies' follow_step, so the catch-up per second
+// stays 1 - 0.7^60 at any frame rate.
+static float npc_follow_step(float dt_s) {
+    float f = dt_s * 60.0f;
+    if (f < 0.01f) f = 0.01f;
+    if (f > 6.0f) f = 6.0f;
+    float k = 1.0f - powf(0.7f, f);
+    if (k > 1.0f) k = 1.0f;
+    return k;
+}
+// (NPCKEEP) Which candidates stay in the NPC_SYNC_MAX table. dist[] is nearest first; known[] marks actors already
+// tracked (and alive). A known entry needs a newcomer at least NPC_KEEP_BONUS m nearer to lose its slot: without it
+// Npc_Zora028/029 were re-"tracked" 42/34 times in one session at the 16-slot boundary of Zora's Domain (30 NPCs
+// came within range of the three players), each time losing follow state and re-running own AI. Returns the picked
+// candidate indices in their original (distance) order.
+#define NPC_KEEP_BONUS 5.0f
+static int npc_keep_pick(const float *dist, const bool *known, int n, int max, int *out) {
+    if (n > 64) n = 64;
+    if (max > 64) max = 64;
+    float score[64];
+    int order[64];
+    for (int i = 0; i < n; i++) score[i] = dist[i] - (known[i] ? NPC_KEEP_BONUS : 0.0f), order[i] = i;
+    for (int a = 1; a < n; a++) {
+        int t = order[a], b = a;
+        while (b > 0 && score[order[b - 1]] > score[t]) order[b] = order[b - 1], b--;
+        order[b] = t;
+    }
+    bool chosen[64] = {false};
+    int c = 0;
+    for (int k = 0; k < n && c < max; k++) chosen[order[k]] = true, c++;
+    int m = 0;
+    for (int i = 0; i < n && m < max; i++)
+        if (chosen[i]) out[m++] = i;
+    return m;
+}
+
+// (OBJARB, 2026-12-19) Shared physics body ownership (objects.inc). An active local interaction (carry / Stasis /
+// Magnesis / gyro) keeps the body and bumps its generation above an equal or newer remote claim; without the bump
+// the remote side adopted the newer claim while the holder kept its old one, so both sent different poses of the
+// same body (the "Magnesis-controlled item twitches" report). theirs: a fresh owned remote sample; gens wrap at 16 bit.
+static bool obj_active_keep(bool local_owner, bool theirs, int remote_gen, int local_gen) {
+    return !local_owner || (theirs && (int16_t)(remote_gen - local_gen) >= 0);
+}
+// A body the other side is actively moving is not taken over by our passive proximity alone: only our own active
+// interaction (carry / Stasis / Magnesis / gyro) may claim it while moving. (MAGPROX: the old `my_d < 2.0 && closer`
+// exception let a bystander steal a Magnesis-held item; the holder refused to adopt while its rune held the body, so
+// both sides owned it -> wild twitching.) With the calm rules off or the body not moving, the normal claim paths run.
+static bool obj_moving_claim_ok(bool shrine_calm, bool remote_moving, bool local_active) {
+    return !shrine_calm || !remote_moving || local_active;
+}
