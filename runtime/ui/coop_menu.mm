@@ -793,7 +793,7 @@ extern "C" int coop_menu_get(int id) {
     }
     if (respawn_row(id)) {
         int v = ehp_guest() && coop_net_respawn() >= 0 ? coop_net_respawn() : g_settings.coop_respawn;
-        return v >= 0 && v < COOP_RESPAWN_MODES ? v : 0;
+        return v >= 0 && v < COOP_RESPAWN_MODES ? v : 2;
     }
     if (revive_hud_row(id)) return g_settings.coop_revive_hud >= 0 && g_settings.coop_revive_hud <= 2 ? g_settings.coop_revive_hud : 1;
     if (partner_arrow_row(id)) return g_settings.coop_partner_arrow >= 0 && g_settings.coop_partner_arrow <= 2 ? g_settings.coop_partner_arrow : 0;

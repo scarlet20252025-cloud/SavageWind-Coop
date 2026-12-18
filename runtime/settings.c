@@ -47,7 +47,7 @@ Settings g_settings = {
     .coop_sharemarks = 2,
     .coop_enemyhp = 0,
     .coop_revive = 0,
-    .coop_respawn = 0,
+    .coop_respawn = 2,
     .coop_revive_hud = 1,
     .coop_partner_arrow = 0,
     .coop_name_size = 1,
@@ -924,7 +924,7 @@ void settings_load(void) {
         else if (!strcmp(key, "coop_enemyhp")) g_settings.coop_enemyhp = atoi(val) >= 0 && atoi(val) <= 400 ? atoi(val) : 0;
         else if (!strcmp(key, "coop_look")) { int v = atoi(val); g_settings.coop_look = v >= 0 && v <= 15 ? v : 0; }
         else if (!strcmp(key, "coop_revive")) g_settings.coop_revive = atoi(val) >= 0 && atoi(val) <= 3 ? atoi(val) : 0;
-        else if (!strcmp(key, "coop_respawn")) g_settings.coop_respawn = atoi(val) >= 0 && atoi(val) <= 2 ? atoi(val) : 0;
+        else if (!strcmp(key, "coop_respawn")) g_settings.coop_respawn = atoi(val) >= 0 && atoi(val) <= 2 ? atoi(val) : 2;
         else if (!strcmp(key, "coop_revive_hud")) g_settings.coop_revive_hud = atoi(val) >= 0 && atoi(val) <= 2 ? atoi(val) : 1;
         else if (!strcmp(key, "coop_partner_arrow")) g_settings.coop_partner_arrow = atoi(val) >= 0 && atoi(val) <= 2 ? atoi(val) : 0;
         else if (!strcmp(key, "coop_name_size")) g_settings.coop_name_size = atoi(val) >= 0 && atoi(val) <= 2 ? atoi(val) : 1;

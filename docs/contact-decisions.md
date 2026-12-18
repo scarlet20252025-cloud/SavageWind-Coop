@@ -343,6 +343,13 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 之后约 40 秒（`vk t=337.9` → `378.2`）该 Lynel 一直停在 RoarLoop，本地玩家可继续伤害；5973 行 `follows the other side (AI off; its own AS was RoarLoop)`，5975 行主机 `Damage` 才让它恢复动作。
 **原因假设/引擎逻辑**：接管发生在镜像播放 `RoarLoop` 时；本地 AI 的 action 等待自己的 AS 结束/触发，而 `stuck_check` 只覆盖 `Attack/HipDrop/Turn/Throw/PullOut/Catch/SmallDamage` 单次动作，不含 `Roar*`，`wake_check` 又把 RoarLoop 当“非战斗”重放两次 hit 后放弃，导致本地 AI 在 RoarLoop 里空转直到换主/被主机打。
 **修改**：`runtime/coop/enemies.inc::stuck_oneshot()` 加入 `strstr(as,"Roar")`，使接管后 3 秒仍停在 Roar* 时走既有恢复序列（给回 own_as → stop_anim → enemy_kick）。构建 exit 0，17 网络模式 + crate 单测 ALL_OK，exe SHA-256 3f4e6105a90323d6916e86d5562ec189402218b4d9fbaedd657ed4c586631974，已热替换（运行中的旧进程需退出重开）。未实机验证；若仍卡，检查 `stuck in RoarLoop ... its own AS given back / the slot stopped / hit` 日志。
+## 62 取消死亡自动传送队友为默认（RESPAWN-SAVE，2026-12-18 22:27）
+
+用户报告房主复活后自动传送队友随后卡死；查看日志为 `maptp: A on player 0's arrow: teleport asked for` → `tpbuddy: travel to MainField/I-4 / StartPos_CDungeon005` → `travel done after 24.1 s` → `far jump 493 m ...` → `far jump failed ()`（随后日志继续，进程 Responding=true）。用户要求取消“死亡后自动传送到队友”设定。
+- 现有选项 `Options > Co-op > Respawn after Game Over` 已有三档：Partner's location `COOP_RESPAWN_PARTNER(0)` / Death location(1) / Last save point(2)，host 决定并同步给 guest；本机 `savagewind.ini` 原来是 `coop_respawn = 0`。
+- 修改默认值：`runtime/settings.c` 默认及解析非法值改为 2（Last save point）；`runtime/ui/coop_menu.mm` 与 `runtime/coop/downed.inc` 的兜底也改为 `COOP_RESPAWN_SAVE`；本机 ini 改为 `coop_respawn = 2`（备份 `savagewind.ini.bak-before-respawn2`）。这样死亡后默认停在最后存档点，不再自动传送到队友；仍可在游戏菜单手动改回 Partner's location（如需）。
+- 构建 exit 0，17 网络模式 + crate 单测通过，exe SHA-256 be70ae0afced12866df70bf09bfec9e2e325c84fb7a0a03375e262cf09b5cc54，已热替换（运行中旧进程需退出重开；若进程退出时把 ini 写回旧值，重开后请再确认 `coop_respawn = 2` 或在游戏选项里选 “Last save point”）。
+- 说明：日志里的传送本身来自地图上按 A 传送到玩家 0（maptp/tpbuddy），不是死亡复活直接传送；但既然默认复活模式是 Partner's location，也会触发同类远距传送，已一并改为最后存档点。`far jump failed` 后进程仍响应、日志继续，暂未确认是永久卡死；如仍复现需保存当时最后日志。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

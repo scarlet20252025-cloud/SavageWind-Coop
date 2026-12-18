@@ -86,9 +86,9 @@ static int respawn_mode(void) {
     if (dn.dev_respawn >= 0 && dn.dev_respawn < COOP_RESPAWN_MODES)
         g_settings.coop_respawn = dn.dev_respawn, dn.dev_respawn = -1;
     coop_net_set_respawn(g_settings.coop_respawn);
-    if (!coop_net_on()) return COOP_RESPAWN_PARTNER;
+    if (!coop_net_on()) return COOP_RESPAWN_SAVE;
     int m = coop_net_respawn();
-    return m >= 0 && m < COOP_RESPAWN_MODES ? m : COOP_RESPAWN_PARTNER;
+    return m >= 0 && m < COOP_RESPAWN_MODES ? m : COOP_RESPAWN_SAVE;
 }
 static int downed_mode(void) {
     if (dn.dev_mode >= 0 && dn.dev_mode < COOP_REVIVE_MODES) g_settings.coop_revive = dn.dev_mode, dn.dev_mode = -1;
