@@ -327,6 +327,14 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 上游 `abf658b`（v0.6.9.1，仍是 protocol 128）：`runtime/coop/sharedinv.inc::sinv_rupee_set` 在写内存两份钱包缓冲前先调用游戏自己的 `gdt_set_s32(c, "CurrentRupee", target)`，使共享/找零后的钱包数值随存档落盘、读档后不被回滚（GitHub #131 后续修复）。新增 `SAVAGEWIND_COOP_RUPEESAVE=0` 可退回只写内存的内存模式（默认开）。
 - 合并无冲突（仅 sharedinv.inc / VERSION / CHANGELOG / COOP-HOWTO）；构建 exit 0，17 网络模式 + crate 单测 ALL_OK；exe SHA-256 28b95feb3527c61d7acbc8c0db4008eab4c80338ed134c8d78cd15da1b551c2d，已安装本机（0.6.9.1 / protocol 128，保留 play/local）。
 - **经验/新问题**：这仍是“写入必须走游戏自己的持久化 setter，不能只改缓存/内存”的同一类引擎逻辑（与 STAMSAVE 同型）；本分支的 RUPEE_SHARE（默认关）与 FOUNDRUPEES 钱包分享需注意不要在 `gdt_set_s32` 前/后被旧的自写覆盖；后续若启用 RUPEE_SHARE 需补同类持久化。好友必须同样更新到 0.6.9.1（protocol 仍 128，但建议统一版本）。
+## 60 从上游 Recomp issue 学习：过场 30fps 冻结与其它线索（2026-12-18 11:29）
+
+查阅 Revivedx/SavageWindRecomp issues，下列与本 fork 问题同类：
+- **#196/#455/#533（已修复，极有价值）**：`Electric_Relic`/`Demo347_0` 的 Master Kohga 过场在 120fps（55–70fps）卡死，因为 `Demo_WaitForASTriggerEvent` 等待的动画触发只存在于动画跨过该帧的那一次 update；并非游戏逻辑卡死。基础 `runtime/hle/framepace.c` 已有 `events_at_30[]` 列表把 `Electric_Relic`（Kohga 房间范围内）与 `Demo347_0` 降到 30fps；**本 fork 发现 `Water_Relic`（其内 `RinelMt` 是 Lynel 场景）不在表内**。已照同一引擎逻辑把 `{"Water_Relic", 0,0,0}` 加入 `events_at_30[]`（整段 Water_Relic 流程 30fps，与主机/120fps 无关），针对用户“人马过场几乎卡死全员/鬼畜抽搐”提供引擎层修复；需要实机确认 Water_Relic 其它对话/场景也正常。
+- **#1341/#1466/#1656**：Linkle 模组换装崩溃被上游归为 mod 问题（转 SWMM+），与本地 LEAD-01 的 HLE 分配失败/模组资源方向一致，但没有给出可直接合入的引擎补丁。
+- **#1638**：原版“箱子/地面快速交换武器时把刚丢的捡回/没拿到新武器”的 bug 在 Recomp nightly 202612131650 修复（按下到拾取期间只认选中的武器）；本 fork 基础 runtime 是 0.7.1-beta.1，尚无该 nightly 补丁，可能与“物品拾取不同步/箱子交换”相关，需评估移植（不能直接改 co-op drops 了事）。记录为 LEAD-14。
+- **#1054/#1011**：Stasis+ 冻结 boulder 的 `exception c0000005` 与本 fork STASISLAUNCH/时停飞行器问题同域，提示高 FPS/物理/刚体在大位移时仍需实机验证；#1158 堆损坏、#640 长局崩溃/内存泄漏多已在 0.7.0/0.7.1-beta.1 修复，本 fork 若长局仍崩需先排除 co-op 自身 HLE 泄漏（LEAD-01）。
+- 构建 exit 0，17 网络模式 + crate 单测通过；exe SHA-256 6d0156abc54d4100820bc636bee12b6138b3cf40c01c2df4e851538e534749a2（0.6.9.1，protocol 128），已装本机；未实机验证。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

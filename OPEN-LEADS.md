@@ -112,6 +112,13 @@
   4. `test_coop_flow.inc` 版本断言改为 `>=127`（当前 128），后续升级继续检查测试断言。
 - **验证**：先按 `docs/LOCAL-COOP-TEST.md` 实机验证 0.6.9 新特性（小钥匙、水花、Yiga reveal、倒地/复活、多 Guardian 激光）+ 我方原修复；guardian 测试再据实机结论决定是补测试契约还是改本地锁策略。
 
+## LEAD-14 · 上游 Recomp issue 可移植/待验证线索（2026-12-18）
+- **状态**：待评估（中）
+- **#1638**（quick drop on chest pickup bug，nightly 202612131650 修复）：快速交换箱子/地面武器时刚丢的武器被再次捡起、或没真正拿到新武器（修复为“按下到拾取期间只接受选中的武器”，箭/盾同样适用）。本 fork 基础 runtime 是 0.7.1-beta.1，未含该 nightly 修复；可能与“物品拾取不同步/箱子交换”相关，需要检查本 fork `runtime/hle` 是否已有对应逻辑，若无可参考上游补丁移植（注意不要改坏 co-op drops 跟踪）。
+- **#196/#455/#533**（已在本 fork 应用同类修复）：`Water_Relic` 已加入 `framepace.c::events_at_30`；验证 Lynel/RinelMt 过场在 120fps 不再卡死，同时确认 Zora 剧情其它对话正常。
+- **#1054/#1011**（Stasis+ 冻结 boulder c0000005）：与本 fork STASISLAUNCH/时停飞行器同步相关，需实机确认；#1158 堆损坏、#640 长局崩溃已在基础 0.7.x 修复，本 fork 若仍崩优先查 co-op HLE 泄漏（LEAD-01）。
+- **#1341/#1466/#1656**（Linkle 模组换装崩溃）：上游归为 SWMM+ mod 问题，无可直接合入补丁，继续按 LEAD-01 A/B 诊断。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

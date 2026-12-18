@@ -123,6 +123,10 @@ const char *framepace_event_name(void) { return event_name(); }  // (runtime/coo
 static const struct { const char *name; float x, z, r; } events_at_30[] = {
     {"Electric_Relic", -3481.0f, 1315.0f, 150.0f},
     {"Demo347_0", 0, 0, 0},
+    // (0.6.9.1 follow-up, issue #196/#455/#533 class) Water_Relic calls the RinelMt Lynel scene, whose waits count
+    // animation frames; at 120 fps the trigger can be missed and the cutscene stalls for co-op players. Hold the
+    // whole Water_Relic flow at the console's 30 fps like Electric_Relic.
+    {"Water_Relic", 0, 0, 0},
 };
 
 // Link is within r metres of x, z (or r is 0)
