@@ -449,53 +449,83 @@ static void beast_rot_ev(const uint8_t *data, int len) {
 // a black screen. Now, while both players are in the same beast, each sends the progress it has (terminals on, all
 // terminals on): on arriving together and again twice 10 s apart. The receiver takes it as any flag from the same beast
 // (gate.inc whole_beast) and beast_frame below fixes its counter. SAVAGEWIND_COOP_BEASTCATCHUP=0: off.
+static bool beast_remote_in_area(uint32_t area_crc) {
+    if (!local_in_world()) return false;
+    uint32_t w = coop_net_world_players(3.0);
+    int me = coop_net_my_id();
+    for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
+        if (!(w >> p & 1) || p == me) continue;
+        CoopState r;
+        double a = 99;
+        coop_net_view(p);
+        bool ok = coop_net_get_remote(&r, &a);
+        coop_net_view(-1);
+        if (ok && a < 2.0 && (r.flags & COOP_FLAG_IN_WORLD) && r.area == area_crc) return true;
+    }
+    return false;
+}
+static bool beast_local_has_progress(int b) {
+    char f[64];
+    snprintf(f, sizeof f, "Die_PGanon%s", beast_tab[b].name);
+    if (gdt_get_bool(f) == 1) return true;
+    snprintf(f, sizeof f, "Clear_Remains%s", beast_tab[b].name);
+    if (gdt_get_bool(f) == 1) return true;
+    snprintf(f, sizeof f, "Access_AllTerminal%s", beast_tab[b].name);
+    if (gdt_get_bool(f) == 1) return true;
+    for (int t = 0; t < 5; t++) {
+        snprintf(f, sizeof f, "MainFieldDungeon_FldObj_Terminal_A_01_%u", beast_tab[b].term[t]);
+        if (gdt_get_bool(f) == 1) return true;
+    }
+    return false;
+}
 static void beast_catchup_frame(void) {
     static int on_c = -1;
     static uint32_t sent_area;
     static uint64_t next_ns;
     static int rounds;
     if (!env_on("SAVAGEWIND_COOP_BEASTCATCHUP", &on_c) || !beast_on() || !coop_net_on()) return;
-    int b = beast_here();
     char area[96];
     uint32_t here = local_area(area, sizeof area);
-    CoopState rs;
-    double age = 99;
-    bool together = b >= 0 && local_in_world() && coop_net_get_remote(&rs, &age) && age < 2.0 &&
-                    (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here;
-    // (multi) another world player in the same beast also counts (not only the world partner)
-    if (!together && b >= 0 && local_in_world()) {
-        uint32_t w = coop_net_world_players(3.0);
-        int me = coop_net_my_id();
-        for (int p = 0; p < COOP_MAX_PLAYERS && !together; p++) {
-            if (!(w >> p & 1) || p == me) continue;
-            CoopState r2;
-            double a2 = 99;
-            coop_net_view(p);
-            bool ok = coop_net_get_remote(&r2, &a2);
-            coop_net_view(-1);
-            together = ok && a2 < 2.0 && (r2.flags & COOP_FLAG_IN_WORLD) && r2.area == here;
+    int b = beast_here();
+    uint32_t target = here;
+    bool together = false;
+    if (b >= 0 && local_in_world()) together = beast_remote_in_area(here);
+    // (BEASTLATE, 2026-12-18: a teammate who enters a beast after the host has already defeated the boss sat in
+    // MainField while the teammate was inside RemainsWater: the catch-up only ran when the sender itself was in the
+    // beast, so no progress was ever sent. Let a host outside also send the beast's progress to a player inside it.)
+    if (!together && b < 0 && local_in_world()) {
+        for (int k = 0; k < 4; k++) {
+            char nm[64];
+            snprintf(nm, sizeof nm, "MainFieldDungeon/Remains%s", beast_tab[k].name);
+            uint32_t a = crc_of(nm);
+            if (beast_local_has_progress(k) && beast_remote_in_area(a)) { b = k; target = a; together = true; break; }
         }
     }
     if (!together) { sent_area = 0, rounds = 0; return; }
     uint64_t now = plat_now_ns();
-    if (sent_area == here && (rounds >= 3 || now < next_ns)) return;
-    if (sent_area != here) rounds = 0;
-    sent_area = here, next_ns = now + 10000000000ull, rounds++;
+    if (sent_area == target && (rounds >= 3 || now < next_ns)) return;
+    if (sent_area != target) rounds = 0;
+    sent_area = target, next_ns = now + 10000000000ull, rounds++;
     EvWorld w;
     int sent = 0;
-    for (int t = 0; t <= 6; t++) {
+    // t 0..4 terminals, 5 Access_AllTerminal, 6 Die_PGanon (if the boss is dead), 7 Clear_Remains,
+    // 8 IsGet_App_<Beast>Relic, 9 Enter_Remains, 10 Appear_PGanon (only while the boss is alive here).
+    for (int t = 0; t <= 10; t++) {
         memset(&w, 0, sizeof w);
         memcpy(w.pos, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
-        w.area = here;
+        w.area = target;
+        char die[48];
+        snprintf(die, sizeof die, "Die_PGanon%s", beast_tab[b].name);
         if (t < 5) {
             w.hashid = beast_tab[b].term[t];
             snprintf(w.flag, sizeof w.flag, "MainFieldDungeon_FldObj_Terminal_A_01_%u", w.hashid);
-        } else if (t == 5) {
-            snprintf(w.flag, sizeof w.flag, "Access_AllTerminal%s", beast_tab[b].name);
-        } else {  // (the fight is on here: the partner starts its own, beast_appear_from_partner)
-            char die[48];
-            snprintf(die, sizeof die, "Die_PGanon%s", beast_tab[b].name);
-            if (gdt_get_bool(die) == 1) continue;
+        } else if (t == 5) snprintf(w.flag, sizeof w.flag, "Access_AllTerminal%s", beast_tab[b].name);
+        else if (t == 6) snprintf(w.flag, sizeof w.flag, "Die_PGanon%s", beast_tab[b].name);
+        else if (t == 7) snprintf(w.flag, sizeof w.flag, "Clear_Remains%s", beast_tab[b].name);
+        else if (t == 8) snprintf(w.flag, sizeof w.flag, "IsGet_App_%sRelic", beast_tab[b].name);
+        else if (t == 9) snprintf(w.flag, sizeof w.flag, "Enter_Remains%s", beast_tab[b].name);
+        else {
+            if (gdt_get_bool(die) == 1) continue;  // dead here: the partner must not start a boss fight
             snprintf(w.flag, sizeof w.flag, "Appear_PGanon%s", beast_tab[b].name);
         }
         if (gdt_get_bool(w.flag) != 1) continue;

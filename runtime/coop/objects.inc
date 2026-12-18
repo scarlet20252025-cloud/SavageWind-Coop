@@ -278,8 +278,13 @@ static bool obj_name(const char *n) {
     }
     if (strncmp(n, "Obj_", 4) && strncmp(n, "DgnObj_", 7)) return false;
     // (architecture, lights, water, the entrance/goal machinery, trees/plants/static rocks: they never move or must not be shared)
-    static const char *const skip[] = {"DgnObj_Hrl_", "DgnObj_hrl_", "DgnObj_DungeonWater", "DgnObj_Pillar",
+    // (WATERPLANE, 2026-12-18 log: dozens of DgnObj_IbutsuWaterPlane_NoneModel* water planes in a shrine were being
+    // claimed/moved every frame as physics objects, flooding claims and hiding the real Magnesis object; water
+    // levels are synced by water.inc, not as rigid objects)
+    static const char *const skip[] = {"DgnObj_Hrl_", "DgnObj_hrl_", "DgnObj_DungeonWater", "DgnObj_IbutsuWater", "DgnObj_Pillar",
                                        "DgnObj_Entrance", "DgnObj_Goal", "DgnObj_Warp", "DgnObj_DownloadTerminal",
+                                       "DgnObj_RemainsDownloadTerminal", "DgnObj_WallSpike", "DgnObj_FenceDynamic",
+                                       "BoxWaterCancelIceMaker", "Obj_HeartUtuwa",
                                        "DgnMrgPrt", "DgnObj_SwitchStep", "Obj_Tree", "Obj_Plant", "Obj_Flower",
                                        "Obj_Mineral", "Obj_Rock",
                                        // (2026-11-16, play log Dungeon041: the shrine's own machinery moves its
