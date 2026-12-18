@@ -142,6 +142,14 @@
 - **复现/采样**：任一端重启加环境变量 `SAVAGEWIND_COOP_NPCLOG=1`，或开发模式控制台 `coop npc`；抓 `savagewind.log` 后 grep `npcpos`/`npc ` 与 `magnesis:`/`held by our Magnesis`/`held by the other player's Magnesis`。三方日志分别采集（`tools\collect_coop_logs.ps1`）。
 - **提交/构建**：exe `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`，17 模式 + crate PASS。
 
+## LEAD-18 · FRP 流量 / 数据包发送节奏（NETSAVE，2026-12-19 04:03，离线已优化，待实机对照）
+- **状态**：待实机对照（§69）。
+- **证据**：FRP 仪表盘 `http://39.108.93.52:7500`（admin，frps 0.71.1）03:53 查询：UDP 代理 `塞尔达`（本机 ini `coop_host=39.108.93.52, coop_port=10010, coop_mode=2`）`todayTrafficIn=543,446,572 B`、`todayTrafficOut=650,871,968 B`（合计 1.19 GB）；全服当日入流量 554,784,048 B 中占 98.0%，出流量 1,133,025,230 B 中占 57.4%（第二 game-website 480 MB）。
+- **已改**：`runtime/coop/net_budget.h`（`net_enemy_due` / `net_event_due` / `net_tree_due`，测试见 `test_coop_contact.inc`）；`runtime/coop_net.c` send_local：空敌人包 1 s 心跳/hour 变化/刚变空；事件纯 ACK 每 500 ms（首包下一 tick 即时；2 s 窗口不变）；AS 树包变化时发 + 500 ms 心跳（ASFLUSH 保留）。线协议仍 128、线布局未变。
+- **预计**：单流安静野外 ~82→34 KB/s（-58%），有敌人/NPC ~82→58 KB/s（-29%）；对象流量另计。带外验证：下一局后对比 FRP 仪表盘 `todayTrafficIn/Out` 与日志 `state packets sent` 频率。
+- **未做**：对象包按 count 变长（要改协议）、状态包空闲去重（需量化比较）、Fauna 改变化触发、FRP 传输/压缩配置；未实机。
+- **exe/提交**：`cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`，17 模式 + crate PASS。
+
 ---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

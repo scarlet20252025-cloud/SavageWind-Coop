@@ -456,6 +456,38 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256 `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`（0.6.9.1 / protocol 128）；已热替换安装、提交并推送（见提交记录）。
 - **未实机验证**：所有 NPC/磁力行为改变；`coop npc`/NPCLOG 需开发模式/环境变量重启才能采样；用户当前进程仍是 23:45 构建 `5be788a0…`，需再退出重开才会加载本构建。
 
+## 69 FRP 流量异常与数据包发送节奏优化（NETSAVE，2026-12-19 04:03）
+
+**用户问题**：`上行 frp 服务器流量消耗非常大，检查数据包要不要优化；如果是联机造成的就优化`。
+
+**调查结果（确证是联机主力）**：FRP 仪表盘 `http://39.108.93.52:7500`（frps 0.71.1）在 03:53 查询：
+- `总 trafficIn = 554,784,048 B`，`totalTrafficOut = 1,133,025,230 B`。
+- UDP 代理 **`塞尔达`**（本机 `play/savagewind.ini`：`coop_mode=2, coop_port=10010, coop_host=39.108.93.52, coop_code=233`；即所有玩家经该 FRP 代理进房）：`todayTrafficIn = 543,446,572 B`、`todayTrafficOut = 650,871,968 B`，合计 **1,194,318,540 B ≈ 1.19 GB**（当时代理 offline；`lastStartTime 12-19 01:10:15`、`lastCloseTime 01:12:46`）。该代理一项占全服务器当日入流量的 **98.0%**、出流量的 **57.4%**（第二大为 game-website 出 480 MB）。
+- 结论：FRP 消耗的大头就是联机游戏流量（3 人联机约 1 小时约 1.19 GB，含往返两个方向）。以下优化在同一线协议（protocol 128、带宽布局完全不变）内做。
+
+**发送端预算（发送线程 50 ms=20 Hz；每包另加 8 B tag）**：
+| 包 | 大小 | 旧发送条件 | 每秒每流旧成本 |
+|---|---|---|---|
+| `CoopPacket` 状态 | 1464+8 | 每个 tick | 29,440 B |
+| `CoopEnemyPacket` 敌人/NPC | 32+72×16+48×2=1280+8 | `ep.count \|\| ep.hour >= 0`（hour 几乎总已知）→ 每 tick，即使 count=0 | 25,760 B |
+| `CoopAsTreePacket` 动画树 | 256+32=288+8 | `local_astree_set && peer_session && ok` → 每 tick，内容多数未变 | 5,920 B |
+| `CoopEventPacket` 可靠事件/ACK | 32+124×8=1024+8 | 有未确认事件每 tick；**收到任何事件后 2 秒内即使 0 条也每 tick 发空 ACK** | 最高 20,640 B |
+| `CoopObjPacket` 物理对象 | 32+48×16=800+8 ×最多 2 | 有归属对象时 | 16,960–33,920 B |
+| `CoopPosePacket`/`EnemyPose`/`Fauna`/`Voice` | 232/432/696/192 | 仅布娃娃/濒死/动物集合变化/说话帧 | 事件型 |
+
+旧构建单流常见 80–96 KB/s（不含对象再 +16–32 KB/s）；3 人房 4 条流（host→2 guests 各一份、2 guests→host 各一份）经 FRP 的入/出各约 300+ KB/s，与 1 小时 1.19 GB 的数量级一致（state packets sent 实测 60,834 包 / ~2,940 s ≈ 20.7 Hz，含 ASFLUSH）。
+
+**修改（`runtime/coop/net_budget.h` 新文件 + `runtime/coop_net.c`）**：
+1. **空敌人包**（`ep_due_for` + `net_enemy_due`）：`count>0` 仍每 tick；`count==0` 时仅在“刚变空”、“hour 变化”和 **1 秒心跳** 时发送（`rest.inc` 读 remote hour 要求 age<5 s，1 s 心跳足够；接收端 `take_remote_enemies` 按 hash 合并、不靠空包清表）。空场景每流从 25,760 B/s 降到约 1,288 B/s（省 ~24.5 KB/s）。host 对额外 guest 各自计状态（按 pid）。
+2. **事件 ACK 洪泛**（`WorldLink.ack_next_ns` + `net_event_due`）：`ack_until_ns` 窗口仍为收到事件后 2 秒，但**纯 ACK 包**改为：首次在下一 tick 发出（`ack_next_ns=0`），之后每 500 ms 至多一次（`NET_ACK_EVERY_NS`）；有未确认事件时仍每 tick 全量发送（重传逻辑不变，ACK 丢包会触发对方重传，本端收到重传会重置 `ack_next_ns=0` 立即再 ACK，不会死锁）。窗口内空 ACK 从 40 包/2 s 降到 ≤5 包/2 s（最高 20.6→2.6 KB/s；事件频繁时随新事件即时 ACK）。
+3. **AS 树包**（`astree_changed`/`astree_sent_ns` + `net_tree_due`）：`coop_net_set_astree` 发现 `as[]/seq[]` 变化时置 `astree_changed`；发送端 `want_tree = send_astree && (changed || last_sent 为 0 || 距上次 ≥500 ms)`；发送成功后只在“发送内容仍等于当前 local_astree”时清标记（避免竞态漏发）。ASFLUSH 的即时树发送保留（变更即发，≤15 ms 一次）；稳定时树包从 20 Hz 降到 2 Hz 心跳，约省 5.3 KB/s。
+4. 未改：状态包 1464 B @20 Hz（最大剩余项）、对象包 800 B、事件/敌人包固定尺寸；未改 `COOP_VERSION`（仍是 128，与现有 0.6.9.1 包兼容，所有端无需同时重装但建议一致）。
+
+**预计效果（模型计算，未实机测量）**：单流（不含对象/布娃娃）：安静野外 29,440+1,288+~600+~3,000 ≈ 34 KB/s（旧 ~82 KB/s，**-58%**）；有敌人/NPC 的城镇或战斗（敌人包每 tick）≈ 58 KB/s（旧 ~82 KB/s，**-29%**）；对象流量大时降幅按占比缩小。3 人 4 流的总 FRP 入/出流量预计按同比例下降（约 0.5–0.85 GB/小时，视场景）。
+**后续可做（未做）**：`CoopObjPacket` 按 `count` 变长（1 个对象 80 B 而非 800 B；需协议变更+接收端支持）；状态包在站立/菜单时按量化比较去重（位置/朝向/速度阈值，带心跳；风险高于本轮，未做）；`CoopFaunaPacket`（696 B，~5/s）仅在集合变化时发；FRP 层改用更轻的传输或关闭该代理的加密/压缩（属服务器配置，本次未动）。
+
+**验证**：`net_budget.h` 断言加入 `tests/test_coop_contact.inc`（`PASS net budget: enemy packet / event ack / AS tree send pacing`）；`build_coop.sh` exit 0；17 个循环 UDP 模式全 PASS；crate PASS。exe SHA-256 `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`；已安装到 Co-op 目录、提交并推送。**未实机**：需下一次 3 人联机后在 FRP 仪表盘对比 `todayTrafficIn/Out` 与日志 `state packets sent`。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -1,6 +1,13 @@
 # SavageWind-Coop 修复工作摘要
 
-## 2026-12-19 00:45 · NPC 状态机加固 + 磁力对象归属（最新，离线验证）
+## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE，最新）
+- 用户：FRP 上行流量消耗非常大，检查数据包能否优化；若联机导致则优化。
+- 证据（FRP 仪表盘 API，39.108.93.52:7500）：UDP 代理 `塞尔达`（remote 10010，本机 ini `coop_host=39.108.93.52 coop_port=10010`）当日 `todayTrafficIn 543,446,572 B`、`todayTrafficOut 650,871,968 B`（合计 1.19 GB；占全服当日入流量 98.0%、出流量 57.4%）→ 确证联机是主因（§69）。
+- 改动（协议 128 / 线布局不变）：新增 `runtime/coop/net_budget.h`；`coop_net.c`：①空敌人包（1280+8 B）从 20Hz 改为 1s 心跳 + `hour` 变化/刚变空即时发；②事件纯 ACK 包（1024+8 B）从 2s 窗口内每 50ms 改为首个下一 tick + 每 500ms（40→≤5 包/窗口），有未确认事件仍每 tick；③AS 树包（288+8 B）从每 tick 改为变化时发 + 500ms 心跳（ASFLUSH 保留）。
+- 预计单流：安静 82→34 KB/s（-58%），有敌人/NPC 82→58 KB/s（-29%），对象多时降幅按占比缩小；未实机。
+- 测试：`PASS net budget: enemy packet / event ack / AS tree send pacing`；build exit 0、17 模式 + crate PASS；exe `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`；已安装/提交/推送。
+
+## 2026-12-19 00:45 · NPC 状态机加固 + 磁力对象归属（离线验证）
 - 用户：NPC 仍原地踏步 + 磁力物体抽搐；`实机验证困难，先把能做的和能检查的都做到完美，别凭主观臆断`。
 - NPC 当前日志实据：22 分钟 262 次 follows / 253 次 own AI；Zora126 34/33；Zora028/029 在 16 槽边界重 tracked 42/34；30 个 unique NPC。详见 `docs/contact-decisions.md §67/§68`。
 - 改动：NPC TTL 1→3 s；发送上限 10→16 + 三档优先级 + host 长表补 NPC；选表 5 m 迟滞；跟随平滑帧率无关；跟随每帧写 `npc_put`（去掉按 shown 的 skip）；`npcpos` 加 `shown/ai/body/remote`。

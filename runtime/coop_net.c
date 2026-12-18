@@ -37,6 +37,7 @@ typedef int CoopSocket;
 #include <math.h>
 
 #include "coop_net.h"
+#include "coop/net_budget.h"
 #include "coop/direct_address.h"
 #include "coop_upnp.h"
 #include "coop_steam.h"
@@ -1111,6 +1112,7 @@ typedef struct {
     uint32_t out_next_id;        // restarts at 1 for every new session of the link
     uint32_t in_last;            // the last event id taken in order from the link
     uint64_t ack_until_ns;       // keep sending event packets (with our ack) until then
+    uint64_t ack_next_ns;        // (NETSAVE) next ack-only event packet may go out (0: on the next tick)
 } WorldLink;
 static WorldLink wl[COOP_MAX_PLAYERS];
 // Reliable events received in order, not yet taken by the game thread (from every link; type's high byte = origin).
@@ -1123,7 +1125,7 @@ static void link_reset(int L) {  // (lock held) a new session of the link: its w
     if (L < 0 || L >= COOP_MAX_PLAYERS) return;
     WorldLink *w = &wl[L];
     w->head = w->queued = 0;
-    w->n = 0, w->out_count = 0, w->out_next_id = 1, w->in_last = 0, w->ack_until_ns = 0;
+    w->n = 0, w->out_count = 0, w->out_next_id = 1, w->in_last = 0, w->ack_until_ns = 0, w->ack_next_ns = 0;
     ol_reset(L);
 }
 // host (lock held): does guest g share the world with us?
@@ -1512,7 +1514,8 @@ static void take_events(int L, const CoopEventPacket *p) {
                     LOG("[coop] player %d's event queue is full: an event of player %d not passed on (%u so far)\n", g, L,
                         relay_dropped);
     }
-    if (p->count) w->ack_until_ns = plat_now_ns() + 2000000000ull;  // (answer with our ack for a while)
+    if (p->count)  // (answer with our ack for a while; NETSAVE: at once, then every NET_ACK_EVERY_NS, not every 50 ms)
+        w->ack_until_ns = plat_now_ns() + 2000000000ull, w->ack_next_ns = 0;
 }
 
 void coop_net_set_spawn_names(const CoopSpawnName *n, int count) {
@@ -1794,13 +1797,19 @@ static bool local_astree_set;
 // counter sends the state at once (at most once per ~15 ms), not at the next 20 Hz tick. Same datagrams: no protocol
 // change. SAVAGEWIND_COOP_ASFLUSH=0: off.
 static volatile bool astree_urgent;
+static bool astree_changed;  // (NETSAVE) local ASTree differs from what was last sent: send on the next tick
+static uint64_t astree_sent_ns;  // (NETSAVE) when the tree was last sent (heartbeat NET_TREE_HEARTBEAT_NS)
 static bool send_light;  // (net thread) an ASFLUSH send: only the state, the tree and the pose
 void coop_net_set_astree(const CoopAsTree *t) {
     static int flush_on = -1;
     if (flush_on < 0) flush_on = !(getenv("SAVAGEWIND_COOP_ASFLUSH") && getenv("SAVAGEWIND_COOP_ASFLUSH")[0] == '0');
     pthread_mutex_lock(&lock);
-    if (flush_on && local_astree_set && (memcmp(local_astree.as, t->as, sizeof t->as) || memcmp(local_astree.seq, t->seq, sizeof t->seq)))
-        astree_urgent = true;
+    bool changed = !local_astree_set || memcmp(local_astree.as, t->as, sizeof t->as) ||
+                   memcmp(local_astree.seq, t->seq, sizeof t->seq);
+    if (changed) {
+        astree_changed = true;  // (NETSAVE: was sent every 50 ms tick even when nothing changed)
+        if (flush_on && local_astree_set) astree_urgent = true;
+    }
     local_astree = *t;
     local_astree_set = true;
     pthread_mutex_unlock(&lock);
@@ -4252,6 +4261,22 @@ static void handle_datagram(const unsigned char *wire, int n, struct sockaddr_in
     }
 }
 
+// (NETSAVE, 2026-12-19) Per-destination pacing of the fixed 1280 B enemy packet (coop/net_budget.h): an empty packet
+// used to go out 20 times a second (25.6 KB/s per stream) just to carry the hour field. Live entries keep 20 Hz; an
+// empty packet goes on the change to empty, when the hour changes, and as a 1 s heartbeat.
+static bool ep_due_for(int pid, int count, float hour, uint64_t now) {
+    if (pid < 0 || pid >= COOP_MAX_PLAYERS) return false;
+    static bool have[COOP_MAX_PLAYERS];
+    static int last_count[COOP_MAX_PLAYERS];
+    static float last_hour[COOP_MAX_PLAYERS];
+    static uint64_t last_ns[COOP_MAX_PLAYERS];
+    if (count <= 0 && hour < 0) return false;  // nothing at all to say (as before: only when count or hour >= 0)
+    bool due = net_enemy_due(count, hour, have[pid] ? last_count[pid] : -1, have[pid] ? last_hour[pid] : -2.0f, now,
+                             have[pid] ? last_ns[pid] : 0);
+    if (due) have[pid] = true, last_count[pid] = count, last_hour[pid] = hour, last_ns[pid] = now;
+    return due;
+}
+
 static void send_local(uint32_t *seq) {
     pthread_mutex_lock(&lock);
     CoopPacket p = {0};
@@ -4358,7 +4383,8 @@ static void send_local(uint32_t *seq) {
         vp.session = local_session; vp.echo = peer_session;
         vp.count = (uint8_t)(w->out_count < EVENTS_PER_PACKET ? w->out_count : EVENTS_PER_PACKET);
         memcpy(vp.e, w->out, sizeof *vp.e * vp.count);
-        send_events = peer_session && (vp.count || now_ns < w->ack_until_ns);
+        send_events = peer_session && net_event_due(vp.count, now_ns < w->ack_until_ns, now_ns, w->ack_next_ns);
+        if (send_events && !vp.count) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only packet this tick)
     }
     // (59) objects: a guest sends its own; the host sends each world guest its merged view (build_objects_for), in
     // up to two datagrams
@@ -4382,6 +4408,9 @@ static void send_local(uint32_t *seq) {
     ap.session = local_session; ap.echo = peer_session;
     ap.t = local_astree;
     bool send_astree = local_astree_set && peer_session && coop_astree_ok(&ap.t);
+    // (NETSAVE, 2026-12-19) Send the AS tree when it changed or as a 500 ms keep-alive, not every 50 ms tick
+    // (changed trees are also flushed at once by ASFLUSH above). Saves 296 B x 20/s per stream when idle.
+    bool want_tree = send_astree && net_tree_due(astree_changed, now_ns, astree_sent_ns);
     CoopPosePacket rp = {0};
     rp.magic = COOP_POSE_MAGIC; rp.version = COOP_VERSION; rp.seq = *seq;
     rp.session = local_session; rp.echo = peer_session;
@@ -4436,7 +4465,8 @@ static void send_local(uint32_t *seq) {
             x->v.session = local_session; x->v.echo = x->echo;
             x->v.count = (uint8_t)(w->out_count < EVENTS_PER_PACKET ? w->out_count : EVENTS_PER_PACKET);
             memcpy(x->v.e, w->out, sizeof *x->v.e * x->v.count);
-            x->events = x->v.count || now_ns < w->ack_until_ns;
+            x->events = net_event_due(x->v.count, now_ns < w->ack_until_ns, now_ns, w->ack_next_ns);
+            if (x->events && !x->v.count) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only)
             CoopObject all[2 * COOP_OBJ_MAX];  // (59) its objects: ours and the other guests', merged
             int n = build_objects_for(g, all, 2 * COOP_OBJ_MAX, now_ns);
             for (int k = 0; k < 2; k++) {
@@ -4449,22 +4479,23 @@ static void send_local(uint32_t *seq) {
         }
     }
     pthread_mutex_unlock(&lock);
-    bool state_sent = false;
+    bool state_sent = false, tree_sent_any = false;
     for (int i = 0; i < extras; i++) {
         CoopPacket q = p;
         q.echo = extra[i].echo, q.your_id = extra[i].pid, q.role = extra[i].world ? COOP_ROLE_WORLD : 0, q.players = players;
         if (coop_sendto(sock, &q, (int)sizeof q, &extra[i].to) == (int)sizeof q) state_sent = true;
         if (send_light) goto extra_light;
-        if (extra[i].e.count || ep.hour >= 0) coop_sendto(sock, &extra[i].e, (int)sizeof extra[i].e, &extra[i].to);
+        if (ep_due_for(extra[i].pid, extra[i].e.count, extra[i].e.hour, now_ns))  // (NETSAVE)
+            coop_sendto(sock, &extra[i].e, (int)sizeof extra[i].e, &extra[i].to);
         if (extra[i].events) coop_sendto(sock, &extra[i].v, (int)sizeof extra[i].v, &extra[i].to);
         if (extra[i].fauna) coop_sendto(sock, &extra[i].f, (int)sizeof extra[i].f, &extra[i].to);
         for (int k = 0; k < 2 && extra[i].world; k++)
             if (extra[i].o[k].count) coop_sendto(sock, &extra[i].o[k], (int)sizeof extra[i].o[k], &extra[i].to);
     extra_light:
-        if (tree_ok) {
+        if (want_tree) {  // (NETSAVE: changed or heartbeat, not every tick)
             CoopAsTreePacket qa = ap;
             qa.echo = extra[i].echo;
-            coop_sendto(sock, &qa, (int)sizeof qa, &extra[i].to);
+            if (coop_sendto(sock, &qa, (int)sizeof qa, &extra[i].to) == (int)sizeof qa) tree_sent_any = true;
         }
         if (pose_ok) {
             CoopPosePacket qr = rp;
@@ -4490,14 +4521,22 @@ static void send_local(uint32_t *seq) {
             LOG("[coop] blood moon: host sent bloody day %s\n", p.moon_day == COOP_MOON_DAY_ON ? "on" : "off");
         sent_weather = p.weather, sent_moon_day = p.moon_day;
     }
-    if (send && world && (ep.count || ep.hour >= 0) && !send_light) coop_sendto(sock, &ep, (int)sizeof ep, &to);
+    if (send && world && !send_light && ep_due_for(host_mode ? partner_pid : 0, ep.count, ep.hour, now_ns))
+        coop_sendto(sock, &ep, (int)sizeof ep, &to);  // (NETSAVE: live 20 Hz, empty 1 Hz / hour change)
     if (send && world && send_events && !send_light) coop_sendto(sock, &vp, (int)sizeof vp, &to);
     for (int k = 0; k < 2; k++)
         if (send && world && op[k].count && !send_light) coop_sendto(sock, &op[k], (int)sizeof op[k], &to);
-    if (send && send_astree) coop_sendto(sock, &ap, (int)sizeof ap, &to);
+    if (send && want_tree && coop_sendto(sock, &ap, (int)sizeof ap, &to) == (int)sizeof ap) tree_sent_any = true;
     if (send && send_pose) coop_sendto(sock, &rp, (int)sizeof rp, &to);
     if (send && world && eq.count && peer_session && !send_light) coop_sendto(sock, &eq, (int)sizeof eq, &to);
     if (send && world && send_fauna && !send_light) coop_sendto(sock, &fp, (int)sizeof fp, &to);
+    if (tree_sent_any) {  // (NETSAVE) clear the changed mark only if no newer tree arrived; keep the heartbeat clock
+        pthread_mutex_lock(&lock);
+        if (!memcmp(ap.t.as, local_astree.as, sizeof ap.t.as) && !memcmp(ap.t.seq, local_astree.seq, sizeof ap.t.seq))
+            astree_changed = false;
+        astree_sent_ns = now_ns;
+        pthread_mutex_unlock(&lock);
+    }
 }
 
 // The environment's config (the launchers and test scripts): SAVAGEWIND_COOP_PORT / _PEER / _CODE / _NAME.

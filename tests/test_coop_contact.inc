@@ -353,6 +353,7 @@ static void test_travel_guard(void) {
 #include "coop/social_visual.inc"
 #include "coop/oct_motion.inc"
 #include "coop/sync_policy.h"
+#include "coop/net_budget.h"
 #include "coop/pose_motion.h"
 static int contact_main(void) {
     uint64_t pin=0;
@@ -502,6 +503,21 @@ static int contact_main(void) {
     assert(!obj_moving_claim_ok(true, true, false));       // remote moving + no local interaction: no passive steal
     assert(obj_moving_claim_ok(true, true, true));         // our own active interaction may claim a moving body
     puts("PASS object ownership: active re-assert and no passive claim of a moving remote body");
+    // (NETSAVE, 2026-12-19: send pacing helpers used by coop_net.c send_local; see coop/net_budget.h)
+    assert(net_enemy_due(0, 12.0f, -1, -2.0f, 1000, 0));                     // first packet always
+    assert(!net_enemy_due(0, 12.0f, 0, 12.0f, 1000000, 1000));               // empty, same hour: skip (was 20 Hz)
+    assert(net_enemy_due(0, 12.0f, 0, 12.0f, 1000 + NET_ENEMY_HEARTBEAT_NS, 1000));  // 1 s heartbeat
+    assert(net_enemy_due(0, 13.0f, 0, 12.0f, 1000000, 1000));                // hour changed: send at once
+    assert(net_enemy_due(3, 12.0f, 0, 12.0f, 1000000, 1000));                // live entries: every tick
+    assert(net_enemy_due(0, 12.0f, 3, 12.0f, 1000000, 1000));                // just emptied: send at once
+    assert(net_event_due(1, false, 0, 0));                                   // pending events
+    assert(net_event_due(0, true, 500, 500));                                // ack window, due
+    assert(!net_event_due(0, true, 499, 500));                               // ack window, too early (was every 50 ms)
+    assert(!net_event_due(0, false, 500, 0));                                // no window: nothing to send
+    assert(net_tree_due(true, 0, 0));                                        // changed: send now
+    assert(!net_tree_due(false, 1000000, 1000));                             // unchanged: skip (ASFLUSH sends changes)
+    assert(net_tree_due(false, 1000 + NET_TREE_HEARTBEAT_NS, 1000));         // 500 ms heartbeat
+    puts("PASS net budget: enemy packet / event ack / AS tree send pacing");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

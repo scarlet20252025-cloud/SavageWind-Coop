@@ -3,7 +3,7 @@
 ## 2026-12-18 23:47 · 当前最新状态（先读本节）
 
 - **分支/HEAD**：`codex/coop-contact`；`git log --oneline -5` 已含 `1b47839`（RECONALL 测试保护）、`d1d2e01`（RECONALL）、`3503682`（VAHWATER/BEASTLATE）、`669d5e7`（RESPAWN-SAVE）、`d988675`（LYNELROAR）；本轮追加 VAHICE/VAHWATER2/STASISCLAIM/STASISPRIO。已推送 origin/main 与 origin/codex/coop-contact。
-- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`（0.6.9.1，protocol 128；= 23:45 VAHICE + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND），已热替换到本机 Co-op 目录；运行中的进程（23:58 PID 33380 为 `5be788a0…`）需退出重开才生效。23:57:48 旧进程 32716 曾 0xC0000409 崩溃（§66 / LEAD-16）。NPC 原地踏步直接机理待 NPCDIAG 采样；双持有 Magnesis 已知无解（LEAD-17）。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`（0.6.9.1，protocol 128；= 23:45 VAHICE + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND + 04:03 NETSAVE 数据包发送节奏），已热替换到本机 Co-op 目录并同步启动器；运行中的进程需退出重开才生效。23:57:48 旧进程 32716 曾 0xC0000409 崩溃（§66 / LEAD-16）。NPC 原地踏步直接机理待 NPCDIAG 采样；双持有 Magnesis 已知无解（LEAD-17）；NETSAVE 节省幅度待 FRP 仪表盘对比（§69 / LEAD-18）。
 - **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（已同步 exe、manifest、文档、`01-先看这里.txt`）。
 - **本轮修复摘要**：VAHICE（神兽 `MainFieldDungeon/RemainsWater` 内 Cryonis 同区判定改为与对象同步一致）、VAHWATER2（`DgnObj_IbutsuWater` 跳过前缀收窄为静态水体部件，恢复 PulleyLift 共享并列为平静机关；补跳过 RemainsTerminalBody/DungeonEntrance）、STASISCLAIM（对方活跃 STASIS/CARRIED 认领优先于本机被动所有权）、STASISPRIO（stasis/carried 对象发送优先级最高）。详见 `docs/contact-decisions.md §61–§65`。
 - **已验证（自动化）**：`Co-op/build_coop.sh` exit 0（无 warning/error）；`tests/test_coop_net.c` 17 模式全 PASS；`tests/test_coop_crate.c` PASS。

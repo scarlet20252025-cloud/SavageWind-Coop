@@ -1,5 +1,11 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE，§69，仅离线验证）
+- FRP 仪表盘（39.108.93.52:7500）证据：UDP 代理 `塞尔达`（remote 10010）`todayTrafficIn 543,446,572 B / todayTrafficOut 650,871,968 B`（合计 1.19 GB；占全服当日入流量 98%、出流量 57%）——联机流量是 FRP 消耗主因。
+- 修改（线协议 128 不变）：`runtime/coop/net_budget.h` 新增；`coop_net.c`：空敌人包 20Hz→1s 心跳/`hour` 变化/刚变空，事件纯 ACK 20Hz→首包即时+每 500ms（2s 窗口内 40→≤5 包），AS 树包每 tick→变化时发+500ms 心跳（ASFLUSH 保留）；host 对每个 guest 分别计状态。
+- 预计单流安静场景 82→34 KB/s（-58%）、有敌人/NPC 场景 82→58 KB/s（-29%），未实机。
+- 测试：新增 `PASS net budget: enemy packet / event ack / AS tree send pacing`；build exit 0、17 模式+crate PASS；exe `cc5a0789…`；已安装/提交/推送。
+
 ## 2026-12-19 00:45 · NPC 同步状态机加固 + 磁力持有归属（§67/§68，仅离线验证）
 - 用户报 NPC 原地踏步 + 磁力物体抽搐，要求先做能离线做完/检查的严谨修正（实机困难）。
 - NPC：`NPC_MAX_AGE` 1→3 s（对齐 `LYNELHOLD`）；`NPC_SEND_MAX` 10→16 且按“本机在跑 > host 指派的 guest 归属 > 其余”优先发；`npc_scan` 选表 5 m 迟滞（治 Zora028/029 重 tracked 42/34 次）；跟随平滑改帧率无关 `npc_follow_step(dt)`；去掉 `same` 跳过 `npc_put`；`npcpos` 加 `shown/ai/body/remote p/as/age`。
