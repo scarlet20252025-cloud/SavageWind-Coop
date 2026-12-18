@@ -48,3 +48,21 @@ clang -O1 -Iruntime tests\test_coop_crate.c -o build\test_coop_crate.exe && buil
 - 更接近真实双机的本机方案：两个独立游戏进程、各自独立的 `Co-op\play`（`SAVAGEWIND_DATA_ROOT` 指向不同副本）与不同
   UDP 端口，通过 `127.0.0.1` 连接；仍共享 GPU 与公网，只用于验证存档/进程隔离和协议，不验证真实网络质量。
 - 网络层已有合成测试（`tests/test_coop_net.c` 的 `sim` 模式会注入 delay/loss/reordering）可覆盖部分丢包场景。
+
+## 日志采集协议（保证崩溃/同步问题可继续排查）
+仅“玩游戏”不会自动把资料交给我，很多证据在下次启动时会被轮换/覆盖（启动器会把当前 `savagewind.log` 移成 `savagewind.prev.log`，旧的再启动会丢）。每次出现异常或结束一次联机后，**立即**执行：
+```
+powershell -ExecutionPolicy Bypass -File tools\collect_coop_logs.ps1
+```
+默认复制到 `E:\肥鱼不乐园\botw-coop-research\collected-logs\<时间戳>\`（`savagewind.log`、`savagewind.prev.log`、`exit.log`、`direrr.log`、`stdout.log`、`manifest.json`、`gamelib.id`、`exe-sha256.txt`）。然后把该目录（或压缩包）发我。
+- **主机和客机都要采集**：同一时间点的双方日志才能对照“谁看到什么”；只给一端通常无法证明跨端不同步。
+- 当前构建已按固定文本打印多数事件（`[coop]` 开头）。如果日志里缺视角/动作细节，可让一端加环境变量做诊断 A/B（通过系统环境变量或先 cmd 里 set 再启动启动器）：
+  - `SAVAGEWIND_COOP_OWNERHOLD=0`：关闭 owner 3s 新鲜度/handoff 冷却（对比 Lynel 抖动）；
+  - `SAVAGEWIND_COOP_DIEWAKE=0`：关闭 DIEWAKE 接管保护；
+  - `SAVAGEWIND_COOP_HAIRTEX=0`：关闭模组 look 头发/装甲纹理重绑定（Linkle 崩溃 A/B）；
+  - `SAVAGEWIND_COOP_HAIR=0`：不创建头发 puppet（定位是否头发/布料）；
+  - `SAVAGEWIND_COOP_BMODREUSE=1`：开启 bmod 节点池复用（HLE 堆压力 A/B）；
+  - `SAVAGEWIND_COOP_RUPEE_SHARE=1`：仅诊断用的旧钱包捷径（正常应保持关闭）。
+- 崩溃后**不要先重启**再采集：先跑采集脚本；`savagewind.log` 下一次启动会被移动/覆盖。若游戏已崩溃，`exit.log` 的最新退出码也在里面。
+- 每次联机前确认双方 `Co-op\savagewind.exe` 的 SHA-256 一致（采集包会带 `exe-sha256.txt`），且 `manifest.json` 为 0.6.8 / protocol 127。
+- 另可先运行 `python tools\analyze_coop_log.py "<采集目录>\savagewind.log"` 获得分类摘要；但原始日志仍请一起提供。
