@@ -335,6 +335,14 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **#1638**：原版“箱子/地面快速交换武器时把刚丢的捡回/没拿到新武器”的 bug 在 Recomp nightly 202612131650 修复（按下到拾取期间只认选中的武器）；本 fork 基础 runtime 是 0.7.1-beta.1，尚无该 nightly 补丁，可能与“物品拾取不同步/箱子交换”相关，需评估移植（不能直接改 co-op drops 了事）。记录为 LEAD-14。
 - **#1054/#1011**：Stasis+ 冻结 boulder 的 `exception c0000005` 与本 fork STASISLAUNCH/时停飞行器问题同域，提示高 FPS/物理/刚体在大位移时仍需实机验证；#1158 堆损坏、#640 长局崩溃/内存泄漏多已在 0.7.0/0.7.1-beta.1 修复，本 fork 若长局仍崩需先排除 co-op 自身 HLE 泄漏（LEAD-01）。
 - 构建 exit 0，17 网络模式 + crate 单测通过；exe SHA-256 6d0156abc54d4100820bc636bee12b6138b3cf40c01c2df4e851538e534749a2（0.6.9.1，protocol 128），已装本机；未实机验证。
+## 61 Lynel 卡 RoarLoop 约 40 秒（LYNELROAR，2026-12-18 22:08）
+
+**证据**（本机 `Co-op\play\savagewind.log`，21:54 启动的 0.6.9.1 会话）：
+- 5465 行 `Enemy_Lynel_Senior 1288562591: this side runs it now (AI on), our hit replayed` + `taken over after our hit: replayed as kind 15 power 31`；
+- 5469/5471 `wake: still RoarLoop, hit replayed again (1)/(2)`，5481 `wake: still asleep (AS RoarLoop) after 2 extra hits`；
+- 之后约 40 秒（`vk t=337.9` → `378.2`）该 Lynel 一直停在 RoarLoop，本地玩家可继续伤害；5973 行 `follows the other side (AI off; its own AS was RoarLoop)`，5975 行主机 `Damage` 才让它恢复动作。
+**原因假设/引擎逻辑**：接管发生在镜像播放 `RoarLoop` 时；本地 AI 的 action 等待自己的 AS 结束/触发，而 `stuck_check` 只覆盖 `Attack/HipDrop/Turn/Throw/PullOut/Catch/SmallDamage` 单次动作，不含 `Roar*`，`wake_check` 又把 RoarLoop 当“非战斗”重放两次 hit 后放弃，导致本地 AI 在 RoarLoop 里空转直到换主/被主机打。
+**修改**：`runtime/coop/enemies.inc::stuck_oneshot()` 加入 `strstr(as,"Roar")`，使接管后 3 秒仍停在 Roar* 时走既有恢复序列（给回 own_as → stop_anim → enemy_kick）。构建 exit 0，17 网络模式 + crate 单测 ALL_OK，exe SHA-256 3f4e6105a90323d6916e86d5562ec189402218b4d9fbaedd657ed4c586631974，已热替换（运行中的旧进程需退出重开）。未实机验证；若仍卡，检查 `stuck in RoarLoop ... its own AS given back / the slot stopped / hit` 日志。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

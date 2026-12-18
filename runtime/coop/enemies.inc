@@ -2982,7 +2982,11 @@ static void enemy_wake_check(Cpu *c, struct Enemy *e, uint64_t now) {
 static int stuckwake_c = -1;
 static bool stuck_oneshot(const char *as) {
     return strstr(as, "Attack") || strstr(as, "HipDrop") || strstr(as, "Turn") || strstr(as, "Throw") ||
-           strstr(as, "PullOut") || !strcmp(as, "Catch") || !strcmp(as, "SmallDamage");
+           strstr(as, "PullOut") || !strcmp(as, "Catch") || !strcmp(as, "SmallDamage") ||
+           // (LYNELROAR, 2026-12-18 log: Enemy_Lynel_Senior 1288562591 taken over while showing the host's RoarLoop
+           // stayed in RoarLoop for ~40 s, ignoring two replayed hits, until the other side hit it) A stale Roar
+           // loop from the mirror can keep the AI's action waiting forever; let stuck_check restore/stop/kick it too.
+           strstr(as, "Roar");
 }
 static void enemy_stuck_start(Cpu *c, struct Enemy *e, uint64_t now) {
     char cur[64];
