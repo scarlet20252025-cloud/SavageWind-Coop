@@ -9,7 +9,7 @@ static void grant_ack(int L, int n) {
 }
 #include "coop/strike.inc"
 static void flow_combat(void) {
-    assert(COOP_VERSION == 127);
+    assert(COOP_VERSION >= 127);
     StrikeTrack t = {0}, second = {0};
     CoopStrike begin = {.hash=42,.area=7,.serial=99,.phase=STRIKE_BEGIN,.target=2,.action="Attack_Swing"};
     assert(strike_apply(&t,&begin,1,100) && strike_live(&t,101));

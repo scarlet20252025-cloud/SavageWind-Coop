@@ -10,6 +10,8 @@
 
 #include "coop_net.h"
 
+#include "../runtime/coop/strike.inc"
+
 #define RT_ON_RESET(fn) static void fn(void)
 #define LOG(...) ((void)0)
 
@@ -75,7 +77,13 @@ struct Enemy {
     int32_t last;
     char name[48];
     bool mine, following;
+    int8_t owner_pid;
+    uint64_t beam_launch_ns, beam_end_ns;
+    StrikeTrack strike;
+    bool spawned, guest_runs;
 };
+static int world_ev_origin;
+bool coop_net_is_host(void) { return true; }
 static struct Enemy enemies[16];
 static int enemy_count;
 
@@ -171,6 +179,8 @@ static uint64_t spawn_mtx_now(Cpu *c, const char *name, const float mtx[12]) {
 }
 
 #include "../runtime/coop/beam_watch.inc"
+static bool local_paused(void) { return false; }
+static bool reload_guard(void) { return false; }
 #include "../runtime/coop/beams.inc"
 
 // ---- Synthetic process ring helpers
@@ -458,6 +468,56 @@ static void test_beams_reset(void) {
     printf("PASS test_beams_reset\n");
 }
 
+// Test 7: 5 follower Guardians with separate GuardianBeamCannon parts (10 actors, exceeding the old cap of 6) all
+// enroll in copysrc[], freeze their cannons with ENEMY_SKIP_AI, and silence their local targeting effects.
+static void test_many_follower_guardians_freeze_all(void) {
+    reset_world();
+    Cpu cpu = {0};
+    uint64_t cannons[5], acts[5];
+    for (int i = 0; i < 5; i++) {
+        float x = 20.0f + (float)i * 20.0f;
+        uint64_t body = add_actor("Enemy_Guardian_C", x, 0.0f, 0.0f, NULL);
+        cannons[i] = add_actor("GuardianBeamCannon", x + 0.5f, 1.5f, 0.0f, NULL);
+        acts[i] = add_aim_action(cannons[i], true, true);
+        enemies[i] = (struct Enemy){
+            .actor = body, .hash = (uint32_t)(7001 + i), .last = 1500, .mine = false, .following = true};
+        strcpy(enemies[i].name, "Enemy_Guardian_C");
+    }
+    enemy_count = 5;
+
+    beams_frame(&cpu);
+    for (int i = 0; i < 5; i++) {
+        assert((LD8(cannons[i] + ENEMY_FLAGS) & ENEMY_SKIP_AI) != 0);
+        assert(LD64(acts[i] + AIMB_LASER_H) == 0 && LD64(acts[i] + AIMB_TARGET_H) == 0);
+    }
+    assert(fx_kills == 10);
+    printf("PASS test_many_follower_guardians_freeze_all\n");
+}
+
+// Test 8: 5 owned Guardians with separate GuardianBeamCannon parts (10 actors, exceeding the old cap of 6) all enroll
+// in aimsrc[], send COOP_BEAM_AIM, and stay protected by beam_guardian_aiming() / GUARDLOCK.
+static void test_many_owner_guardians_aim_all(void) {
+    reset_world();
+    Cpu cpu = {0};
+    for (int i = 0; i < 5; i++) {
+        float x = 20.0f + (float)i * 20.0f;
+        uint64_t body = add_actor("Enemy_Guardian_C", x, 0.0f, 0.0f, NULL);
+        uint64_t cannon = add_actor("GuardianBeamCannon", x + 0.5f, 1.5f, 0.0f, NULL);
+        add_aim_action(cannon, true, true);
+        enemies[i] = (struct Enemy){
+            .actor = body, .hash = (uint32_t)(8001 + i), .last = 1500, .mine = true, .following = false};
+        strcpy(enemies[i].name, "Enemy_Guardian_C");
+    }
+    enemy_count = 5;
+
+    beams_frame(&cpu);
+    assert(sent_ev_count == 5);
+    for (int i = 0; i < 5; i++) {
+        assert(beam_guardian_aiming((uint32_t)(8001 + i)));
+    }
+    printf("PASS test_many_owner_guardians_aim_all\n");
+}
+
 int main(void) {
     test_owner_aim_grace();
     test_follower_aim_grace();
@@ -465,6 +525,8 @@ int main(void) {
     test_copysrc_nearby_owner_not_silenced();
     test_turret_thaw_on_rav0_and_leave_world();
     test_beams_reset();
+    test_many_follower_guardians_freeze_all();
+    test_many_owner_guardians_aim_all();
     printf("PASS all Guardian sync tests\n");
     return 0;
 }
