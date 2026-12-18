@@ -1,5 +1,15 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
+## 2026-12-18 08:42 · 当前最新状态（先读本节）
+
+- **分支**：`codex/coop-contact`，代码提交 `d74f965`（ACKRESET），文档提交在 `1affd74` + 本次整理提交；`origin/main` 与 `origin/codex/coop-contact` 均已同步。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `05322ea020fb03a69958ee7c88cbb45eb1db812c5524ab977fc35893584ac485`（0.6.8，protocol 127）。已安装到本机 `E:\Games\The Legend of Zelda Breath of the Wild v0.7.0\Co-op`（保留 `play`/`local`/根目录 `mods`，旧文件备份在 `Co-op.bak-files-20261218`）。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.8-合并版.zip`（含 `savagewind.exe`、`SavageWind-Coop-0.6.8.zip`、`manifest.json`、`01-先看这里.txt`、`LOCAL-COOP-TEST.md`、`analyze_coop_log.py`、`USER-FEEDBACK.md`、`contact-decisions.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`）。朋友更新时必须用同一构建，保留各自 `play`/`local`。
+- **已验证（自动化）**：`Co-op/build_coop.sh` exit 0；`tests/test_coop_net.c` 17 模式（contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync）；`tests/test_coop_crate.c` 通过。命令见 `docs/LOCAL-COOP-TEST.md`。
+- **尚未验证（必须实机）**：所有近期修复都只有代码审查/合成测试证据，**没有用当前构建完成真实 2–4 人联机回归**。优先按 `docs/USER-FEEDBACK.md` 的 #1–#5 实测：Lynel 过场/owner 抖动/原地跑步与崩溃；4 人 Magnesis/对象可见性；怪物/动物（fauna/wildlife/horse）；TBox 打爆→卢比落地→对方拾取；换房/重读后的 SESSIONKILLS/RECON；Linkle 卓拉服崩溃（capstone 指向 HLE `operator new(0x18)` 未判空，LOOKSCRASH2 仅收窄纹理绑定未验证）；读档 0xC0000409 崩溃仍缺新日志。
+- **排查与提交规范**：先读 `docs/contact-decisions.md`（§50–§56 为最近修复），改前看 `docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`；每项改动构建、跑 17 模式 + crate 单测、安装、更新文档、提交推送、同步交付包；不清楚的根因必须保留为“假设/待验证”，不要凭直觉宣称修复。日志用 `python tools/analyze_coop_log.py "E:\Games\...\Co-op\play\savagewind.log"` 汇总。
+
+
 ## 2026-12-17 · Contact Battle 接手入口
 
 当前工作线为 origin/codex/coop-contact，已推送的程序基线为 f615e83；本地另含 NPCMULTI 修复提交 c1f20a6（2026-12-17，未推送，见 [技术决策 §08](docs/contact-decisions.md)），构建 exe SHA-256 `9f8d8888…`。先执行 git status -sb 和 git log --first-parent -12 --oneline 检查后续变化。下方 build 16 和旧分支状态仅供追溯。
