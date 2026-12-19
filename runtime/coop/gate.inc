@@ -1139,6 +1139,13 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         reward_route()->chest = w.hashid && strstr(w.flag, "_TBox_");
         reward_route()->map = w.hashid != 0;
         if (!strncmp(w.flag, "Clear_Dungeon", 13)) snprintf(reward_route()->shrine, sizeof reward_route()->shrine, "%.15s", w.flag + 6);
+        // (ORBNAME, GitHub #31 2026-12-18, upstream v0.6.9.2 adapted to our per-origin route: the partner got one orb too
+        // many after Kakariko's shrine) The orb can come with CompleteTreasure_DungeonNNN, before Clear_DungeonNNN: the
+        // shrine's name is taken from that flag too, or the orb was counted as another shrine's and given on top of our
+        // own. SAVAGEWIND_COOP_ORBNAME=0: off.
+        static int orbname_c = -1;
+        if (!strncmp(w.flag, "CompleteTreasure_Dungeon", 24) && env_on("SAVAGEWIND_COOP_ORBNAME", &orbname_c))
+            snprintf(reward_route()->shrine, sizeof reward_route()->shrine, "%.15s", w.flag + 17);
         if (!gdt_set_bool(c, w.flag, true) && gdt_get_bool(w.flag) != 1) {
             reward_route()->taken = false;
             if (!world_pend_replay) world_pend_add_ex(&w, plat_now_ns(), false);

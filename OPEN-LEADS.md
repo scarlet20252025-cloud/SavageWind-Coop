@@ -142,13 +142,27 @@
 - **复现/采样**：任一端重启加环境变量 `SAVAGEWIND_COOP_NPCLOG=1`，或开发模式控制台 `coop npc`；抓 `savagewind.log` 后 grep `npcpos`/`npc ` 与 `magnesis:`/`held by our Magnesis`/`held by the other player's Magnesis`。三方日志分别采集（`tools\collect_coop_logs.ps1`）。
 - **提交/构建**：exe `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`，17 模式 + crate PASS。
 
-## LEAD-18 · FRP 流量 / 数据包发送节奏（NETSAVE，2026-12-19 04:03，离线已优化，待实机对照）
-- **状态**：待实机对照（§69）。
-- **证据**：FRP 仪表盘 `http://39.108.93.52:7500`（admin，frps 0.71.1）03:53 查询：UDP 代理 `塞尔达`（本机 ini `coop_host=39.108.93.52, coop_port=10010, coop_mode=2`）`todayTrafficIn=543,446,572 B`、`todayTrafficOut=650,871,968 B`（合计 1.19 GB）；全服当日入流量 554,784,048 B 中占 98.0%，出流量 1,133,025,230 B 中占 57.4%（第二 game-website 480 MB）。
-- **已改**：`runtime/coop/net_budget.h`（`net_enemy_due` / `net_event_due` / `net_tree_due`，测试见 `test_coop_contact.inc`）；`runtime/coop_net.c` send_local：空敌人包 1 s 心跳/hour 变化/刚变空；事件纯 ACK 每 500 ms（首包下一 tick 即时；2 s 窗口不变）；AS 树包变化时发 + 500 ms 心跳（ASFLUSH 保留）。线协议仍 128、线布局未变。
-- **预计**：单流安静野外 ~82→34 KB/s（-58%），有敌人/NPC ~82→58 KB/s（-29%）；对象流量另计。带外验证：下一局后对比 FRP 仪表盘 `todayTrafficIn/Out` 与日志 `state packets sent` 频率。
-- **未做**：对象包按 count 变长（要改协议）、状态包空闲去重（需量化比较）、Fauna 改变化触发、FRP 传输/压缩配置；未实机。
-- **exe/提交**：`cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`，17 模式 + crate PASS。
+## LEAD-18 · FRP 流量 / 数据包发送节奏（NETSAVE/NETSAVE2，2026-12-19 12:55，离线已优化，待实机对照）
+- **状态**：待实机对照（§69 + §70.3）。
+- **证据**：FRP 仪表盘（frps 0.71.1）03:53 查询：联机 UDP 代理 `todayTrafficIn=543,446,572 B`、`todayTrafficOut=650,871,968 B`（合计 1.19 GB，日累计；全服当日入流量 554,784,048 B 中占 98.0%，出流量 1,133,025,230 B 中占 57.4%，第二大出流量为网站代理约 480 MB）。**计数为日累计、非 session 隔离测量，且 FRP 进程 04:02 重启过，不能精确折算单局 GB/小时。**
+- **已改（NETSAVE2 最终版）**：`runtime/coop/net_budget.h`（`net_enemy_due`/`net_event_due`/`net_tree_due`，测试见 `test_coop_contact.inc`）；`runtime/coop_net.c`：①空敌人包 1s 心跳/hour 变化/刚变空；②事件纯 ACK 首包下一 tick 即时、其后每 500ms（2s 窗口保留；重传/重复事件包会重置下一 tick 立即 ACK）；③AS 树按**整 `CoopAsTree`** 比较，任何字段变化 20Hz 发，仅 `as[]/seq[]` 变化触发 ASFLUSH urgent，整树不变时 500ms 心跳；发送后按整 payload 相等清 dirty；修 extra guest tree 误依赖主 partner session；新增 `SAVAGEWIND_COOP_NETSAVE=0` 恢复旧 pace（进程内缓存，需重启）。wire/协议 128 未变；状态 20Hz、非空敌人、pending 事件、对象、pose 未降频。
+- **预计（模型，未实测）**：整树不变且无敌人/未确认事件时单流约 34KB/s（旧 ~82KB/s，-58%）；有移动输入/战斗（f/vel/fx 变化使树仍 20Hz）或附近有敌人/NPC 时约 58KB/s（旧 ~82KB/s，-29%）；对象多时降幅更小。旧 `0.5–0.85GB/h` 仅在静止假设下成立，不再当承诺。验证：下一局后用 FRP 仪表盘日计数增量（记录开玩前后/时长/人数/场景）与日志 `state packets sent` 对比；必要时设 `SAVAGEWIND_COOP_NETSAVE=0` A/B。
+- **仍开放的理论边界**：per-pid enemy pacing static 未按 session reset（新 session 最多等 ≤1s 心跳）；due 在发送前推进时钟；tree 任一目的地成功即更新全局 clock/清 dirty，无逐 peer 重传；ACK 时钟在 build 阶段推进但实际发送受门控（最坏多等 ≤500ms）；`NETSAVE=0` 未实跑；未新增 UDP 字节计数/丢包专项测试。
+- **未做**：对象包按 count 变长（要改协议）、状态包空闲量化去重、Fauna 改变化触发、FRP 传输/压缩配置。
+- **exe/提交**：`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（0.6.9.2 / protocol 128）；17 模式 + crate PASS；已安装/推送/交付。
+
+## LEAD-19 · 上游 v0.6.9.2 修复的实机验收与 GuardianPick 注释矛盾（2026-12-19 12:55）
+- **状态**：已合入（源码+离线测试），待实机；中高优先级。
+- **背景**：`upstream/main` `7f31bd9`（tag v0.6.9.2，protocol 128）合入 fork；冲突解决见 `docs/contact-decisions.md §70.1`，经验见 §70.2。
+- **待验证**：
+  1. **GUARDIANPICK**：上游函数前注释写 “NOT WORKING YET, so OFF by default (=1: on)”，引用 12-18 Fixed_Moss 试验中目标 `+0xc50` 每次 pick 后 0.4s 内归零、未瞄/射 avatar；但调用点实际默认 on，changelog 称已修复。仅对 `Enemy_Guardian_A*`（Stalker/rooted Fixed）应用，依赖其类 offsets（eye `+0x15a8`、sight timers `+0x18c0/+0x18c4`）；`beam_guardian_aiming` 时不切目标；60m/5m 粘滞/6s hold；`SAVAGEWIND_COOP_GUARDIANPICK=0` 关，`SAVAGEWIND_COOP_GPICKLOG=1` 日志。**不要只信 release 文案**；若实机不瞄/不射，优先复测并考虑关掉或继续修，不能把合成 `beam replicas` PASS 当 AI 已工作。
+  2. **AVAIMPOS**：avatar 感知位置 `+0x430` 是否让 Guardian raycast 正确指向 avatar（`SAVAGEWIND_COOP_AVAIMPOS=0` 回退）。
+  3. **ORBNAME**：神庙同开时灵魂球恰好一份，`CompleteTreasure_DungeonNNN` 早于 `Clear_DungeonNNN` 时归属正确（`SAVAGEWIND_COOP_ORBNAME=0` 回退）；注意 fork 保留 `reward_route()` per-origin。
+  4. **ANIMALNEAR/ROADNEAR/road_retry**：运行时动物复制 45m、商旅人员 90m、删除/spawn 失败 5s 冷却是否止住“删除→重建”循环；`ANIMALNEAR=0`/`ROADNEAR=0` 回退。
+  5. **HORSEMINE/ROADRIDER**：未骑乘不再误发布附近商旅马（`HORSEMINE=0` 回退）；无马骑手不再发（`ROADRIDER=0` 回退；fork `road_sync_name` 已排除 rider，不保证完整恢复上游旧行为）。
+  6. **NETSAVE2**：见 LEAD-18（移动中树维持 20Hz、流量对照、`NETSAVE=0` A/B）。
+- **代码入口**：`runtime/coop/avatar.inc`、`enemies.inc`/`enemies_frame.inc`、`gate.inc`、`roadnpc.inc`、`horse.inc`、`social_visual.inc`、`coop_net.c`、`coop/net_budget.h`。
+- **测试/构建**：见 §70.5；exe SHA-256 `2a20c890…`。
 
 ---
 ### 快速检索

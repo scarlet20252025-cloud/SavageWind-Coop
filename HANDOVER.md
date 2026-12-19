@@ -1,14 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-18 23:47 · 当前最新状态（先读本节）
+## 2026-12-19 12:55 · 当前最新状态（先读本节）
 
-- **分支/HEAD**：`codex/coop-contact`；`git log --oneline -5` 已含 `1b47839`（RECONALL 测试保护）、`d1d2e01`（RECONALL）、`3503682`（VAHWATER/BEASTLATE）、`669d5e7`（RESPAWN-SAVE）、`d988675`（LYNELROAR）；本轮追加 VAHICE/VAHWATER2/STASISCLAIM/STASISPRIO。已推送 origin/main 与 origin/codex/coop-contact。
-- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`（0.6.9.1，protocol 128；= 23:45 VAHICE + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND + 04:03 NETSAVE 数据包发送节奏），已热替换到本机 Co-op 目录并同步启动器；运行中的进程需退出重开才生效。23:57:48 旧进程 32716 曾 0xC0000409 崩溃（§66 / LEAD-16）。NPC 原地踏步直接机理待 NPCDIAG 采样；双持有 Magnesis 已知无解（LEAD-17）；NETSAVE 节省幅度待 FRP 仪表盘对比（§69 / LEAD-18）。
-- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（已同步 exe、manifest、文档、`01-先看这里.txt`）。
-- **本轮修复摘要**：VAHICE（神兽 `MainFieldDungeon/RemainsWater` 内 Cryonis 同区判定改为与对象同步一致）、VAHWATER2（`DgnObj_IbutsuWater` 跳过前缀收窄为静态水体部件，恢复 PulleyLift 共享并列为平静机关；补跳过 RemainsTerminalBody/DungeonEntrance）、STASISCLAIM（对方活跃 STASIS/CARRIED 认领优先于本机被动所有权）、STASISPRIO（stasis/carried 对象发送优先级最高）。详见 `docs/contact-decisions.md §61–§65`。
-- **已验证（自动化）**：`Co-op/build_coop.sh` exit 0（无 warning/error）；`tests/test_coop_net.c` 17 模式全 PASS；`tests/test_coop_crate.c` PASS。
-- **尚未验证（必须实机）**：神兽内 Cryonis 副本能否触发 `BoxWaterCancelIceMaker` 停水/停水车；静止器 3 人跨端发射；PulleyLift 平静机关是否仍抖；以及 §61–§64 的批次。需要退出重开、双方同 SHA 构建（protocol 128）后复测；只给一端日志时无法证明跨端状态。
-- **排查与提交规范**：先读 `docs/contact-decisions.md`（最新 §65）、`docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`；每项改动构建、跑 17 模式 + crate 单测、安装、更新文档、提交推送、同步交付包；不清楚的根因必须保留为“假设/待验证”。日志用 `python tools/analyze_coop_log.py "E:\Games\...\Co-op\play\savagewind.log"` 汇总；异常后先 `collect_coop_logs.ps1`（双端）。
+- **分支/HEAD**：`codex/coop-contact`；本轮把上游 **v0.6.9.2**（`7f31bd9`，tag v0.6.9.2，protocol 128）以 `merge --no-ff` 合入（保留上游作者/Jaumjvrs 血缘），并叠加本 fork 的 NPCMULTI、per-origin 奖励路由、NETSAVE/NETSAVE2；已推送 origin/main 与 origin/codex/coop-contact（合并提交 SHA 见 `git log --first-parent -1`）。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（**0.6.9.2**，protocol 128；= 上游 v0.6.9.2 + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND + 23:45 VAHICE/VAHWATER2 + 04:03 NETSAVE 首版 + 本轮 **NETSAVE2 整树比较/NETSAVE=0 回退**）。已安装到本机 Co-op 目录并同步启动器；**运行中的旧进程需完全退出重开才生效**；朋友也需换 0.6.9.2 同 SHA 构建。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（名称沿用旧目录，内含 0.6.9.2 的 exe/manifest/全包/文档；已同步 `01-先看这里.txt`）。
+- **本轮内容**：
+  1. 上游 v0.6.9.2 经验与修复：AVAIMPOS（avatar `+0x430` 感知位置）、GUARDIANPICK（Guardian_A 改瞄更近玩家，**注释自述未完全工作但默认 on，LEAD-19 待实机**）、ORBNAME（CompleteTreasure 先于 Clear 时灵魂球归属）、ANIMALNEAR（运行时动物复制 45m）、ROADNEAR/road_retry/ROADRIDER（商旅保活、5s 重试、无马骑手不发）、HORSEMINE（只认本 session 实骑过的马）。冲突适配见 `docs/contact-decisions.md §70.1`；经验见 §70.2。
+  2. NETSAVE2（回应 `尽量不破坏联机体验`）：AS 树改为整 `CoopAsTree` memcmp，任何字段（输入/fx/eat/charge/champ 等）变化仍 20Hz 发，仅 as/seq 触发 ASFLUSH urgent；发送后按整 payload 相等清 dirty；修 extra guest tree 误依赖主 session；新增 `SAVAGEWIND_COOP_NETSAVE=0` 恢复旧 pace。流量预期收窄：整树不变 ~34KB/s，移动/战斗 ~58KB/s（旧 ~82KB/s，不含对象）；未实测。
+- **已验证（自动化）**：`Co-op/build_coop.sh` exit 0（0.6.9.2, protocol 128）；`tests/test_coop_net.c` 17 模式全 PASS（含 `PASS net budget` 与上游 beam/combat 合成断言）；`tests/test_coop_crate.c` PASS。
+- **尚未验证（必须实机）**：GuardianPick 是否真的瞄准并射中 avatar（上游函数注释与 changelog 冲突，LEAD-19）；AVAIMPOS 感知位置；神庙 simultaneous 的灵魂球恰好一份；商旅/动物复制半径、5s 重试与骑手成对；玩家马归属；NETSAVE/NETSAVE2 真实流量下降与体验（树在移动时维持 20Hz）；以及既有 LEAD-16/17/18 等。需三端同 SHA 日志对比。
+- **排查与提交规范**：先读 `docs/contact-decisions.md`（最新 §70）、`docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`；每项改动构建、跑 17 模式 + crate 单测、安装、更新文档、提交推送、同步交付包；不清楚的根因必须保留为“假设/待验证”；**公开记录不写服务器地址、端口、房间码、代理名等私有信息**。日志用 `python tools/analyze_coop_log.py "<play>/savagewind.log"` 汇总；异常后先 `collect_coop_logs.ps1`（多端）。
 
 ## 2026-12-18 08:42 · 上一状态快照（已过期，以最新一节为准）
 

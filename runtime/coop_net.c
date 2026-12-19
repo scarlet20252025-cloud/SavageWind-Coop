@@ -1800,15 +1800,28 @@ static volatile bool astree_urgent;
 static bool astree_changed;  // (NETSAVE) local ASTree differs from what was last sent: send on the next tick
 static uint64_t astree_sent_ns;  // (NETSAVE) when the tree was last sent (heartbeat NET_TREE_HEARTBEAT_NS)
 static bool send_light;  // (net thread) an ASFLUSH send: only the state, the tree and the pose
+// (NETSAVE, 2026-12-19) SAVAGEWIND_COOP_NETSAVE=0 restores the 0.6.9.1 send pace (empty enemy / ack-only event / unchanged
+// tree every 50 ms tick) without a rebuild, for an A/B check in a live room. The wire format and protocol 128 do not change.
+static bool netsave_on(void) {
+    static int on = -1;
+    if (on < 0) on = !(getenv("SAVAGEWIND_COOP_NETSAVE") && !strcmp(getenv("SAVAGEWIND_COOP_NETSAVE"), "0"));
+    return on;
+}
 void coop_net_set_astree(const CoopAsTree *t) {
     static int flush_on = -1;
     if (flush_on < 0) flush_on = !(getenv("SAVAGEWIND_COOP_ASFLUSH") && getenv("SAVAGEWIND_COOP_ASFLUSH")[0] == '0');
     pthread_mutex_lock(&lock);
-    bool changed = !local_astree_set || memcmp(local_astree.as, t->as, sizeof t->as) ||
-                   memcmp(local_astree.seq, t->seq, sizeof t->seq);
-    if (changed) {
+    // (NETSAVE2, 2026-12-19) Any field of the tree (AS inputs, fx, champion bits, eat/charge/horse-aim...) must be sent
+    // by the next 20 Hz tick, not wait for the 500 ms heartbeat: the pacing only skips ticks whose whole tree is identical
+    // to the last one sent. astree_build() memsets the struct, so the padding bytes are deterministic and memcmp is safe.
+    bool whole = !local_astree_set || memcmp(&local_astree, t, sizeof *t) != 0;
+    bool anim = !local_astree_set || memcmp(local_astree.as, t->as, sizeof t->as) ||
+                memcmp(local_astree.seq, t->seq, sizeof t->seq);
+    if (whole) {
         astree_changed = true;  // (NETSAVE: was sent every 50 ms tick even when nothing changed)
-        if (flush_on && local_astree_set) astree_urgent = true;
+        // ASFLUSH stays as it was: only a layer AS / restart counter change takes the ~15 ms fast path (no extra traffic
+        // from input floats that change every frame); everything else rides the normal tick.
+        if (flush_on && local_astree_set && anim) astree_urgent = true;
     }
     local_astree = *t;
     local_astree_set = true;
@@ -4271,6 +4284,7 @@ static bool ep_due_for(int pid, int count, float hour, uint64_t now) {
     static float last_hour[COOP_MAX_PLAYERS];
     static uint64_t last_ns[COOP_MAX_PLAYERS];
     if (count <= 0 && hour < 0) return false;  // nothing at all to say (as before: only when count or hour >= 0)
+    if (!netsave_on()) return true;  // (NETSAVE off: count > 0 || hour >= 0, every tick as before)
     bool due = net_enemy_due(count, hour, have[pid] ? last_count[pid] : -1, have[pid] ? last_hour[pid] : -2.0f, now,
                              have[pid] ? last_ns[pid] : 0);
     if (due) have[pid] = true, last_count[pid] = count, last_hour[pid] = hour, last_ns[pid] = now;
@@ -4383,8 +4397,9 @@ static void send_local(uint32_t *seq) {
         vp.session = local_session; vp.echo = peer_session;
         vp.count = (uint8_t)(w->out_count < EVENTS_PER_PACKET ? w->out_count : EVENTS_PER_PACKET);
         memcpy(vp.e, w->out, sizeof *vp.e * vp.count);
-        send_events = peer_session && net_event_due(vp.count, now_ns < w->ack_until_ns, now_ns, w->ack_next_ns);
-        if (send_events && !vp.count) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only packet this tick)
+        bool ack_win = now_ns < w->ack_until_ns;
+        send_events = peer_session && net_event_due(vp.count, ack_win, now_ns, netsave_on() ? w->ack_next_ns : 0);
+        if (send_events && !vp.count && netsave_on()) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only packet this tick)
     }
     // (59) objects: a guest sends its own; the host sends each world guest its merged view (build_objects_for), in
     // up to two datagrams
@@ -4407,22 +4422,25 @@ static void send_local(uint32_t *seq) {
     ap.magic = COOP_ASTREE_MAGIC; ap.version = COOP_VERSION; ap.seq = *seq;
     ap.session = local_session; ap.echo = peer_session;
     ap.t = local_astree;
-    bool send_astree = local_astree_set && peer_session && coop_astree_ok(&ap.t);
+    bool tree_ok = local_astree_set && coop_astree_ok(&ap.t);
+    bool send_astree = tree_ok && peer_session;
     // (NETSAVE, 2026-12-19) Send the AS tree when it changed or as a 500 ms keep-alive, not every 50 ms tick
-    // (changed trees are also flushed at once by ASFLUSH above). Saves 296 B x 20/s per stream when idle.
-    bool want_tree = send_astree && net_tree_due(astree_changed, now_ns, astree_sent_ns);
+    // (changed trees are also flushed at once by ASFLUSH above). Saves 296 B x 20/s per stream only while the whole tree
+    // (every field, see set_astree) is unchanged; SAVAGEWIND_COOP_NETSAVE=0 sends it every tick as before.
+    bool tree_pace = !netsave_on() || net_tree_due(astree_changed, now_ns, astree_sent_ns);
+    bool want_tree = send_astree && tree_pace;
     CoopPosePacket rp = {0};
     rp.magic = COOP_POSE_MAGIC; rp.version = COOP_VERSION; rp.seq = *seq;
     rp.session = local_session; rp.echo = peer_session;
     rp.pose = local_pose;
-    bool send_pose = local_pose_set && peer_session && coop_pose_ok(&rp.pose);
+    bool pose_ok = local_pose_set && coop_pose_ok(&rp.pose);
+    bool send_pose = pose_ok && peer_session;
     CoopEnemyPosePacket eq = {0};  // (124, ENEMYRAG) dying enemies we run: world data, to the partner and world guests
     eq.magic = COOP_EPOSE_MAGIC; eq.version = COOP_VERSION; eq.seq = *seq;
     eq.session = local_session; eq.echo = peer_session;
     eq.count = (uint8_t)local_epose_n;
     memcpy(eq.p, local_eposes, sizeof *eq.p * eq.count);
     ap.origin = rp.origin = p.origin;
-    bool tree_ok = local_astree_set && coop_astree_ok(&ap.t), pose_ok = local_pose_set && coop_pose_ok(&rp.pose);
     CoopFaunaPacket fp = {0};  // (80) the host's small animals: to the partner, once per new set
     int fpid = host_mode ? partner_pid : -1;
     bool send_fauna = !send_light && send && world && fpid > 0 && local_fauna_pending[fpid] && peer_session && coop_fauna_ok(&local_fauna[fpid]);
@@ -4465,8 +4483,9 @@ static void send_local(uint32_t *seq) {
             x->v.session = local_session; x->v.echo = x->echo;
             x->v.count = (uint8_t)(w->out_count < EVENTS_PER_PACKET ? w->out_count : EVENTS_PER_PACKET);
             memcpy(x->v.e, w->out, sizeof *x->v.e * x->v.count);
-            x->events = net_event_due(x->v.count, now_ns < w->ack_until_ns, now_ns, w->ack_next_ns);
-            if (x->events && !x->v.count) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only)
+            bool xack_win = now_ns < w->ack_until_ns;
+            x->events = net_event_due(x->v.count, xack_win, now_ns, netsave_on() ? w->ack_next_ns : 0);
+            if (x->events && !x->v.count && netsave_on()) w->ack_next_ns = now_ns + NET_ACK_EVERY_NS;  // (NETSAVE: ack-only)
             CoopObject all[2 * COOP_OBJ_MAX];  // (59) its objects: ours and the other guests', merged
             int n = build_objects_for(g, all, 2 * COOP_OBJ_MAX, now_ns);
             for (int k = 0; k < 2; k++) {
@@ -4492,7 +4511,7 @@ static void send_local(uint32_t *seq) {
         for (int k = 0; k < 2 && extra[i].world; k++)
             if (extra[i].o[k].count) coop_sendto(sock, &extra[i].o[k], (int)sizeof extra[i].o[k], &extra[i].to);
     extra_light:
-        if (want_tree) {  // (NETSAVE: changed or heartbeat, not every tick)
+        if (tree_ok && tree_pace) {  // (NETSAVE: changed or heartbeat, not every tick; same targets as before)
             CoopAsTreePacket qa = ap;
             qa.echo = extra[i].echo;
             if (coop_sendto(sock, &qa, (int)sizeof qa, &extra[i].to) == (int)sizeof qa) tree_sent_any = true;
@@ -4532,8 +4551,7 @@ static void send_local(uint32_t *seq) {
     if (send && world && send_fauna && !send_light) coop_sendto(sock, &fp, (int)sizeof fp, &to);
     if (tree_sent_any) {  // (NETSAVE) clear the changed mark only if no newer tree arrived; keep the heartbeat clock
         pthread_mutex_lock(&lock);
-        if (!memcmp(ap.t.as, local_astree.as, sizeof ap.t.as) && !memcmp(ap.t.seq, local_astree.seq, sizeof ap.t.seq))
-            astree_changed = false;
+        if (!memcmp(&ap.t, &local_astree, sizeof ap.t)) astree_changed = false;  // every field, as in set_astree
         astree_sent_ns = now_ns;
         pthread_mutex_unlock(&lock);
     }

@@ -456,37 +456,78 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256 `1e55c9ee3a119be8562a1ec1c76d367de80777caa001d15d6f1948f2da60c05d`（0.6.9.1 / protocol 128）；已热替换安装、提交并推送（见提交记录）。
 - **未实机验证**：所有 NPC/磁力行为改变；`coop npc`/NPCLOG 需开发模式/环境变量重启才能采样；用户当前进程仍是 23:45 构建 `5be788a0…`，需再退出重开才会加载本构建。
 
-## 69 FRP 流量异常与数据包发送节奏优化（NETSAVE，2026-12-19 04:03）
+## 69 FRP 流量异常与数据包发送节奏优化（NETSAVE，2026-12-19 04:03；NETSAVE2 修订见 §70）
 
-**用户问题**：`上行 frp 服务器流量消耗非常大，检查数据包要不要优化；如果是联机造成的就优化`。
+**用户问题**：`上行 frp 服务器流量消耗非常大，检查数据包要不要优化；如果是联机造成的就优化`；随后补充 `尽量不破坏联机体验`。
 
-**调查结果（确证是联机主力）**：FRP 仪表盘 `http://39.108.93.52:7500`（frps 0.71.1）在 03:53 查询：
-- `总 trafficIn = 554,784,048 B`，`totalTrafficOut = 1,133,025,230 B`。
-- UDP 代理 **`塞尔达`**（本机 `play/savagewind.ini`：`coop_mode=2, coop_port=10010, coop_host=39.108.93.52, coop_code=233`；即所有玩家经该 FRP 代理进房）：`todayTrafficIn = 543,446,572 B`、`todayTrafficOut = 650,871,968 B`，合计 **1,194,318,540 B ≈ 1.19 GB**（当时代理 offline；`lastStartTime 12-19 01:10:15`、`lastCloseTime 01:12:46`）。该代理一项占全服务器当日入流量的 **98.0%**、出流量的 **57.4%**（第二大为 game-website 出 480 MB）。
-- 结论：FRP 消耗的大头就是联机游戏流量（3 人联机约 1 小时约 1.19 GB，含往返两个方向）。以下优化在同一线协议（protocol 128、带宽布局完全不变）内做。
+**调查结果（确证是联机主力）**：FRP 仪表盘（frps 0.71.1）在 03:53 查询（联机 UDP 代理；本机 `play/savagewind.ini` 的 `coop_host`/`coop_port` 指向该代理；地址、代理名与房间码不在此记录）：
+- 全服当日 `totalTrafficIn = 554,784,048 B`，`totalTrafficOut = 1,133,025,230 B`。
+- 联机 UDP 代理：`todayTrafficIn = 543,446,572 B`、`todayTrafficOut = 650,871,968 B`，合计 **1,194,318,540 B ≈ 1.19 GB**（查询时代理 offline；`lastStartTime 12-19 01:10:15`、`lastCloseTime 01:12:46`）。该代理一项占全服务器当日入流量的 **98.0%**、出流量的 **57.4%**（第二大出流量为网站代理约 480 MB）。
+- 结论：FRP 消耗的大头就是联机游戏流量。**计数口径注意**：这是仪表盘日累计值，且 FRP 进程在 04:02 曾重启/变更状态；把 1.19 GB 精确对应到某一次约 1 小时联机并未做 session 隔离测量，只能说明量级与主因，不能当作固定 GB/小时承诺，也不能把全服出流量都归给联机。
+- 优化在同一线协议（protocol 128、线布局完全不变）内做。
 
 **发送端预算（发送线程 50 ms=20 Hz；每包另加 8 B tag）**：
-| 包 | 大小 | 旧发送条件 | 每秒每流旧成本 |
+| 包 | 大小（不含 tag） | 旧发送条件 | 每秒每流旧成本（含 tag） |
 |---|---|---|---|
-| `CoopPacket` 状态 | 1464+8 | 每个 tick | 29,440 B |
-| `CoopEnemyPacket` 敌人/NPC | 32+72×16+48×2=1280+8 | `ep.count \|\| ep.hour >= 0`（hour 几乎总已知）→ 每 tick，即使 count=0 | 25,760 B |
-| `CoopAsTreePacket` 动画树 | 256+32=288+8 | `local_astree_set && peer_session && ok` → 每 tick，内容多数未变 | 5,920 B |
-| `CoopEventPacket` 可靠事件/ACK | 32+124×8=1024+8 | 有未确认事件每 tick；**收到任何事件后 2 秒内即使 0 条也每 tick 发空 ACK** | 最高 20,640 B |
-| `CoopObjPacket` 物理对象 | 32+48×16=800+8 ×最多 2 | 有归属对象时 | 16,960–33,920 B |
+| `CoopPacket` 状态 | 1464 | 每个 tick | 29,440 B |
+| `CoopEnemyPacket` 敌人/NPC | 32+72×16+48×2=1280 | `ep.count \|\| ep.hour >= 0`（hour 几乎总已知）→ 每 tick，即使 count=0 | 25,760 B |
+| `CoopAsTreePacket` 动画树 | 32+256=288 | `local_astree_set && peer_session && ok` → 每 tick，内容多数未变 | 5,920 B |
+| `CoopEventPacket` 可靠事件/ACK | 32+124×8=1024 | 有未确认事件每 tick；**收到任何事件后 2 秒内即使 0 条也每 tick 发空 ACK** | 最高 20,640 B |
+| `CoopObjPacket` 物理对象 | 32+48×16=800 ×最多 2 | 有归属对象时 | 16,160–32,320 B |
 | `CoopPosePacket`/`EnemyPose`/`Fauna`/`Voice` | 232/432/696/192 | 仅布娃娃/濒死/动物集合变化/说话帧 | 事件型 |
 
-旧构建单流常见 80–96 KB/s（不含对象再 +16–32 KB/s）；3 人房 4 条流（host→2 guests 各一份、2 guests→host 各一份）经 FRP 的入/出各约 300+ KB/s，与 1 小时 1.19 GB 的数量级一致（state packets sent 实测 60,834 包 / ~2,940 s ≈ 20.7 Hz，含 ASFLUSH）。
+旧构建单流常见 80–96 KB/s（不含对象；含对象最多再 +16–32 KB/s）。3 人房按 4 条流（host→2 guests 各一份、2 guests→host 各一份）建模；旧日志 `state packets sent` 60,834 包 / ~2,940 s ≈ 20.7 Hz（含 ASFLUSH），可解释状态包流量。
 
-**修改（`runtime/coop/net_budget.h` 新文件 + `runtime/coop_net.c`）**：
+**修改（`runtime/coop/net_budget.h` 新文件 + `runtime/coop_net.c`，04:03 首版）**：
 1. **空敌人包**（`ep_due_for` + `net_enemy_due`）：`count>0` 仍每 tick；`count==0` 时仅在“刚变空”、“hour 变化”和 **1 秒心跳** 时发送（`rest.inc` 读 remote hour 要求 age<5 s，1 s 心跳足够；接收端 `take_remote_enemies` 按 hash 合并、不靠空包清表）。空场景每流从 25,760 B/s 降到约 1,288 B/s（省 ~24.5 KB/s）。host 对额外 guest 各自计状态（按 pid）。
-2. **事件 ACK 洪泛**（`WorldLink.ack_next_ns` + `net_event_due`）：`ack_until_ns` 窗口仍为收到事件后 2 秒，但**纯 ACK 包**改为：首次在下一 tick 发出（`ack_next_ns=0`），之后每 500 ms 至多一次（`NET_ACK_EVERY_NS`）；有未确认事件时仍每 tick 全量发送（重传逻辑不变，ACK 丢包会触发对方重传，本端收到重传会重置 `ack_next_ns=0` 立即再 ACK，不会死锁）。窗口内空 ACK 从 40 包/2 s 降到 ≤5 包/2 s（最高 20.6→2.6 KB/s；事件频繁时随新事件即时 ACK）。
-3. **AS 树包**（`astree_changed`/`astree_sent_ns` + `net_tree_due`）：`coop_net_set_astree` 发现 `as[]/seq[]` 变化时置 `astree_changed`；发送端 `want_tree = send_astree && (changed || last_sent 为 0 || 距上次 ≥500 ms)`；发送成功后只在“发送内容仍等于当前 local_astree”时清标记（避免竞态漏发）。ASFLUSH 的即时树发送保留（变更即发，≤15 ms 一次）；稳定时树包从 20 Hz 降到 2 Hz 心跳，约省 5.3 KB/s。
-4. 未改：状态包 1464 B @20 Hz（最大剩余项）、对象包 800 B、事件/敌人包固定尺寸；未改 `COOP_VERSION`（仍是 128，与现有 0.6.9.1 包兼容，所有端无需同时重装但建议一致）。
+2. **事件 ACK 洪泛**（`WorldLink.ack_next_ns` + `net_event_due`）：`ack_until_ns` 窗口仍为收到事件后 2 秒，但**纯 ACK 包**改为：首次在下一 tick 发出（`ack_next_ns=0`），之后每 500 ms 至多一次（`NET_ACK_EVERY_NS`）；有未确认事件时仍每 tick 全量发送（重传逻辑不变；ACK 丢失触发对方重传，本端收到任何 `count>0` 的重传包都会把 `ack_next_ns` 归零、下一 tick 立即再 ACK，不会死锁）。**无新事件/无重传的安静窗口**内空 ACK 从约 40 包/2 s 降到 ≤5 包/2 s（最高 20.6→2.6 KB/s）；事件频繁或重传时 ACK 会相应增加，不能把 5 包当硬上限。
+3. **AS 树包**（`astree_changed`/`astree_sent_ns` + `net_tree_due`，**04:03 首版仅比较 `as[]`/`seq[]`，§70 已改为整结构比较**）：首次改动的发法与其风险见 §70。
+4. 未改：状态包 1464 B @20 Hz（最大剩余项）、对象包 800 B、事件/敌人包固定尺寸；未改 `COOP_VERSION`（仍是 128，与现有 0.6.9.1/0.6.9.2 包兼容，仍建议全员用同一构建）。
 
-**预计效果（模型计算，未实机测量）**：单流（不含对象/布娃娃）：安静野外 29,440+1,288+~600+~3,000 ≈ 34 KB/s（旧 ~82 KB/s，**-58%**）；有敌人/NPC 的城镇或战斗（敌人包每 tick）≈ 58 KB/s（旧 ~82 KB/s，**-29%**）；对象流量大时降幅按占比缩小。3 人 4 流的总 FRP 入/出流量预计按同比例下降（约 0.5–0.85 GB/小时，视场景）。
-**后续可做（未做）**：`CoopObjPacket` 按 `count` 变长（1 个对象 80 B 而非 800 B；需协议变更+接收端支持）；状态包在站立/菜单时按量化比较去重（位置/朝向/速度阈值，带心跳；风险高于本轮，未做）；`CoopFaunaPacket`（696 B，~5/s）仅在集合变化时发；FRP 层改用更轻的传输或关闭该代理的加密/压缩（属服务器配置，本次未动）。
+**预计效果（模型计算，未实机测量；§70 修订为仅“整棵 AS 树不变”时成立）**：单流（不含对象/布娃娃）：静止、无输入/速度/fx 变化且无敌人/未确认事件时，约 34 KB/s（旧 ~82 KB/s，**-58%**）；有移动输入或附近有敌人/NPC 时约 58 KB/s（旧 ~82 KB/s，**-29%**）；对象流量大时降幅按占比缩小。3 人 4 条流的 FRP 总流量按同比例下降；旧版写的 `0.5–0.85 GB/小时` 仅在该、未经实测的假设下成立，不再作为承诺。
+**后续可做（未做）**：`CoopObjPacket` 按 `count` 变长（1 个对象 80 B 而非 800 B；需协议变更+接收端支持）；状态包在站立/菜单时按量化比较去重（位置/朝向/速度阈值，带心跳；风险高于本轮，未做）；`CoopFaunaPacket`（696 B，~5/s）仅在集合变化时发；FRP 层传输/压缩配置（属服务器侧，本次未动）。
 
-**验证**：`net_budget.h` 断言加入 `tests/test_coop_contact.inc`（`PASS net budget: enemy packet / event ack / AS tree send pacing`）；`build_coop.sh` exit 0；17 个循环 UDP 模式全 PASS；crate PASS。exe SHA-256 `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`；已安装到 Co-op 目录、提交并推送。**未实机**：需下一次 3 人联机后在 FRP 仪表盘对比 `todayTrafficIn/Out` 与日志 `state packets sent`。
+**验证（04:03 首版）**：`net_budget.h` 断言加入 `tests/test_coop_contact.inc`（`PASS net budget: enemy packet / event ack / AS tree send pacing`）；`build_coop.sh` exit 0；17 个循环 UDP 模式全 PASS；crate PASS。首版 exe SHA-256 `cc5a0789a17f6686a70717c3f86c2c474d753485c8f44f76c50f9eaf04aa6b59`；已安装/提交/推送（`ba653dc`）。**未实机**：需下一次 3 人联机后在 FRP 仪表盘对比 `todayTrafficIn/Out` 与日志 `state packets sent`。
+
+## 70 合并上游 v0.6.9.2 + 学习其经验 + NETSAVE2（保体验修订与 NETSAVE=0 回退，2026-12-19 12:55）
+
+**用户要求**：`尽量不破坏联机体验`；`官方又更新了，记得合并并学习经验`。
+
+### 70.1 合并上游 v0.6.9.2
+- `upstream/main`：`abf658b..7f31bd9`，新提交完整 SHA **`7f31bd9b5553abce147d9f6929fae03b977cb42a`**（tag `v0.6.9.2`，2026-12-18 16:39:38 -0300，作者 Jaumjvrs；9 files, +190/-16）。
+- 用 `git merge --no-commit --no-ff upstream/main` 合入，保留分支血缘；上游作者与历史保留。`Co-op/VERSION` 升为 **0.6.9.2**，protocol 仍 **128**。
+- 上游 changelog：Guardian 在两次射击间改瞄更近玩家且 laser 在受击者本机命中；多拿一个灵魂球；商旅复制过远被删后立即重建导致骑手无马；玩家被误认附近商旅的马为自有马而多出跟随马；伙伴狐狸/山羊复制过远只在一端出现。
+- 两处文本冲突及本 fork 语义适配（**保留 fork 既有的 per-origin 奖励路由与 NPCMULTI**）：
+  1. `runtime/coop/gate.inc`：ORBNAME 写入 `reward_route()->shrine`（`CompleteTreasure_Dungeon` 后第 17 位起截 15 字符），不重新引入全局 `peer_clear_name`；`Clear_Dungeon` 仍优先取原文的 `reward_route()->shrine`；入口 `orb_enter.name` 比较逻辑不变；`gdt_set_bool` 失败时的 deferred 重放保留。
+  2. `runtime/coop/roadnpc.inc`：保留 fork 的 `road_sync_name`（排除 `road_rider`；`road_rider` 在 `social_visual.inc`）与 host 多 guest `road_guest_here` 循环（`for (i = 0; i < n; i++)`，**不能**恢复上游 `i < n && peer_near`）；上游新增 `road_near`（商旅人员 100→90 m、动物 40 m）、`road_retry[32]` 5 s 冷却、`ROADRIDER` 默认不发送无马骑手全部保留；fork 旧局部 `retry[32]` 已删除、统一用上游 `road_retry`。
+
+### 70.2 上游修复的机制与可复用经验（学习）
+1. **AVAIMPOS**（`runtime/coop/avatar.inc`）：在 avatar 写 actor matrix 后把 `wpos` 复制到 actor `+0x430` 感知/瞄准位置（Guardian sight check 的 raycast 读它而不是视觉矩阵；否则可能指向 `(0,0,0)`）。默认开，`SAVAGEWIND_COOP_AVAIMPOS=0` 回退。经验：**同步了可见模型不代表 AI/物理查询位置同步**；同一实体有视觉、物理、感知多个位置源，要逐个对齐。
+2. **GUARDIANPICK**（`runtime/coop/enemies.inc` + `enemies_frame.inc`）：仅 `Enemy_Guardian_A*`（Stalker 与 rooted Fixed，因 offsets 只在该类核对：eye `+0x15a8`、sight timers `+0x18c0/+0x18c4`、log `+0x14d8`、eye `+0x48/+0x49`）。候选为 fresh、IN_WORLD、同区、非 DIE 的 avatar；最近者胜，60 m 范围、5 m 粘滞、至少保持 6 s、尊重 `tgt_avoid_until`；非 partner 需 `multitarget_on()`；`beam_guardian_aiming()` 为真时不切目标（避免中断 lock-on 导致永不发射）；LOSTAIM 新增 `gaiming` 排除；切换用 `enemy_set_target` 并清 sight timers。开关 `SAVAGEWIND_COOP_GUARDIANPICK=0` 关，日志 `SAVAGEWIND_COOP_GPICKLOG=1`。Scouts/Mini/Skywatcher/Turret 不套用这些 offsets，继续旧 GUARDIANAIM。**风险注记**：函数前注释写 “NOT WORKING YET, so OFF by default (=1: on)”，并记载 12-18 在 Buzzina 的 `Fixed_Moss` 试验目标 `+0xc50` 每次 pick 后归零、未瞄/射 avatar；但调用点实际用默认开的 `env_on`，changelog 又写已修复。本 fork 保留上游默认 on，**不自作主张关闭也不把 release 文案当验证**，见 LEAD-19。经验：同一 class 才能套 offsets；目标选择不能打断射击/锁定状态；注释与代码冲突时以代码为准并列为实机验证项。
+3. **ORBNAME**（`gate.inc`）：`CompleteTreasure_DungeonNNN` 可能先于 `Clear_DungeonNNN` 携带 orb；只从 Clear flag 记录神庙名会把本神庙的球误算给另一神庙、再叠加本地奖励。默认开，`SAVAGEWIND_COOP_ORBNAME=0` 回退。经验：**奖励先后顺序与幂等键不能只看最终 flag**，要按最早出现的相关事件/flag 判断归属并去重。
+4. **ANIMALNEAR**（`enemies_frame.inc`）：运行时动物复制半径 `Animal_*` 由 100 m 改 45 m（上游实测 fox/goat 约 2 s 被游戏删除、约 30 s 才重试）；默认开，`SAVAGEWIND_COOP_ANIMALNEAR=0` 回退。经验：**复制/重建对象必须落在游戏自身保活距离内**，生产半径与引擎删除半径要对齐。
+5. **ROADNEAR / ROADRIDER**（`roadnpc.inc`）：商旅人员复制半径 100→90 m（动物 40 m）；引擎删副本或 spawn 失败记入 `road_retry` 5 s 冷却，避免删除→重建抖动；默认不再让 host 发送没有马的骑手（骑手与坐骑成对）。`SAVAGEWIND_COOP_ROADNEAR=0`/`ROADRIDER=0` 回退（fork 的 `road_sync_name` 已排除骑手，ROADRIDER=0 不保证完整恢复上游旧行为）。经验：**删除/重建循环要有退避**；骑手与 mount 必须作为一组判断/共享生命周期。
+6. **HORSEMINE**（`horse.inc`）：未骑乘扫描只发布“本 session 曾实际骑过、actor/id 均相同”的马（`horse_mine` 在 riding 时记录）；不再靠鞍具/3 m 内无 rider 猜。默认开，`SAVAGEWIND_COOP_HORSEMINE=0` 回退。经验：**不要用邻近或外观猜用户实体所有权**，记录实际交互并以 ID 强绑定。
+7. 上游各项均带 `SAVAGEWIND_COOP_*=0` 回退开关，便于 A/B 与回滚；新增合成断言与既有 beam/combat 测试覆盖纯逻辑，但不等于真实引擎 AI 已验证。
+
+### 70.3 NETSAVE2：保联机体验的修订（`runtime/coop_net.c`、`net_budget.h`）
+- **问题**：04:03 首版 AS 树只以 `as[]`/`seq[]` 判断变化，其他字段变化最多等 500 ms 心跳。`CoopAsTree` 还含 `f[20]`/`normal`/`vel`/`bools`/`str[11]`/`charge`/`combo`/`horse_aim`/`charge_lv`/`fx[18]`/`fx_mask`/`eat`/`eat_seq`/`champ`，影响动画选择/混合与输入、水花/涟漪/尘土效果、蓄力、进食、Champion 技能。延迟这些违反“尽量不破坏联机体验”。生产端 `astree_build` 与 publish 均先 `memset` 整个结构，padding 确定，可安全整结构比较。
+- **改法**：
+  - `coop_net_set_astree`：整 `CoopAsTree` `memcmp` 判 `whole` → 任意字段变化置 `astree_changed`，正常 tick 发送（20 Hz，和以前一致）；仅 `as/seq` 变化才触发 ASFLUSH 的 `astree_urgent`（不把每帧 vel/fx 抖动也升到 ~60 Hz 的 urgent state/tree/pose）；真正不变（静止/菜单等）时降到 500 ms 心跳。发送后清 dirty 改为整 payload 与当前 `local_astree` 相等（避免清掉发送期间的新变化）。`astree_sent_ns` 仍为全局。
+  - 拆分 `tree_ok`/`tree_pace`/`want_tree`，修复首版让 extra guest 的 tree 发送误依赖主 partner session 的边界（extra 用 `tree_ok && tree_pace`，main 用 `send && want_tree`）；`pose_ok`/`send_pose` 保持 main/extra 各自语义。
+  - 新增 `SAVAGEWIND_COOP_NETSAVE=0`（`netsave_on()`，进程内缓存，改后需重启）：关闭三项 pace，恢复“空敌人/纯 ACK/未变树每 tick”的旧发送节奏；wire/协议 128 不变；不新增 INI/UI 选项。空敌人 1 s 心跳、ACK-only 500 ms、2 s 窗口、pending 每 tick、状态 20 Hz、非空敌人 20 Hz、对象/pose 均未降低。
+  - 修正 `net_budget.h` 注释：删除服务器地址/代理名/端口等私有信息，补充 NETSAVE2 说明。
+- **修正后的流量预期（模型，未实测）**：只有**整棵 AS 树完全相同**（完全静止/无输入/无速度或 fx 变化）且附近无敌人/NPC、无未确认事件时，单流才约 34 KB/s（旧 ~82 KB/s，-58%）；只要玩家在移动/采集/战斗导致 f/vel/fx 变化，树仍按 20 Hz 发，约 58 KB/s（-29%）；对象多时降幅更小。原 `0.5–0.85 GB/小时` 只在该静止假设下成立，不再当承诺。需要下一局真实对比仪表盘日计数增量与日志。
+- **仍开放的理论边界（未改/未新增专项测试）**：`ep_due_for` 的 per-pid static 状态未建 session key（新 session 空场景最多等 ≤1 s 心跳）；`due` 在发送前推进时钟，发送失败等下一窗口；tree 任一目的地成功即更新全局 clock/清 dirty，无逐 peer 重传；ACK 的 `ack_next_ns` 在 build 阶段推进，实际发送还受 peer/world/`send_light` 门控，可能导致下一次 ACK 比 500 ms 晚；`NETSAVE=0` 仅代码审查未实跑；`CoopAsTreePacket` 的接受阈值等消费侧时效未逐一复测。
+
+### 70.4 过程与教训（本 fork 编译错误）
+- merge 后 `tree_ok` 在 extra 段重复定义（原 `:4443` 与新 `:4425`），`pose_ok` 被误删（extra pose 发送 `:4518` 报未声明）。原因是 `grep ... | head` 截断输出后误判变量无后续引用。两次修错后恢复 `pose_ok` 独立声明、`tree_ok`/`send_astree` 拆分；**不得用被 head 截断的 grep 判定变量是否被引用**，出现编译失败先看完整错误再改。
+
+### 70.5 验证、版本与发布状态
+- 完整构建 `Co-op/build_coop.sh` exit 0，构建输出 `0.6.9.2, protocol 128`。
+- 新 exe SHA-256 **`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`**（`build/coop-dist/Co-op/savagewind.exe`，0.6.9.2 / protocol 128）。
+- 测试：新编译 `tests/test_coop_net.c` 17 模式全 PASS（contact 模式含 `PASS net budget: enemy packet / event ack / AS tree send pacing`、beam/combat/reward 等上游合成断言）；`tests/test_coop_crate.c` PASS（CRATE=0）。
+- 本轮已完成：源码合入与冲突适配、文档更新、安装到本机 Co-op（保留 `play`/`local`/settings/mods）、需全员换 0.6.9.2 同 SHA 构建、提交 `Merge upstream v0.6.9.2 ...` 推送 origin 双分支、交付包更新（其中合并提交 SHA 见 `git log --first-parent -1`）。未实机：GuardianPick 目标获取是否真的瞄准射击（上游注释自相矛盾）、感知位置、灵魂球恰好一份、商旅/动物复制半径与 5 s 重试、玩家马归属、rider 成对、NETSAVE2 在移动场景是否维持 20 Hz 及实际流量下降幅度。全部合成测试通过不等于实机验证。
 
 ## 后续追加格式
 

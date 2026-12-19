@@ -1,10 +1,17 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
-## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE，§69，仅离线验证）
-- FRP 仪表盘（39.108.93.52:7500）证据：UDP 代理 `塞尔达`（remote 10010）`todayTrafficIn 543,446,572 B / todayTrafficOut 650,871,968 B`（合计 1.19 GB；占全服当日入流量 98%、出流量 57%）——联机流量是 FRP 消耗主因。
-- 修改（线协议 128 不变）：`runtime/coop/net_budget.h` 新增；`coop_net.c`：空敌人包 20Hz→1s 心跳/`hour` 变化/刚变空，事件纯 ACK 20Hz→首包即时+每 500ms（2s 窗口内 40→≤5 包），AS 树包每 tick→变化时发+500ms 心跳（ASFLUSH 保留）；host 对每个 guest 分别计状态。
-- 预计单流安静场景 82→34 KB/s（-58%）、有敌人/NPC 场景 82→58 KB/s（-29%），未实机。
-- 测试：新增 `PASS net budget: enemy packet / event ack / AS tree send pacing`；build exit 0、17 模式+crate PASS；exe `cc5a0789…`；已安装/提交/推送。
+## 2026-12-19 12:55 · 合并上游 v0.6.9.2（7f31bd9）+ 学习其经验 + NETSAVE2（§70，仅离线验证）
+- 上游 v0.6.9.2（作者 Jaumjvrs，tag v0.6.9.2，9 files +190/-16）：Guardian 改瞄更近玩家 + avatar 感知位置 `+0x430`、灵魂球 ORBNAME 去重、商旅复制保活/5s 重试/无马骑手不发、玩家马按 HORSEMINE 实骑记录判定、运行时动物复制半径 45m。`merge --no-ff` 保留血缘；冲突在 `gate.inc`（ORBNAME 适配 fork 的 `reward_route()->shrine`，不引入全局 `peer_clear_name`）与 `roadnpc.inc`（保留 fork `road_sync_name`/多 guest 循环，接上游 `road_retry`/`road_near`）。经验详见 §70.2。
+- 风险注记（LEAD-19）：GuardianPick 函数注释自述“NOT WORKING YET, so OFF by default”，实际调用默认 ON，changelog 称已修——保留上游默认 on，待实机验证；不把发布说明当证据。
+- NETSAVE2（§70.3，回应“尽量不破坏联机体验”）：AS 树改为整 `CoopAsTree` 比较（anim + f/normal/vel/bools/str/charge/combo/horse_aim/charge_lv/fx/fx_mask/eat/eat_seq/champ），任意字段变化仍 20Hz 发，仅 as/seq 变化触发 ASFLUSH urgent；发送后按整 payload 相等清 dirty；修复 extra guest tree 误依赖主 partner session；新增 `SAVAGEWIND_COOP_NETSAVE=0` 恢复旧 pace。流量预期收窄为“整树不变时 ~34KB/s，否则 ~58KB/s（旧 ~82KB/s，不含对象）”，旧 0.5–0.85GB/h 不再当承诺。
+- 构建 exit 0，0.6.9.2/protocol 128；exe `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`；17 模式（含 `PASS net budget` 与上游 beam/combat 合成断言）+ crate PASS。**未实机**。
+- 发布：已安装 Co-op 目录、双分支推送、交付包更新（`SavageWind-Coop-0.6.9.1-合并版` 名称沿用，内含 0.6.9.2 文件）。旧 04:03 NETSAVE 首版的“已安装”仍属历史事实。
+
+## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE，§69，仅离线验证；NETSAVE2 见 §70）
+- FRP 仪表盘（frps 0.71.1）证据：联机 UDP 代理当日 `todayTrafficIn 543,446,572 B / todayTrafficOut 650,871,968 B`（合计 1.19 GB；占全服当日入流量 98%、出流量 57%）——联机流量是 FRP 消耗主因（计数为日累计，不是 session 隔离测量）。
+- 修改（线协议 128 不变）：`runtime/coop/net_budget.h` 新增；`coop_net.c`：空敌人包 20Hz→1s 心跳/`hour` 变化/刚变空，事件纯 ACK 20Hz→首包即时+每 500ms（安静窗口 ≈40→≤5 包），AS 树包每 tick→变化时发+500ms 心跳（ASFLUSH 保留）；host 对每个 guest 分别计状态。
+- 预计单流安静场景约 82→34 KB/s、有敌人/NPC 或持续输入约 82→58 KB/s（仅整树不变时可达前者），未实机。
+- 测试：新增 `PASS net budget: enemy packet / event ack / AS tree send pacing`；build exit 0、17 模式+crate PASS；exe `cc5a0789…`；已安装/提交/推送（`ba653dc`）。**后续 §70 修订了 AS 树比较与 extra guest 边界。**
 
 ## 2026-12-19 00:45 · NPC 同步状态机加固 + 磁力持有归属（§67/§68，仅离线验证）
 - 用户报 NPC 原地踏步 + 磁力物体抽搐，要求先做能离线做完/检查的严谨修正（实机困难）。
