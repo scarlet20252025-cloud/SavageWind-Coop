@@ -5,7 +5,7 @@
 - 风险注记（LEAD-19）：GuardianPick 函数注释自述“NOT WORKING YET, so OFF by default”，实际调用默认 ON，changelog 称已修——保留上游默认 on，待实机验证；不把发布说明当证据。
 - NETSAVE2（§70.3，回应“尽量不破坏联机体验”）：AS 树改为整 `CoopAsTree` 比较（anim + f/normal/vel/bools/str/charge/combo/horse_aim/charge_lv/fx/fx_mask/eat/eat_seq/champ），任意字段变化仍 20Hz 发，仅 as/seq 变化触发 ASFLUSH urgent；发送后按整 payload 相等清 dirty；修复 extra guest tree 误依赖主 partner session；新增 `SAVAGEWIND_COOP_NETSAVE=0` 恢复旧 pace。流量预期收窄为“整树不变时 ~34KB/s，否则 ~58KB/s（旧 ~82KB/s，不含对象）”，旧 0.5–0.85GB/h 不再当承诺。
 - 构建 exit 0，0.6.9.2/protocol 128；exe `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`；17 模式（含 `PASS net budget` 与上游 beam/combat 合成断言）+ crate PASS。**未实机**。
-- 发布：已安装 Co-op 目录、双分支推送、交付包更新（`SavageWind-Coop-0.6.9.1-合并版` 名称沿用，内含 0.6.9.2 文件）。旧 04:03 NETSAVE 首版的“已安装”仍属历史事实。
+- 发布：已安装 Co-op 目录、双分支推送（合并提交 a6223fd）、交付包更新（`SavageWind-Coop-0.6.9.1-合并版` 名称沿用，内含 0.6.9.2 文件）。旧 04:03 NETSAVE 首版的“已安装”仍属历史事实。
 
 ## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE，§69，仅离线验证；NETSAVE2 见 §70）
 - FRP 仪表盘（frps 0.71.1）证据：联机 UDP 代理当日 `todayTrafficIn 543,446,572 B / todayTrafficOut 650,871,968 B`（合计 1.19 GB；占全服当日入流量 98%、出流量 57%）——联机流量是 FRP 消耗主因（计数为日累计，不是 session 隔离测量）。

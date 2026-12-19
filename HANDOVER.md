@@ -2,7 +2,7 @@
 
 ## 2026-12-19 12:55 · 当前最新状态（先读本节）
 
-- **分支/HEAD**：`codex/coop-contact`；本轮把上游 **v0.6.9.2**（`7f31bd9`，tag v0.6.9.2，protocol 128）以 `merge --no-ff` 合入（保留上游作者/Jaumjvrs 血缘），并叠加本 fork 的 NPCMULTI、per-origin 奖励路由、NETSAVE/NETSAVE2；已推送 origin/main 与 origin/codex/coop-contact（合并提交 SHA 见 `git log --first-parent -1`）。
+- **分支/HEAD**：`codex/coop-contact`；本轮把上游 **v0.6.9.2**（`7f31bd9`，tag v0.6.9.2，protocol 128）以 `merge --no-ff` 合入（保留上游作者/Jaumjvrs 血缘），并叠加本 fork 的 NPCMULTI、per-origin 奖励路由、NETSAVE/NETSAVE2；已推送 origin/main 与 origin/codex/coop-contact（合并提交 **a6223fd**）。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（**0.6.9.2**，protocol 128；= 上游 v0.6.9.2 + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND + 23:45 VAHICE/VAHWATER2 + 04:03 NETSAVE 首版 + 本轮 **NETSAVE2 整树比较/NETSAVE=0 回退**）。已安装到本机 Co-op 目录并同步启动器；**运行中的旧进程需完全退出重开才生效**；朋友也需换 0.6.9.2 同 SHA 构建。
 - **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（名称沿用旧目录，内含 0.6.9.2 的 exe/manifest/全包/文档；已同步 `01-先看这里.txt`）。
 - **本轮内容**：

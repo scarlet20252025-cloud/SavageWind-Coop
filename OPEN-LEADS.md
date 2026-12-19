@@ -162,7 +162,7 @@
   5. **HORSEMINE/ROADRIDER**：未骑乘不再误发布附近商旅马（`HORSEMINE=0` 回退）；无马骑手不再发（`ROADRIDER=0` 回退；fork `road_sync_name` 已排除 rider，不保证完整恢复上游旧行为）。
   6. **NETSAVE2**：见 LEAD-18（移动中树维持 20Hz、流量对照、`NETSAVE=0` A/B）。
 - **代码入口**：`runtime/coop/avatar.inc`、`enemies.inc`/`enemies_frame.inc`、`gate.inc`、`roadnpc.inc`、`horse.inc`、`social_visual.inc`、`coop_net.c`、`coop/net_budget.h`。
-- **测试/构建**：见 §70.5；exe SHA-256 `2a20c890…`。
+- **测试/构建**：见 §70.5；exe SHA-256 `2a20c890…`；合并提交 `a6223fd`。
 
 ---
 ### 快速检索

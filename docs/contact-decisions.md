@@ -527,7 +527,7 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 完整构建 `Co-op/build_coop.sh` exit 0，构建输出 `0.6.9.2, protocol 128`。
 - 新 exe SHA-256 **`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`**（`build/coop-dist/Co-op/savagewind.exe`，0.6.9.2 / protocol 128）。
 - 测试：新编译 `tests/test_coop_net.c` 17 模式全 PASS（contact 模式含 `PASS net budget: enemy packet / event ack / AS tree send pacing`、beam/combat/reward 等上游合成断言）；`tests/test_coop_crate.c` PASS（CRATE=0）。
-- 本轮已完成：源码合入与冲突适配、文档更新、安装到本机 Co-op（保留 `play`/`local`/settings/mods）、需全员换 0.6.9.2 同 SHA 构建、提交 `Merge upstream v0.6.9.2 ...` 推送 origin 双分支、交付包更新（其中合并提交 SHA 见 `git log --first-parent -1`）。未实机：GuardianPick 目标获取是否真的瞄准射击（上游注释自相矛盾）、感知位置、灵魂球恰好一份、商旅/动物复制半径与 5 s 重试、玩家马归属、rider 成对、NETSAVE2 在移动场景是否维持 20 Hz 及实际流量下降幅度。全部合成测试通过不等于实机验证。
+- 本轮已完成：源码合入与冲突适配、文档更新、安装到本机 Co-op（保留 `play`/`local`/settings/mods）、需全员换 0.6.9.2 同 SHA 构建、合并提交 `a6223fd` 推送 origin 双分支、交付包更新（其中合并提交 SHA 见 `git log --first-parent -1`）。未实机：GuardianPick 目标获取是否真的瞄准射击（上游注释自相矛盾）、感知位置、灵魂球恰好一份、商旅/动物复制半径与 5 s 重试、玩家马归属、rider 成对、NETSAVE2 在移动场景是否维持 20 Hz 及实际流量下降幅度。全部合成测试通过不等于实机验证。
 
 ## 后续追加格式
 

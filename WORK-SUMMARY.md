@@ -5,7 +5,7 @@
 - 合并上游 `upstream/main` `7f31bd9`（tag v0.6.9.2，作者 Jaumjvrs，9 files +190/-16）到 `codex/coop-contact`，保留血缘；版本 0.6.9.2 / protocol 128。解决 `gate.inc`（ORBNAME 写入 fork `reward_route()->shrine`）与 `roadnpc.inc`（保 fork `road_sync_name`/多 guest 循环，接 `road_retry`/`road_near`）冲突，未重新引入全局奖励路由。
 - 上游经验（§70.2）：①同步视觉模型≠同步 AI 感知位置（AVAIMPOS 写 actor `+0x430`）；②GuardianPick 仅 Guardian_A、60m/5m 粘滞/6s 保持、lock-on 时不切目标；注释自述未完全工作但默认 ON，列为 LEAD-19 待实机；③奖励先后顺序看 CompleteTreasure 早于 Clear；④动物复制半径须在引擎保活距离内（45m）；⑤商旅删除/spawn 失败 5s 退避、骑手与马成对；⑥马匹所有权靠实际骑乘记录+horsemine，不靠邻近猜测；⑦所有上游修复均带 `SAVAGEWIND_COOP_*=0` 回退。
 - NETSAVE2（§70.3，保体验修订）：AS 树改整 `CoopAsTree` memcmp（anim+输入/vel/fx/eat/charge/champ 全字段）；任何字段变仍 20Hz，仅 as/seq 触发 ASFLUSH urgent；清 dirty 以整 payload 相等复核；修 extra guest tree 误依赖主 session；新增 `SAVAGEWIND_COOP_NETSAVE=0` 恢复旧 pace。空敌人 1s 心跳、ACK-only 500ms、状态/非空敌人/pending/对象不变。模型：整树不变 ~34KB/s；移动/战斗 ~58KB/s（旧 ~82KB/s，不含对象）；未实测。
-- 构建 exit 0；exe `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`；17 模式（含 net budget 与上游 beam/combat 合成 PASS）+ crate PASS。已安装、双分支推送、交付包更新。未实机（LEAD-18/19）。
+- 构建 exit 0；exe `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`；17 模式（含 net budget 与上游 beam/combat 合成 PASS）+ crate PASS。已安装、双分支推送（合并提交 a6223fd）、交付包更新。未实机（LEAD-18/19）。
 
 ## 2026-12-19 04:03 · FRP 流量调查与数据包发送节奏优化（NETSAVE 首版，已被 §70 修订）
 - 用户：FRP 上行流量消耗非常大，检查数据包能否优化；若联机导致则优化。
