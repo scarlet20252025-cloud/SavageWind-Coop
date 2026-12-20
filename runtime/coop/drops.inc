@@ -677,14 +677,14 @@ static void menu_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     float dx = p[0] - f->me[0], dz = p[2] - f->me[2];
     // (a "Hold" item waits at the world origin meanwhile: far from us, left out here)
     if (dx * dx + dz * dz > DROP_NEAR_M * DROP_NEAR_M || fabsf(p[1] - f->me[1]) > 3.0f) return;
-    // (a menu drop lies 1-2 m in front of Link; a weapon equipped from the menu may be made at his feet first - its
-    // nearest tracked bone can be ~1 m up - so nothing closer than 0.7 m sideways counts)
-    if (dx * dx + dz * dz < 0.7f * 0.7f) return;
     uint32_t id = LD32(a + PROC_ID);
     bool was_held = drop_was_held(a);
     if (id <= f->ref && !was_held) return;  // (it lay here before the menu opened)
     float bd = drop_bone_dist(p);
-    if (bd < (was_held ? GEAR_NEAR_M : 0.45f)) return;  // (still on Link: equipped / in his hands)
+    // (MENUDROP2, 2026-12-21) The old 0.7 m / 0.6 m limits took the equipped weapon moved out by the weapon wheel as a
+    // drop (0.7 m from Link, 0.61 m from a bone in the live log). Real menu drops sit 1.6-3.5 m away and >= 1.49 m
+    // from the bones; use the helper's margins instead.
+    if (!drop_menu_shape_ok(dx, dz, bd, was_held)) return;  // (still on Link / held in the wheel pose)
     uint64_t pa = LD64(player_info_ptr() + 0x60);
     if (in_guest(pa) && LD64(pa + 0x88) == a) return;
     if (actor_hash(c, a)) return;  // (placed on the map)
@@ -697,6 +697,10 @@ static void menu_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
 }
 static void drops_menu_watch(Cpu *c, uint64_t now, bool paused, bool polled) {
     if (!menudrop_on()) return;
+    // (MENUDROP2, 2026-12-21) The weapon wheel is not an item-drop menu: it shows the equipped weapon away from its
+    // bone and has no drop action. Treat it like no menu so its pose never opens a pending drop (the live log had
+    // 2 false "dropped from the menu" of Weapon_Spear_050 that then "never left the pouch: not a drop").
+    if (g_site.pause_state && (LD32(g_site.pause_state) & 0x04u)) paused = false;
     if (paused && !menu_w.was) {
         menu_w.ref = proc_id_max(), menu_w.found = 0;
         if (menu_w.opened++ < 40)

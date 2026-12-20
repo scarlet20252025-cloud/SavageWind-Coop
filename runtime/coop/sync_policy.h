@@ -122,6 +122,14 @@ static int npc_keep_pick(const float *dist, const bool *known, int n, int max, i
 static bool obj_active_keep(bool local_owner, bool theirs, int remote_gen, int local_gen) {
     return !local_owner || (theirs && (int16_t)(remote_gen - local_gen) >= 0);
 }
+// (MENUDROP2, 2026-12-21) A real item dropped from the menu lies 1.6-3.5 m in front of Link and at least ~1.5 m from
+// his bones (live log). Opening the weapon wheel moved the equipped weapon actor to 0.7 m from Link and 0.61 m from a
+// bone, which the old 0.7 m / 0.6 m thresholds accepted as a menu drop: a weapon copy appeared and flew on the other
+// players' screens, then vanished when the pouch never lost it. Keep a clear margin between both shapes.
+static inline bool drop_menu_shape_ok(float dx, float dz, float bone_dist, bool was_held) {
+    return dx * dx + dz * dz >= 1.2f * 1.2f && bone_dist >= (was_held ? 1.0f : 0.8f);
+}
+
 // A body the other side is actively moving is not taken over by our passive proximity alone: only our own active
 // interaction (carry / Stasis / Magnesis / gyro) may claim it while moving. (MAGPROX: the old `my_d < 2.0 && closer`
 // exception let a bystander steal a Magnesis-held item; the holder refused to adopt while its rune held the body, so

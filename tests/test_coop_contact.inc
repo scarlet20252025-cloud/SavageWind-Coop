@@ -518,6 +518,18 @@ static int contact_main(void) {
     assert(!net_tree_due(false, 1000000, 1000));                             // unchanged: skip (ASFLUSH sends changes)
     assert(net_tree_due(false, 1000 + NET_TREE_HEARTBEAT_NS, 1000));         // 500 ms heartbeat
     puts("PASS net budget: enemy packet / event ack / AS tree send pacing");
+    // (MENUDROP2, 2026-12-21: live weapon-wheel false drops vs real menu drops)
+    assert(!drop_menu_shape_ok(0.7f, 0.0f, 0.61f, true));    // weapon wheel: held Weapon_Spear_050 off its bone
+    assert(!drop_menu_shape_ok(0.0f, 0.0f, 0.7f, true));     // still at Link (the wheel's opening pose)
+    assert(drop_menu_shape_ok(1.6f, 0.0f, 1.49f, true));     // logged real menu drops
+    assert(drop_menu_shape_ok(1.6f, 0.0f, 1.57f, false));
+    assert(drop_menu_shape_ok(3.5f, 0.0f, 3.40f, false));
+    assert(drop_menu_shape_ok(1.9f, 0.0f, 2.05f, true));
+    assert(drop_menu_shape_ok(1.2f, 0.0f, 1.0f, true));      // the accepted boundary
+    assert(!drop_menu_shape_ok(1.19f, 0.0f, 1.5f, true));
+    assert(!drop_menu_shape_ok(1.5f, 0.0f, 0.99f, true));
+    assert(drop_menu_shape_ok(1.5f, 0.0f, 0.85f, false) && !drop_menu_shape_ok(1.5f, 0.0f, 0.79f, false));
+    puts("PASS drops: weapon-wheel pose and real menu-drop shapes separated");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

@@ -642,6 +642,33 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - `multi-farhost` 新增覆盖：12/13/16 foes、host_hurt 13 foes、host 已加载 16/16 条、spawn 优先、无 ready view 归属回退。
 - **未实机**：没有 3–4 人真实联机验收 FARSHARE、FARARROW、FARARROW=0、AUDIT-695 优先级；FARARROW 无合成单测（`looks.inc` 不在网络测试 TU）；不声称此前黑屏/物理抽搐/流量问题已实机解决。
 
+## 74 武器轮盘误判“掉落”与陨石杖火球不可见（MENUDROP2，2026-12-21 00:26）
+
+### 74.1 用户反馈与现场
+- 2026-12-21 00:05 用户反馈两条：陨石杖火球看不到；玩家的武器有的时候会被莫名其妙丢出来。当时本机是 player 1（guest），另 2 人在线；运行进程 33124 于 22:09:26 启动，加载磁盘 22:02 的 0.6.9.5 构建 `67bc3c08…`（不是旧进程）。
+- 活日志 `E:/Games/The Legend of Zelda Breath of the Wild v0.7.0/Co-op/play/savagewind.log` 里的武器轮盘假掉落：
+  - `:21740` 附近 `liveworld: weapon wheel open: the world keeps running` / `tree: game paused (menu)`；`:21753` `drops: Weapon_Spear_050 dropped from the menu while it is open (actor ..., the one Link held, 0.7 m from us, 0.61 m from a bone) ... shown to the other player now`；`:21754` 已告诉对方；`:21763` 菜单关闭；`:21808` `our Weapon_Spear_050 ... never left the pouch: not a drop`；`:21809` `vanished here: told the other game`。整个过程中背包没有减少：**这是假掉落**，队友屏幕会看到一把被丢出/落下的武器复制品然后突然消失。
+  - `:22936` 第二次同类事件（同样的 `Weapon_Spear_050`，`the one Link held`，0.7 m / 0.61 m 骨骼），`:22937` told，`:22995/22996` 菜单关闭并 came to rest，`:23157` 又 came to rest，`:23166` vanished here。
+  - 对照真实菜单掉落：`:48896` 1.6 m / 1.57 m、`:82426` 3.5 m / 3.40 m、`:83363` 1.6 m / 1.49 m、`:84039` 1.9 m / 2.05 m，之后都由 pouch 变化确认。
+- 机制：`drops_menu_watch` 对任何 `local_paused()` 菜单都启动扫描；打开武器轮盘时游戏把在手的武器 actor 摆到离 Link 约 0.7 m、离最近骨骼约 0.61 m（轮盘姿势），而旧 `menu_seen` 仅拒绝水平距离 <0.7 m、`was_held` 骨骼距离 <`GEAR_NEAR_M`（0.6 m），于是 0.7/0.61 m 被判为菜单掉落并广播；菜单关闭后 pouch 没减少，drop 又在 actor 替换/消失时撤回。**这是“武器莫名其妙丢出来”的可复现假掉落路径**（仅本端日志证明来源；队友屏幕观感仍需对方日志/录像证实）。
+
+### 74.2 修复（MENUDROP2）
+- `runtime/coop/drops.inc` 的 `drops_menu_watch`：`g_site.pause_state & 0x04u`（武器轮盘位，见 `liveworld.inc` 的 `LW_UI_BITS`）时把 `paused` 视为 false，不把轮盘当掉落菜单扫描（轮盘里没有丢弃操作，且会移动在手武器 actor）。
+- `runtime/coop/sync_policy.h` 新增 `drop_menu_shape_ok(dx, dz, bone_dist, was_held)`：要求水平距离 >=1.2 m 且骨骼距离 >=1.0 m（曾被持有的装备）/ >=0.8 m（新出现的 actor）。`menu_seen` 改用该 helper，保留上界 `DROP_NEAR_M=4.0 m`。
+- 真实菜单掉落 1.6–3.5 m / >=1.49 m 全部通过；0.7 m / 0.61 m 的轮盘姿势被拒绝。若真实掉落贴墙而落在 1.2 m 内被漏过，菜单关闭后现有 pouch 变化 → `left our Link` / "looking for it on the ground" 兜底仍会分享。
+- 测试（`tests/test_coop_contact.inc`）：新增断言覆盖轮盘 0.7/0.61 拒绝、4 个实测真实菜单掉落点接受、1.2 m / 1.0 m 边界与 0.8 m 新 actor 边界；contact 输出 `PASS drops: weapon-wheel pose and real menu-drop shapes separated`。
+
+### 74.3 陨石杖火球不可见：原因定位，未修
+- 玩家法杖弹丸是 ActorInfo 的 Bullet actor `FireRodLv1Fire / FireRodLv2Fire / FireRodLv2FireChild`（elink `FlameBallLv2`，slink `FlameBall`），**没有 bfres/mainModel**，是纯特效 actor；同族 `IceRodLv1Ice/IceRodLv2Ice`、`ThunderRodLv1Thunder/ThunderRodLv2Thunder`。
+- `runtime/coop/shots.inc` 只跟踪“靠近本端正在跑的敌人 5 m 内的敌方弹丸”（`shot_foe`），并把 2 m 内靠近本端 Link 的当作我方而忽略（`SHOT_OURS_M` 的注释即“our own rod's shot”）；`shot_view_kind()` 对 fire/ice/shock 返回 `COOP_SHOTV_NONE`（注释“fire / ice / shock balls are effects with no model: not shown yet”）。`runtime/coop/arrows.inc` 只处理弓箭。因此**玩家的法杖弹丸没有发送路径，也没有接收端显示**，队友看不到是必然结果；这与上游 issue #92 第 3 条（元素武器/法杖的 fire/ice/thunder VFX 缺失）一致。敌方火/冰/雷弹同样只同步命中伤害，不显示飞行图像。
+- 未直接改动的原因：需要接收端视觉副本。原生 `FireRodLv2Fire` 是 Bullet actor，直接 `spawn_now` 可能带自己的 AI、移动、伤害（可能对本地敌人/玩家重复造成效果），而现有 overlay puppet 都是模型副本，没有对应 fireball 模型可复制（纯 elink 特效）。当前用户正在游玩，不能中断做隔离 A/B；没有验证过的 bullet 生成逻辑不发布，避免用新崩溃/新不同步换“能看见”。
+- 下一步（LEAD-23）：在隔离测试或停服后先验证 A) 接收端 `spawn_now("FireRodLv2Fire", pos)` 是否成功显示、是否自带 AI/伤害/物理；若显示正常再验证关 AI（或直接每帧矩阵跟随）并加玩家法杖弹丸的发现/位置/结束/命中同步事件；B) 若 A 不显示，则做特效专用 puppet（`elink: FlameBallLv2` + 触发键）并验证渲染。需覆盖 3 人、多发（陨石杖同时多颗）、弹墙/消失/跨区边界。
+
+### 74.4 本次验证
+- 完整构建 exit 0（0.6.9.5 / protocol 128），exe SHA-256 `92c6b526ab3a12ea44726d00f9fca1614f91a631c3e7e83ee0dfafda857f686c`；构建日志 `E:/肥鱼不乐园/botw-coop-research/build-20261221-menudrop.log`。
+- 18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate `CRATE=0`；contact 新增 drops PASS。
+- **未实机**：MENUDROP2 需要重启到新构建后，在武器轮盘/切武器时观察队友端不再出现假武器复制品；火球问题未修（LEAD-23）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

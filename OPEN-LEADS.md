@@ -222,6 +222,13 @@
 - **回退**：`SAVAGEWIND_COOP_FARSHARE=0`、`SAVAGEWIND_COOP_FARARROW=0`；`FARSHARE=0` 在 fork 仅关 host-local damage-only 分支（relayed 顺序保持 fork 旧序）。
 - **代码入口**：`runtime/coop_net.c`（`pack_local/pack_relayed/build_enemies_for/relay_owner/shared_by_guests`）、`runtime/coop/looks.inc`（`looks_far_players/looks_tags_frame`）、`tests/test_coop_farhost.inc`、`tests/test_coop_net.c`。
 - **构建/测试**：完整构建 exit 0，exe `67bc3c08…`；18 网络模式 + crate + 8 独立测试 PASS；guardian 已知失败 line 304；**未实机**。
+- **2026-12-21 00:26 补充**：MENUDROP2 修复武器轮盘被误判为掉落（§74）；新 exe `92c6b526…`（同版本 0.6.9.5/128）；火球不可见记为 LEAD-23（未修）。
+
+## LEAD-23 · 玩家法杖火球/冰/雷弹在队友端不可见（2026-12-21 00:26，原因已定位，未修）
+- **状态**：高优先级体验缺口；原因已定位，尚无代码改动。
+- **证据**：`runtime/coop/shots.inc` 仅跟踪敌方弹丸 near enemy（`shot_foe`，5 m）并忽略靠近本端 Link 2 m 内的（`SHOT_OURS_M` "our own rod's shot"）；`shot_view_kind` 对 fire/ice/shock 返回 `COOP_SHOTV_NONE`（"effects with no model: not shown yet"）；`arrows.inc` 只管弓箭。玩家 `FireRodLv1Fire/FireRodLv2Fire/FireRodLv2FireChild` 为 ActorInfo Bullet，elink `FlameBallLv2`、slink `FlameBall`，无 bfres/mainModel。上游 issue #92 第 3 条同样报告 rods VFX 缺失。
+- **下一步/设计**：隔离测试先验证 `spawn_now("FireRodLv2Fire", pos)` 是否显示、是否带 AI/伤害，再决定原生 AI-off 视觉副本或特效专用 puppet；随后加玩家法杖弹丸的 spawn/位置/结束/命中可靠事件（3 人、多发、撞墙/跨区）。参见 §74.3。
+- **入口**：`runtime/coop/shots.inc`（`shots_scan`、`shot_view_kind`、`shot_view_pup`、`shot_kinds`）、`runtime/coop/arrows.inc`（可借鉴的飞行事件/视觉 puppet 框架）、`Co-op/build_overlay.py`（puppet 变体）。
 
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

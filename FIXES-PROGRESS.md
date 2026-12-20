@@ -1,6 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
 
+## 2026-12-21 00:26 · 武器轮盘误判掉落修复 MENUDROP2；陨石杖火球定位（未修）（仅离线验证）
+- 用户 00:05 反馈：陨石杖火球看不到；玩家武器有时会莫名其妙被丢出来。现场为本机 guest 1 + 另 2 人，进程 33124（22:09 启动，v0.6.9.5 `67bc3c08…`）。
+- **MENUDROP2 已修（§74）**：`savagewind.log:21753/22936` 打开武器轮盘时，在手 `Weapon_Spear_050` actor 距 Link 0.7 m、距最近骨骼 0.61 m，被旧 0.7 m/0.6 m 门限当成菜单掉落发给队友，随后 `:21808 never left the pouch: not a drop`、`:21809 vanished here`（`:23166` 第二次）——背包未减少的假掉落。修复：`drops_menu_watch` 在 `pause_state & 0x04`（武器轮盘）时不扫描；`sync_policy.h drop_menu_shape_ok` 将门限提高到水平 >=1.2 m、骨骼 >=1.0 m（was_held）/0.8 m（新 actor），真实菜单掉落 1.6–3.5 m 保留，贴墙漏检由 pouch 兜底。测试新增 `PASS drops: weapon-wheel pose and real menu-drop shapes separated`。
+- **火球未修（LEAD-23 / §74.3）**：`FireRodLv2Fire` 等纯 elink 特效 Bullet（无模型），`shots.inc` 只跟敌方弹丸且 fire/ice/shock `COOP_SHOTV_NONE`；`arrows.inc` 只管弓。玩家法杖弹丸无发送/显示路径。未发布未经验证的 bullet 生成，先隔离验证原生 spawn / 关 AI 是否显示再加事件同步。
+- 构建 exit 0（0.6.9.5 / 128），exe `92c6b526ab3a12ea44726d00f9fca1614f91a631c3e7e83ee0dfafda857f686c`；18 模式 + crate PASS；MENUDROP2 未实机（需重启新构建在队友端确认轮盘不再出现假武器）。
+
 ## 2026-12-20 22:02 · 上游 v0.6.9.5 合并 + 合并后审计 AUDIT-695（仅离线验证）
 - 合并 `upstream/main` `7f31bd9..64458a9`（v0.6.9.5，tag 提交 `f3823dd`，protocol 128）；merge commit `495ba57`，应用版本 **0.6.9.5**。上游：`#145` FARSHARE（3+ 玩家远距敌人归属：g 已加载/共享条目优先，host 仅剩 damage 的条目补 owner，避免两 guest 都跑同一敌人）+ FARARROW（未渲染 avatar 的队友也按发送位置画伙伴箭头）。
 - 合并冲突仅 `runtime/coop_net.c`：保留 fork `merge_damage`/ENEMYPICK 顺序，`build_enemies_for` 按上游拆为 `pack_local`/`pack_relayed`（fork 版带 cap），合入 `farshare_on/shared_by_guests`。

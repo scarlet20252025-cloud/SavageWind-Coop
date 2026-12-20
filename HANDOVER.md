@@ -1,6 +1,17 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-20 22:02 · 当前最新状态（先读本节）
+## 2026-12-21 00:26 · 当前最新状态（先读本节）
+
+- **分支/版本**：`codex/coop-contact`；在 v0.6.9.5（merge `495ba57`，应用 0.6.9.5 / protocol 128）基础上追加 MENUDROP2；后续文档提交见 `git log -1`。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`92c6b526ab3a12ea44726d00f9fca1614f91a631c3e7e83ee0dfafda857f686c`**（0.6.9.5 / protocol 128；= v0.6.9.5 + 武器轮盘假掉落修复 MENUDROP2）。已热替换到本机 Co-op 目录（旧 exe 备份 `.prev-menudrop2`）；**正在运行的进程 33124（22:09 启动的 `67bc3c08…`）仍加载旧代码，需完整退出重开才生效。**
+- **本轮修复（§74）**：MENUDROP2 — 打开武器轮盘时游戏把手持武器 actor 摆到离 Link 0.7 m / 离骨骼 0.61 m，旧 `menu_seen` 门限（0.7 m / 0.6 m）把它误判为菜单掉落并广播（活日志 `:21753`、`:22936`，随后 `:21808 never left the pouch: not a drop`、`:21809`/`:23166 vanished here`），队友屏幕出现被丢出的假武器再消失。修复：`drops_menu_watch` 在武器轮盘位 `pause_state & 0x04` 时不扫描；新增 `drop_menu_shape_ok`（水平 >=1.2 m、骨骼 >=1.0 m/0.8 m）替代旧门限，真实菜单掉落 1.6–3.5 m 保留。详见 §74.2。
+- **未修（LEAD-23 / §74.3）**：陨石杖火球在队友端看不到。原因已定位：玩家法杖弹丸 `FireRodLv2Fire` 等为无模型 Bullet（elink `FlameBallLv2`），`shots.inc` 只跟敌方弹丸且 fire/ice/shock 的 `shot_view_kind` 为 `COOP_SHOTV_NONE`，`arrows.inc` 只管弓箭；无发送/显示路径。为避免未验证的 bullet 生成带来重复伤害/崩溃，先隔离验证原生 spawn 与 AI-off 显示，再做同步事件。
+- **已验证（自动化）**：完整构建 exit 0（无 error）；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；`test_coop_crate` `CRATE=0`；contact 新增 `PASS drops: weapon-wheel pose and real menu-drop shapes separated`；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，既有 550ms recovery 契约，未改断言/行为）。
+- **尚未验证（必须实机）**：重启到新构建后在武器轮盘/切武器时队友端不再出现假武器；火球仍未修；以及 LEAD-20/21/22 的历史实机项。全员需同一 0.6.9.5 fork SHA（protocol 128 本身与上游相同，但本 fork 使用上游忽略的事件 56–64 等）。
+- **排查与提交规范**：每项改动构建、跑网络模式 + crate、安装、更新文档、提交推送、同步交付包；未验证项保持“待实机”。异常先 `tools\collect_coop_logs.ps1` 保全各端日志。交付目录 `E:\作业\交付\SavageWind-Coop-0.6.9.5-合并版\` / `SavageWind-Coop-0.6.9.5-合并版.zip`。
+
+
+## 2026-12-20 22:02 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/版本**：`codex/coop-contact`；已合入 `upstream/main` `7f31bd9..64458a9`（**v0.6.9.5**，`f3823dd`，protocol **128**），merge commit **`495ba57`**；本轮后续文档提交见 `git log -1`。保留上游作者血缘与 fork 的 NPCMULTI/per-origin reward/WORLDPEND/物理/流量优化。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`**（0.6.9.5，protocol 128；= v0.6.9.4/AUDIT-694 + v0.6.9.5 FARSHARE/FARARROW + AUDIT-695），已安装到本机 Co-op 目录（备份 `.prev-v695`）。旧版本 `91abc0f2…`（0.6.9.4/AUDIT-694）已被取代。已推送到 origin/main 与 origin/codex/coop-contact（以实际 push 回执为准）。
