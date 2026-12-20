@@ -114,6 +114,7 @@ static bool fake_shared_prog = false;
 static bool fake_shared_inv = false;
 static bool fake_shared_rupees = false;
 static bool fake_oneworld = false;
+static bool fake_save_busy = false;
 static int32_t fake_rupees = 500;
 static int32_t fake_smallkeys = 0;
 
@@ -330,7 +331,7 @@ static bool enemyloot_on(void) { return fake_oneworld; }
 static bool fruitzone_on(void) { return false; }
 static bool fardeath_on(void) { return false; }
 static void fardead_add(uint32_t h) { (void)h; }
-static bool coop_save_busy(void) { return false; }
+static bool coop_save_busy(void) { return fake_save_busy; }
 static bool event_running(void) { return fake_in_event; }
 static bool beast_appear_from_partner(const char *f, uint32_t a) { (void)f, (void)a; return false; }
 static bool event_start(Cpu *c, uint64_t a, const char *f, const char *e) { (void)c, (void)a, (void)f, (void)e; return false; }
@@ -885,6 +886,23 @@ static void test_a6_room_reset_clears_orbcatch(void) {
     printf("PASS test_a6_room_reset_clears_orbcatch\n");
 }
 
+// (SAVEGUARD-2, 2026-12-21) A queued gate GDT write must wait while BOTW is saving.
+static void test_a7_save_busy_defers_gate_writes(void) {
+    Cpu c = {0};
+    fake_save_busy = true;
+    fake_shared_prog = true;
+    fake_in_world = true;
+    tower_late = 1u << 3;  // MapTower_03 kept from a load
+    tower_late_frame(&c);
+    assert(gdt_get_bool("MapTower_03") != 1);
+    assert((tower_late & (1u << 3)) != 0);
+    fake_save_busy = false;
+    tower_late_frame(&c);
+    assert(gdt_get_bool("MapTower_03") == 1);
+    assert(tower_late == 0);
+    printf("PASS test_a7_save_busy_defers_gate_writes\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
@@ -892,6 +910,7 @@ int main(void) {
     test_a4_orb_context_and_eager_entry();
     test_a5_acq_send_rupees_once();
     test_a6_room_reset_clears_orbcatch();
+    test_a7_save_busy_defers_gate_writes();
     printf("PASS all share idempotency tests\n");
     return 0;
 }

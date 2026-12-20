@@ -728,6 +728,29 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256：`cb26c5c4ba6450c8a0dc36e9ca08484e48842b42c454f7e18c15bda6692f756a`。
 - **未实机**：3–4 人交替捕捉/同时捕捉同一虫子的 WILDORIGIN 效果；story 满队淘汰顺序；均只有代码与合成断言证据。
 
+## 77 补齐 store 期间对 GDT 的延迟写（SAVEGUARD-2，2026-12-21 02:32）
+
+### 77.1 问题与证据
+- LEAD-21/§72.3 记录的残余：fork 自有的若干 gate 写入路径没有 `coop_save_busy()` 守卫。本段逐函数检查 `runtime/coop/gate.inc` 与 `plateau_frame.inc`，以下函数会在 `gate_frame` 或自身节流中直接调用 `gdt_set_bool` / `give_shared_item`，却没有等待 BOTW 保存结束：
+  - `ownplayed_frame`：合作场景未播放时写对方要求重放的 flag；保存期间仍累计 `free_ns` 并可能写 GDT。
+  - `tower_late_frame`：加载期间记下的 `MapTower_NN` 在回到世界后立即设置。
+  - `towerterm_frame`：把 `MapTower_NN` 的塔座 `MainField_FldObj_DownloadTerminal_A_01_<hash>` 置 1（2 s 节流）。
+  - `questbusy_frame`：held 的限时挑战完成 flag (`QUESTBUSY`) 在平静后写 GDT。
+  - `shrine_door_check_frame`：`Open_DungeonNNN` 场景未设置时补写。
+  - `plateau_frame`（`plateau_frame.inc`）：滑翔伞/英杰武器与祝福补发路径可 `give_shared_item` / `progress_mark`（写 GDT）。
+
+### 77.2 修复
+- `ownplayed_frame`：`free_now` 增加 `&& !coop_save_busy()`（保存时间不计入自由游玩，也不会在保存期间写 flag）。
+- `tower_late_frame`、`towerterm_frame`、`questbusy_frame`、`shrine_door_check_frame`：入口 `if (coop_save_busy()) return;`（保留待写状态；`towerterm_frame` 守卫在 `last_ns` 更新之前）。这些函数都是周期重入且幂等，等待后下一帧继续。
+- `plateau_frame`：顶部等待条件增加 `|| coop_save_busy()`（共享进度/世界/重载 guard 的清理分支不受影响）。
+- 与既有的 #126 SAVEGUARD 一致：只影响 GDT 写入时机，不改变写入顺序、内容或协议；`coop_save_busy` 定义仍由 `runtime/coop/hostsave.inc` 提供。
+
+### 77.3 验证
+- 新增测试 `tests/test_coop_share_idempotency.c test_a7_save_busy_defers_gate_writes`（stub 的 `coop_save_busy` 改为可控）：保存中调用 `tower_late_frame` 不写 `MapTower_03` 且保留待写位，保存结束后写入并清位；输出 `PASS test_a7_save_busy_defers_gate_writes`。
+- 完整构建 exit 0（0.6.9.5 / protocol 128）；18 网络模式 `NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch EXIT=0；`test_coop_guardian` 已知 line 304 未变。
+- exe SHA-256：`9c5a45d0ae59a56b4d23d2f6912a5698205efbd70e7614852b8bd20498e481cd`。
+- **未实机**：真实保存期间上述 flag 的延后行为；其余 `gate_frame` 子函数（`gate_pending_frame` 事件触发、`shrine_ride_*` 等）未全部审计/加守卫，列入 LEAD-21 残余继续跟进。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

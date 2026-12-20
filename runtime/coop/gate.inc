@@ -2549,6 +2549,7 @@ static bool shrine_pedestal_name(const char *n) { return !strncmp(n, "DgnObj_Ent
 static bool goal_exit_name(const char *n) { return !strcmp(n, "DgnObj_GoalExit"); }
 static struct { uint32_t dungeon; uint64_t at_ns; } door_check;  // (the scene did not start: set the flag)
 static void shrine_door_check_frame(Cpu *c, uint64_t now) {
+    if (coop_save_busy()) return;  // (SAVEGUARD-2, 2026-12-21) keep the door flag pending while BOTW saves
     if (!door_check.at_ns || now < door_check.at_ns || framepace_in_event() || local_paused()) return;
     char flag[24];
     snprintf(flag, sizeof flag, "Open_Dungeon%03u", door_check.dungeon);
@@ -2752,7 +2753,8 @@ static bool ownplayed_hold(const char *flag) {
     return true;
 }
 static void ownplayed_frame(Cpu *c, uint64_t now) {
-    bool free_now = local_in_world() && !local_paused() && !framepace_in_event();
+    // (SAVEGUARD-2, 2026-12-21) do not count save time as free play, nor write the own-played flag while BOTW saves.
+    bool free_now = local_in_world() && !local_paused() && !framepace_in_event() && !coop_save_busy();
     for (int i = 0; i < OWNPLAYED_MAX; i++) {
         if (!ownplayed[i].flag[0]) continue;
         const char *flag = ownplayed[i].flag;
@@ -2776,6 +2778,7 @@ static void ownplayed_frame(Cpu *c, uint64_t now) {
 }
 
 static void tower_late_frame(Cpu *c) {
+    if (coop_save_busy()) return;  // (SAVEGUARD-2, 2026-12-21) keep the late tower flags pending until the save ends
     if (!tower_late || !local_in_world()) return;
     for (int t = 1; t <= 15; t++) {
         char flag[16];
@@ -2822,6 +2825,7 @@ static void quest_take_note(const char *flag) {
 static void towerterm_frame(Cpu *c, uint64_t now) {
     static uint64_t last_ns;
     static int on = -1;
+    if (coop_save_busy()) return;  // (SAVEGUARD-2, 2026-12-21) no pedestal GDT write while BOTW saves
     if (!env_on("SAVAGEWIND_COOP_TOWERTERM", &on) || !local_in_world() || now - last_ns < 2000000000ull) return;
     last_ns = now;
     for (int t = 1; t <= 15; t++) {
@@ -2872,6 +2876,7 @@ static bool questbusy_hold(const char *flag) {
     return true;
 }
 static void questbusy_frame(Cpu *c, uint64_t now) {
+    if (coop_save_busy()) return;  // (SAVEGUARD-2, 2026-12-21) hold the queued quest flags until the save ends
     for (int i = 0; i < QUESTBUSY_MAX; i++) {
         char *flag = questbusy[i].flag;
         if (!flag[0]) continue;

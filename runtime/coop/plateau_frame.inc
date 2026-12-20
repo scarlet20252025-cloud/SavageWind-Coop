@@ -47,7 +47,9 @@ static void champion_reconcile(Cpu *c, uint64_t now) {
 }
 
 static void plateau_frame(Cpu *c, uint64_t now) {
-    if (!shared_prog_on() || !local_in_world() || reload_guard() || local_paused() || event_running() || spawn_hold()) {
+    // (SAVEGUARD-2, 2026-12-21) the glider/champion repairs write GDT and give items: wait while BOTW saves.
+    if (!shared_prog_on() || !local_in_world() || reload_guard() || local_paused() || event_running() || spawn_hold() ||
+        coop_save_busy()) {
         if (!shared_prog_on() || !local_in_world() || reload_guard()) {
             plateau.flags = plateau.champions = 0;
             plateau.attempts = 0;

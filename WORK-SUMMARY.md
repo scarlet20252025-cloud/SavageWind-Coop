@@ -1,6 +1,12 @@
 # SavageWind-Coop 修复工作摘要
 
 
+## 2026-12-21 02:32 · SAVEGUARD-2：保存期间 gate GDT 写入延迟（最新）
+- 起因：LEAD-21 残余——#126 SAVEGUARD 后仍有 fork/旧路径在 BOTW 保存中直接写 GDT：`ownplayed_frame`、`tower_late_frame`、`towerterm_frame`、`questbusy_frame`、`shrine_door_check_frame`、`plateau_frame`（滑翔伞/英杰补发）。
+- 修复：入口等待 `coop_save_busy()`（保留待写状态/不计保存时间），`towerterm_frame` 守卫在 `last_ns` 更新之前；其余行为与协议不变。
+- 测试：新增 `test_a7_save_busy_defers_gate_writes`（保存中不写 `MapTower_03` 且不清 `tower_late`，结束后写入并清位），share_idempotency 测试全 PASS。
+- 验证：构建 exit 0；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；exe `9c5a45d0ae59a56b4d23d2f6912a5698205efbd70e7614852b8bd20498e481cd`；未实机。
+
 ## 2026-12-21 02:19 · WILDORIGIN（wildlife 多 guest 轮询）+ STORYOLDEST（故事队列满淘汰最旧）（最新）
 - LEAD-02：host 原是单一 `wild.roster/token`；不同 guest 交替 poll 时 `if (wild.peer != origin) wild.roster.token = 0` 使上一 guest 的 `poll->previous` 对不上，caught 删除与 CATCHONE 竞速仲裁静默跳过。修复：host 按 origin 保存上一轮 roster/时间（`wild_host_roster[]`/`wild_host_at[]`），处理 poll 前载入、发送成功后写回；`wild_prev_ok` 统一 token+4 s 校验并用于 `wild_scan` 与 `wild_host_race`；RT_ON_RESET 清空。
 - LEAD-08 子项：`story_pend_add` / `story_ack_send` 满队固定覆盖 slot 0 → 改为 `slot_oldest` 按时间淘汰最旧；story pending 满队淘汰打印日志。

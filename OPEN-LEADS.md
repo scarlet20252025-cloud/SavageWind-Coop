@@ -201,7 +201,7 @@
   - multi worker `multi_in`/`multi_ctx` 原子与普通读混用（TOCTOU）；`multi_col_near` 普通读，未证明可崩但可能读混合 context。
   - fork 事件 56–63 与上游共用 protocol 128；全员必须同一 fork 构建/SHA，未来上游若分配 56–63 需重排事件号。
   - 同房间读档/手动换存档不触发 `progress_room_reset`（保留 pending 的既有设计）；host 同一会话换存档可能保留旧奖励状态。
-  - `ORBNAME=0` 时 ORBCATCH/ORBWAIT 双发宝珠（上游同源，默认 ORBNAME 开不触发）；`Appear_PGanon*` 入 RECON 后非本神兽玩家 8 次无效重试（日志噪声）；`gate_frame` 其余 fork 子函数未全部加 save-busy guard。
+  - `ORBNAME=0` 时 ORBCATCH/ORBWAIT 双发宝珠（上游同源，默认 ORBNAME 开不触发）；`Appear_PGanon*` 入 RECON 后非本神兽玩家 8 次无效重试（日志噪声）；`gate_frame` 其余 fork 子函数未全部加 save-busy guard（2026-12-21 02:32 SAVEGUARD-2 已为 ownplayed/tower_late/towerterm/questbusy/shrine_door_check/plateau_frame 补守卫，见 §77；其余仍未全审计）。
 - **代码入口**：`runtime/coop/gate.inc`、`enemies.inc`、`multi.inc`、`beast.inc`、`korok.inc`、`sharedinv.inc`、`orbcatch.inc`、`coop_net.h`；测试 `tests/test_coop_share_idempotency.c`、`tests/test_coop_beast.c`。
 - **构建/测试**：exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（0.6.9.4/128）；完整构建 exit 0；17 模式 + crate + 8 份独立测试 PASS（guardian 已知失败）；未实机。
 
