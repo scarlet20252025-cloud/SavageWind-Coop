@@ -1,6 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-21 02:32 · 当前最新状态（先读本节）
+## 2026-12-21 02:41 · 当前最新状态（先读本节）
+
+- **分支/版本**：`codex/coop-contact`；v0.6.9.5（merge `495ba57`）+ WOODFIX/HELD2/HELDMATCH + WILDORIGIN/STORYOLDEST + SAVEGUARD-2 + FARARROW-HEAD；提交见 `git log -1`。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`**（0.6.9.5 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-fh`）；**运行中的进程 33124 仍为 22:09 启动的 `67bc3c08…`，需完整重启才生效。**
+- **本轮（§78）**：FARARROW-HEAD — 头顶箭头视锥判定去掉 actor 要求，修 `ARROWONSCREEN=0` + `coop_arrow_head=1` 时屏幕内无 actor 远距队友无箭头；新增 contact 断言。
+- **已验证（自动化）**：完整构建 exit 0；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch EXIT=0；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，未改断言/行为）。
+- **未实机（高优先）**：WOODFIX 木柴/营火两端可见；LEAD-24 食材材料手持走远（需用户补充哪侧屏幕/能否移动）；对象 >120 m 同步；3–4 人 WILDORIGIN 交替捕捉；SAVEGUARD-2 保存期间延迟；FARARROW-HEAD 箭头显示；LEAD-23 法杖火球（未修，ELink 球 set 无触发键，需游戏内验证 puppet 或原生 Bullet）。全员需同一 fork 0.6.9.5 SHA。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.5-合并版\` 与同名 zip（含当前 exe、manifest、`SavageWind-Coop-0.6.9.5.zip`、文档、`01-先看这里.txt`）。
+
+
+## 2026-12-21 02:32 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/版本**：`codex/coop-contact`；v0.6.9.5（merge `495ba57`）+ WOODFIX/HELD2/HELDMATCH + WILDORIGIN/STORYOLDEST + SAVEGUARD-2；提交见 `git log -1`。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`9c5a45d0ae59a56b4d23d2f6912a5698205efbd70e7614852b8bd20498e481cd`**（0.6.9.5 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-sg2`）；**运行中的进程 33124 仍为 22:09 启动的 `67bc3c08…`，需完整重启才生效。**

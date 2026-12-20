@@ -1,6 +1,11 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
 
+## 2026-12-21 02:41 · FARARROW-HEAD：无 actor 远距队友的头顶箭头（§78，仅离线验证）
+- 根因：`looks.inc` 头顶箭头条件用 `in_tag_frustum_ok` 要求 `ra->actor`；`ARROWONSCREEN=0` + `coop_arrow_head=1` 时，屏幕内 ≤15 m 的 far_av 条目（无 actor）既无 edge arrow 也无头顶箭头。
+- 修复：`sync_policy.h arrow_head_frustum`（不要求 actor）；`looks_tags_frame` 头顶箭头改用该判定；`geometry` 仍限制 `dist<=LOOKS_TAG_FAR`、z>=0.3、|x|/|y|<=1.2。测试新增 `PASS arrows: overhead arrow frustum accepts far entries without an actor`。
+- 构建 exit 0；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；exe `41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`；未实机。
+
 ## 2026-12-21 02:32 · SAVEGUARD-2：补齐保存期间的 gate GDT 延迟写（§77，仅离线验证）
 - `runtime/coop/gate.inc`：`ownplayed_frame` 的 `free_now` 排除 `coop_save_busy()`；`tower_late_frame`、`towerterm_frame`（在更新 `last_ns` 前）、`questbusy_frame`、`shrine_door_check_frame` 入口 `if (coop_save_busy()) return;` 保留待写状态。`runtime/coop/plateau_frame.inc plateau_frame` 顶部等待条件加 `|| coop_save_busy()`。
 - 测试：`tests/test_coop_share_idempotency.c` 新增 `test_a7_save_busy_defers_gate_writes`（保存中不写 `MapTower_03` 且保留 `tower_late`，保存结束后写入并清位），`PASS`。

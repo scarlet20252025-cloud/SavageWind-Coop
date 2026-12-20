@@ -1,6 +1,10 @@
 # SavageWind-Coop 修复工作摘要
 
 
+## 2026-12-21 02:41 · FARARROW-HEAD：远距无 actor 队友头顶箭头（最新）
+- LEAD-22 残余：`SAVAGEWIND_COOP_ARROWONSCREEN=0` 且 `coop_arrow_head=1` 时，屏幕内 ≤15 m 的 `far_av` 队友（远距 fallback，`actor=0`）既无 edge arrow，又因 `in_tag_frustum_ok` 要求 `ra->actor` 而无头顶箭头。修复：新增 `arrow_head_frustum` 不要求 actor，替换头顶箭头的视锥判定（仍限 `LOOKS_TAG_FAR`、z≥0.3、|x|/|y|≤1.2）；屏幕外/遮挡仍走 edge 分支。
+- 测试：`PASS arrows: overhead arrow frustum accepts far entries without an actor`；构建 exit 0；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；exe `41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`；未实机。
+
 ## 2026-12-21 02:32 · SAVEGUARD-2：保存期间 gate GDT 写入延迟（最新）
 - 起因：LEAD-21 残余——#126 SAVEGUARD 后仍有 fork/旧路径在 BOTW 保存中直接写 GDT：`ownplayed_frame`、`tower_late_frame`、`towerterm_frame`、`questbusy_frame`、`shrine_door_check_frame`、`plateau_frame`（滑翔伞/英杰补发）。
 - 修复：入口等待 `coop_save_busy()`（保留待写状态/不计保存时间），`towerterm_frame` 守卫在 `last_ns` 更新之前；其余行为与协议不变。

@@ -789,7 +789,8 @@ static void looks_tags_frame(Cpu *c) {
         }
         // (issue #19) "Arrow over head": a small downward arrow above a partner who is on screen and visible (and has
         // no edge arrow); x/y are the nameplate's spot, menu.mm lifts it above the nameplate
-        if (want_head && !edge_arrow && !offscreen && !occluded && in_tag_frustum_ok(ra, dist, z, x, y) && narr < COOP_MAX_PLAYERS) {
+        if (want_head && !edge_arrow && !offscreen && !occluded && arrow_head_frustum(dist, LOOKS_TAG_FAR, z, x, y) &&
+            narr < COOP_MAX_PLAYERS) {
             CoopPartnerArrow *pa_out = &parrows[narr++];
             memset(pa_out, 0, sizeof *pa_out);
             pa_out->head = true;

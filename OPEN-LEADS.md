@@ -217,7 +217,7 @@
 - **残余风险/未修**：
   - 上游同源 P3：guest 本地 >16 个已加载敌人时，host `wl.heard` 3s 过期 → `shared_by_guests`/relayed 不识别的敌人仍可能双跑；修需协议/列表扩展。
   - 16 槽被 g-known/spawned 占满时，host-local fresh 条目（原 ENEMY4P 4 槽预留）等待，不保证每包 4 槽。
-  - FARARROW 无合成测试（`looks.inc` 不在网络测试 TU）；FARSHARE=0/FARARROW=0 回退未实跑。
+  - FARARROW 无完整合成测试（`looks.inc` 不在网络测试 TU，仅 §78 helper 断言）；FARSHARE=0/FARARROW=0 回退未实跑；`ARROWONSCREEN=0` + `coop_arrow_head=1` 无 actor 远距条目已由 FARARROW-HEAD（§78）改用不要求 actor 的视锥判定。
   - `test_coop_guardian.c:304` 仍失败（LEAD-13）；FARARROW 上游 `coop_arrow_head` far 近距未修。
   - v0.6.9.4 LEAD-20/21 的其他未验项（GUARDIANPICK opt-in、ORBCATCH、SAVEGUARD、多神兽、卢比单发、bmod 节点、worker TOCTOU）仍有效。
 - **验收**：3–4 人同房，host 在村庄/营地、两个 guest 远离 host 同打一处 ≥13 敌人；一人打后离开让另一人遇到；检查日志“this side runs it now/follows”只各一人运行；远距队友（>300m、无 avatar）开伙伴箭头可见；全员同 SHA 完整重启。异常先 `tools\collect_coop_logs.ps1`。

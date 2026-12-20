@@ -174,3 +174,9 @@ static inline int slot_oldest(const uint64_t *at, int n) {
         if (at[i] < at[k]) k = i;
     return k;
 }
+// (FARARROW-HEAD, 2026-12-21) With partner arrows "Always" (ARROWONSCREEN=0) and the over-head arrow on, an on-screen
+// teammate within LOOKS_TAG_FAR still gets the small overhead arrow even when it has no rendered actor yet (far_av
+// entry with sent position): in_tag_frustum_ok required an actor, so an on-screen far entry <=15 m got no arrow at all.
+static inline bool arrow_head_frustum(float dist, float tag_far, float z, float x, float y) {
+    return dist <= tag_far && z >= 0.3f && fabsf(x) <= 1.2f && fabsf(y) <= 1.2f;
+}

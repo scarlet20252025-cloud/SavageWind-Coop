@@ -751,6 +751,22 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256：`9c5a45d0ae59a56b4d23d2f6912a5698205efbd70e7614852b8bd20498e481cd`。
 - **未实机**：真实保存期间上述 flag 的延后行为；其余 `gate_frame` 子函数（`gate_pending_frame` 事件触发、`shrine_ride_*` 等）未全部审计/加守卫，列入 LEAD-21 残余继续跟进。
 
+## 78 远距无 actor 队友的“头顶箭头”补全（FARARROW-HEAD，2026-12-21 02:41）
+
+### 78.1 证据
+- LEAD-22 残余：`SAVAGEWIND_COOP_ARROWONSCREEN=0`（伙伴箭头模式 Always）且 `coop_arrow_head=1` 时，远距队友（FARARROW 在 `rav[]` 之外用发送位置补出 `far_av`，`actor == 0`）如果实际已在屏幕内且距离 ≤15 m（≤`LOOKS_TAG_FAR`），既没有 `edge_arrow`（`offscreen || occluded || dist > 15` 全假），头顶箭头条件 `in_tag_frustum_ok(ra, dist, z, x, y)` 又要求 `ra->actor`，结果完全没有箭头。
+- 代码位置：`runtime/coop/looks.inc` `in_tag_frustum_ok` 与 `looks_tags_frame` 的 `if (want_head && !edge_arrow && !offscreen && !occluded && in_tag_frustum_ok(...))`。
+
+### 78.2 修复
+- `sync_policy.h` 新增 `arrow_head_frustum(dist, tag_far, z, x, y)`（`dist <= tag_far && z >= 0.3f && |x| <= 1.2f && |y| <= 1.2f`，不要求 actor）。
+- `looks_tags_frame` 的头顶箭头条件改用 `arrow_head_frustum(dist, LOOKS_TAG_FAR, z, x, y)`；有 actor 的条目判定等效，无 actor 的 far 条目现在在屏幕内且 ≤`LOOKS_TAG_FAR` 时也能拿到头顶小箭头。屏幕外/遮挡/图外条目仍走原 `edge_arrow` 分支，不重复画。
+- 测试：contact 新增 6 条断言并输出 `PASS arrows: overhead arrow frustum accepts far entries without an actor`（≤60 m、边界 60 m、>60 m、z<0.3、|x|/|y| 超 1.2）。
+
+### 78.3 验证
+- 完整构建 exit 0（0.6.9.5 / protocol 128）；18 网络模式 `NET_ALL_OK=1`；crate 0；独立测试 8 个 EXIT=0；`test_coop_guardian` 已知 line 304 未变。
+- exe SHA-256：`41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`。
+- **未实机**：无 actor 的远距队友在屏幕内出现头顶箭头；`looks.inc` 不在网络测试 TU 内，只有 helper 断言与代码审查。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

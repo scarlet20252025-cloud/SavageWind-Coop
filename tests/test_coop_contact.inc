@@ -568,6 +568,14 @@ static int contact_main(void) {
         assert(slot_oldest(a3, 4) == 3);
     }
     puts("PASS story: full queue evicts the oldest pending entry");
+    // (FARARROW-HEAD, 2026-12-21: no-actor far teammate on screen still gets the overhead arrow within LOOKS_TAG_FAR)
+    assert(arrow_head_frustum(10.0f, 60.0f, 5.0f, 0.5f, 0.5f));
+    assert(arrow_head_frustum(60.0f, 60.0f, 5.0f, -1.2f, 1.2f));
+    assert(!arrow_head_frustum(60.1f, 60.0f, 5.0f, 0.0f, 0.0f));
+    assert(!arrow_head_frustum(10.0f, 60.0f, 0.2f, 0.0f, 0.0f));   // behind the near plane
+    assert(!arrow_head_frustum(10.0f, 60.0f, 5.0f, 1.21f, 0.0f));  // outside the frustum margin
+    assert(!arrow_head_frustum(10.0f, 60.0f, 5.0f, 0.0f, -1.3f));
+    puts("PASS arrows: overhead arrow frustum accepts far entries without an actor");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");
