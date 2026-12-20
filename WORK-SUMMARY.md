@@ -1,5 +1,14 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-20 12:45 · 合并上游 v0.6.9.3 / v0.6.9.4（最新，仅离线验证）
+- 用户：“又更新了” → 合并 `upstream/main` `7f31bd9..64458a9`（8 commits、30 files +2325/-145；tag v0.6.9.3 / v0.6.9.4；0.6.9.4 / protocol 128 不变）；`merge --no-ff` 合并提交 **7c19bd8**；保留上游 Jaumjvrs/6576576/kdsirius 提交血缘。
+- 上游内容直接对应本会话遗留：#125 3+玩家每帧 HLE 泄漏（2+伙伴在屏、120fps 约10分钟耗尽崩溃）+ worker/relay 竞态；#114 神兽地图点/加入不依赖 Shared progression + 死亡 reload 恢复；#124 3人/shared cutscenes off/被拒重试的 Blight Boss 缺失与黑屏；#126 SAVEGUARD 保存中延后 co-op GDT 写入；#72 神社计数只计本体120个、出神龛立即修复（solo 也修）；#144/#31 奖励幂等（任意已开 flag 不再发物品、CompleteTreasure/Clear 顺序、宝珠同祠≤1、CHESTOWNFLAG、菜单去重）、ORBCATCH 补发 Shared progression 漏的宝珠；Yiga reveal 删除保护；0.6.9.2 的 Guardian/商旅/马/动物/ORBNAME 保留。
+- 冲突适配：保留 fork per-origin `reward_route()`（加 `clear_done` 字段，不引入全局 peer_clear/peer_ev）；保留 STORYGUARD（+上游 solo 检查 oe）与 BEASTLATE（host 在 MainField 向神兽内晚到队友发 11 类进度，并与上游公告/全 peers catch-up/重试合并）；保留 NPCMULTI road、动态 PROTOCOL 检测、启动器文件（build_coop.sh 取并集）；multi.inc MULTI_SWAP 并集（fork gearsnd_h/actsnd_h/snd_step_map/astree_noshield + 上游 gearlag），休眠重置采用上游 bmod_release+保留 HLE 句柄；commands 保留 fork 重置块并加 `share_boot_reset()`。
+- 额外：fork 事件号 58 冲突（kill_probe KILL_QUERY=58 vs RUPEE_SHARE=58）→ `COOP_EV_RUPEE_SHARE=63`（60 PLATEAU/61 STRIKE/62 FLIGHT；RUPEE_SHARE 默认关）。
+- 上游新测试适配 fork 桩：beast/shrine_korok 去掉重复 EvWorld typedef；share_idempotency 补 fork gate 依赖 stub 且 grant stub 记录 EV_WORLD/EV_ITEM（非改行为）。
+- 验证：构建 exit 0；exe `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（0.6.9.4 / protocol 128）；17 网络模式 PASS、crate PASS；上游 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch 全 PASS；**test_coop_guardian 仍因既有 LEAD-13（fork 550ms beam recovery 锁 vs 上游 shot 后立即释放）失败**，未改行为/未改断言。仅离线，未实机（LEAD-20）。
+- 已安装/双分支推送/交付包见 HANDOVER 与交付说明。
+
 ## 2026-12-19 12:55 · 合并上游 v0.6.9.2 + NETSAVE2（最新，离线验证）
 - 用户：`尽量不破坏联机体验`；`官方又更新了，记得合并并学习经验`。
 - 合并上游 `upstream/main` `7f31bd9`（tag v0.6.9.2，作者 Jaumjvrs，9 files +190/-16）到 `codex/coop-contact`，保留血缘；版本 0.6.9.2 / protocol 128。解决 `gate.inc`（ORBNAME 写入 fork `reward_route()->shrine`）与 `roadnpc.inc`（保 fork `road_sync_name`/多 guest 循环，接 `road_retry`/`road_near`）冲突，未重新引入全局奖励路由。

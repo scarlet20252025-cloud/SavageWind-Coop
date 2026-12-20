@@ -1,5 +1,13 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-20 12:45 · 合并上游 v0.6.9.3 / v0.6.9.4（#125/#114/#124/#126/#72/#144/ORBCATCH；§71，仅离线验证）
+- 用户：“又更新了”（承接“尽量不破坏联机体验”）。`upstream/main` `7f31bd9..64458a9`（8 commits、30 files +2325/-145，tag v0.6.9.3 / v0.6.9.4）以 `merge --no-ff` 合入 `codex/coop-contact`，合并提交 **7c19bd8**；版本 **0.6.9.4** / protocol **128** 不变。
+- 上游关键修复：#125 3+玩家每帧 HLE 泄漏（2+伙伴在屏、120fps 约10分钟耗尽崩溃）/worker/relay 竞态（原子 multi_in、_Thread_local multi_mine、bmod_release+保留 HLE 句柄、relay 锁外发）；#114 神兽地图点/旅行点对队友公布（不依赖 Shared progression）及死亡 reload 恢复；#124 3人/shared cutscenes off/被拒重试的 Boss 缺失与黑屏（全 peers catch-up、500ms 重试、SiteBoss 半径）；#126 SAVEGUARD 保存中延后 co-op GDT 写入；#72 只统计本体120神社/出神龛立即修复（solo 也修）；#144/#31 EV_WORLD/EV_ITEM 幂等（任意已开 flag 不再发物品、CompleteTreasure/Clear 顺序、宝珠同祠≤1）、CHESTOWNFLAG、菜单事件去重、`orbcatch.inc` 补发 Shared progression 漏的宝珠（扣已付心/精力）；Yiga reveal 删除保护。
+- 冲突适配（保 fork）：per-origin `reward_route()`（新增 `clear_done`）替代全局 peer_clear/peer_ev；STORYGUARD（含上游 solo 检查 oe）；BEASTLATE（host 在 MainField 向神兽内晚到队友发全部进度）与上游公告/全 peers/重试合并；NPCMULTI 扫描保留；`build_coop.sh` 保留动态 PROTOCOL 检测与并集文件列表；`multi.inc` MULTI_SWAP 并集并采用上游 bmod_release 句柄保留。
+- 额外修复：fork 事件 58 冲突（kill_probe KILL_QUERY=58 vs RUPEE_SHARE=58）→ `COOP_EV_RUPEE_SHARE=63`（60 PLATEAU、61 STRIKE、62 FLIGHT；RUPEE_SHARE 默认关）。
+- 上游新测试适配 fork 桩：beast/shrine_korok 去重 EvWorld typedef；share_idempotency 加 fork gate 依赖 stub 并让 grant stub 记录 EV_WORLD/EV_ITEM。
+- 验证：构建 exit 0；17 网络模式 PASS、crate PASS；上游 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch 全 PASS；**test_coop_guardian line 304 仍因既有 LEAD-13（550ms beam recovery 锁 vs 上游 shot 立即释放）失败**，未改语义/断言。仅离线，未实机。exe `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`。
+
 ## 2026-12-19 12:55 · 合并上游 v0.6.9.2（7f31bd9）+ 学习其经验 + NETSAVE2（§70，仅离线验证）
 - 上游 v0.6.9.2（作者 Jaumjvrs，tag v0.6.9.2，9 files +190/-16）：Guardian 改瞄更近玩家 + avatar 感知位置 `+0x430`、灵魂球 ORBNAME 去重、商旅复制保活/5s 重试/无马骑手不发、玩家马按 HORSEMINE 实骑记录判定、运行时动物复制半径 45m。`merge --no-ff` 保留血缘；冲突在 `gate.inc`（ORBNAME 适配 fork 的 `reward_route()->shrine`，不引入全局 `peer_clear_name`）与 `roadnpc.inc`（保留 fork `road_sync_name`/多 guest 循环，接上游 `road_retry`/`road_near`）。经验详见 §70.2。
 - 风险注记（LEAD-19）：GuardianPick 函数注释自述“NOT WORKING YET, so OFF by default”，实际调用默认 ON，changelog 称已修——保留上游默认 on，待实机验证；不把发布说明当证据。

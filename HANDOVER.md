@@ -1,6 +1,21 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-19 12:55 · 当前最新状态（先读本节）
+## 2026-12-20 12:45 · 当前最新状态（先读本节）
+
+- **分支/HEAD**：`codex/coop-contact`；本轮将上游 **v0.6.9.3 / v0.6.9.4**（`7f31bd9..64458a9`，tag v0.6.9.4，protocol 128）以 `merge --no-ff` 合入，合并提交 **7c19bd8**（保留 Jaumjvrs/6576576/kdsirius 提交血缘）；已推送 origin/main 与 origin/codex/coop-contact。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（**0.6.9.4**，protocol 128；= 上游 v0.6.9.4 + 本 fork 的 VAHICE/VAHWATER2、GANDAMAGE/SHCEND、NPC/Magnesis 加固、NETSAVE/NETSAVE2、per-origin reward_route/STORYGUARD/BEASTLATE/NPCMULTI/RECON 等）。已安装到本机 Co-op 目录并同步启动器；**运行中的旧进程必须完全退出重开才生效**；所有玩家需同版本同 SHA。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（目录名沿用；内含 0.6.9.4 的 exe/manifest/全包/文档/`01-先看这里.txt`）。
+- **本轮修复摘要**（详见 `docs/contact-decisions.md §71` 与 `FIXES-PROGRESS.md`）：
+  - 上游 #125（3+ 玩家每帧 HLE 泄漏/worker/relay 竞态）、#114（神兽地图点/旅行点对队友公布，不依赖 Shared progression；死亡 reload 恢复）、#124（3 人/shared cutscenes off/被拒重试的 Blight Boss 缺失与黑屏）、#126（SAVEGUARD 保存中延后 co-op GDT 写入）、#72（神社计数仅本体 120 个、出神龛立即修复，solo 也修）、#144/#31（奖励幂等、CompleteTreasure/Clear 宝珠归属、CHESTOWNFLAG、菜单事件去重、ORBCATCH 补发漏宝珠）、Yiga reveal 删除保护。
+  - 冲突适配保留 fork：per-origin `reward_route()`（新增 `clear_done`；不引入全局 peer_clear/peer_ev）、STORYGUARD（+上游 solo 检查 oe）、BEASTLATE（host 在 MainField 也能向神兽内晚到队友发 11 类进度，与上游 #114/#124 合并）、NPCMULTI、动态 PROTOCOL 检测与启动器文件；multi.inc MULTI_SWAP 取并集，休眠重置采用上游 bmod_release+保留 HLE 句柄。
+  - 额外修复：fork 事件号 58 冲突（KILL_QUERY=58 vs RUPEE_SHARE=58）→ `COOP_EV_RUPEE_SHARE=63`（60=PLATEAU、61=STRIKE、62=FLIGHT；RUPEE_SHARE 默认关）。
+  - 上游新测试适配 fork 桩：beast/shrine_korok 去掉重复 `EvWorld` typedef；share_idempotency 补 fork gate 依赖 stub 且 grant stub 记录 EV_WORLD/EV_ITEM。
+- **已验证（自动化，仅离线）**：`Co-op/build_coop.sh` exit 0（0.6.9.4 / protocol 128，无 error）；17 网络模式全 PASS、`test_coop_crate` PASS；上游新增 `test_coop_downed`、`test_coop_downed_die`、`test_coop_multi`、`test_coop_beast`、`test_coop_yiga_reload`、`test_coop_shrine_korok`、`test_coop_share_idempotency`、`test_coop_orbcatch` 全 PASS。
+- **已知失败（既有问题，未掩盖）**：`tests/test_coop_guardian.c` 第 304 行 `assert(!beam_guardian_aiming(1001u))` 失败——本 fork `beam_shot_send` 设 `foe->beam_launch_ns=now` 保留 550ms beam recovery 锁，上游测试期望发射后立即释放（LEAD-13）；本轮未改行为、未改断言。
+- **尚未验证（必须实机）**：3+ 玩家长时间稳定性（#125 HLE 泄漏/relay 锁）、神兽地图点/加入/Boss 重现（#114/#124）、Yiga、保存保护（#126）、神社计数/修复（#72）、奖励幂等/宝珠补发及 ORBCATCH（#144/#31）；本轮全部仅离线验证，无多人回归无 FRP 实测（LEAD-20，以及历史 LEAD-13/15/16/17/18/19）。
+- **排查与提交规范**：先读 `docs/contact-decisions.md`（最新 §71）、`docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`、`OPEN-LEADS.md`；每项改动构建、跑 17 模式 + crate + 上游 CI 测试、安装、更新文档、提交推送、同步交付包；不清楚的根因保持“假设/待验证”；异常先 `tools\collect_coop_logs.ps1` 收集双端日志。
+
+## 2026-12-19 12:55 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/HEAD**：`codex/coop-contact`；本轮把上游 **v0.6.9.2**（`7f31bd9`，tag v0.6.9.2，protocol 128）以 `merge --no-ff` 合入（保留上游作者/Jaumjvrs 血缘），并叠加本 fork 的 NPCMULTI、per-origin 奖励路由、NETSAVE/NETSAVE2；已推送 origin/main 与 origin/codex/coop-contact（合并提交 **a6223fd**）。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（**0.6.9.2**，protocol 128；= 上游 v0.6.9.2 + 00:03 GANDAMAGE/SHCEND + 00:45 NPC TTL/发送/迟滞/平滑/每帧写位姿 + 磁力 MAGPROX/obj_active_keep/MAGSEND + 23:45 VAHICE/VAHWATER2 + 04:03 NETSAVE 首版 + 本轮 **NETSAVE2 整树比较/NETSAVE=0 回退**）。已安装到本机 Co-op 目录并同步启动器；**运行中的旧进程需完全退出重开才生效**；朋友也需换 0.6.9.2 同 SHA 构建。

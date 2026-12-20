@@ -78,7 +78,7 @@
 **选择**　恢复 `animal_name()` 中的 `"Kokko"`（enemies.inc）：咕咕鸡重新按动物（Enemy 表，位置/AS 跟随）同步，行动端生成的反击鸡群会以 `SPAWNED` 运行时条目复制到对方；反击过场 `Demo013_0` 仍由 `local_reaction()` 保持本机（不重发 EV_STORY、不恢复 `story_hold` 阻塞等待），所以旧死锁不会回来。代价：双方各自的鸡位置/AI 可能短时不一致、可能短暂重复；抱鸡（`CARRYOWN`）沿用已有保护。
 **DOORSTATE 现象/证据**　队友开房门：本机日志 13:57:52 `doors: the other player plays DoorSlideOpenR: TwnObj_Village_SheikerDoor_A_01 opens here (Slide, 0.9 m)`，13:57:56 本机 `closed again (Close_Slide)`（固定 3.5 s 计时）。用户反馈另一边门是关的且出不来、打不开。`doors.inc` 本来就是“只播动画、不动本地门的 AI 和碰撞”（见文件头注释），开门时长/碰撞两端各自不同 → 会出现一端显示开、另一端仍堵死。14:00:11 后 host 状态包停止，本机 14:00:21 记 `host lost (no state packet for 10 s)`，本机无 FATAL；朋友端崩溃需其 `Co-op/play/savagewind.log` / `exit.log` 才能定位，现有证据不能归因于门。
 **选择**　在真正的门 AI/碰撞状态同步实现前，`doors_on()` 改为默认关闭的 opt-in：仅 `SAVAGEWIND_COOP_DOORS=1` 时恢复旧的仅动画行为；默认各端门完全本地处理，避免“看着开、走不过/被关在里面”。没有协议变更。
-**验证**　2026-12-17 14:07 构建 `Co-op/build_coop.sh` exit 0；`build/coop-dist/Co-op/savagewind.exe` SHA-256 `40a883cc8df4b0085d0a5e4387addacdb9feb6b3c0be063d244c1f7c61ccf301`，`SavageWind-Coop.zip` SHA-256 `e37fded8803b5fe69b6a246df37d30d4f1aefc2f7de89385f79dcaad8a61a228`（0.6.7，protocol 127）；`tests/test_coop_net.c` 17 模式全 PASS。已覆盖本机游戏目录的 Co-op 文件（保留 play/local；`savagewind.ini` 已是 Direct、39.108.93.52:10010、code 233）。
+**验证**　2026-12-17 14:07 构建 `Co-op/build_coop.sh` exit 0；`build/coop-dist/Co-op/savagewind.exe` SHA-256 `40a883cc8df4b0085d0a5e4387addacdb9feb6b3c0be063d244c1f7c61ccf301`，`SavageWind-Coop.zip` SHA-256 `e37fded8803b5fe69b6a246df37d30d4f1aefc2f7de89385f79dcaad8a61a228`（0.6.7，protocol 127）；`tests/test_coop_net.c` 17 模式全 PASS。已覆盖本机游戏目录的 Co-op 文件（保留 play/local；`savagewind.ini` 已是 Direct 联机配置（地址与房间码不记录））。
 **未测/下一步**　双端都需更新到同一新构建（含本提交）才能共同生效；三机/真实画面验证待做。真正的房门状态同步有待研究门 AI/碰撞接口（不是 play_anim）；朋友闪退需取回其日志再定位。开关 `SAVAGEWIND_COOP_DOORS=1` 仅用于对比旧行为，不建议日常开启。
 
 ## 10 地图传送到队友 + 遥控炸弹导致 host 崩溃（MAPTPBOMB，2026-12-17，提交 3721213）
@@ -528,6 +528,57 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 新 exe SHA-256 **`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`**（`build/coop-dist/Co-op/savagewind.exe`，0.6.9.2 / protocol 128）。
 - 测试：新编译 `tests/test_coop_net.c` 17 模式全 PASS（contact 模式含 `PASS net budget: enemy packet / event ack / AS tree send pacing`、beam/combat/reward 等上游合成断言）；`tests/test_coop_crate.c` PASS（CRATE=0）。
 - 本轮已完成：源码合入与冲突适配、文档更新、安装到本机 Co-op（保留 `play`/`local`/settings/mods）、需全员换 0.6.9.2 同 SHA 构建、合并提交 `a6223fd` 推送 origin 双分支、交付包更新（其中合并提交 SHA 见 `git log --first-parent -1`）。未实机：GuardianPick 目标获取是否真的瞄准射击（上游注释自相矛盾）、感知位置、灵魂球恰好一份、商旅/动物复制半径与 5 s 重试、玩家马归属、rider 成对、NETSAVE2 在移动场景是否维持 20 Hz 及实际流量下降幅度。全部合成测试通过不等于实机验证。
+
+## 71 合并上游 v0.6.9.3 / v0.6.9.4（#125 / #114 / #124 / #126 / #72 / #144 / ORBCATCH，2026-12-20 12:45，合并提交 7c19bd8）
+
+### 71.1 范围与上游修复
+
+- 用户：“又更新了”，要求合并并学习经验（承接上一轮 `尽量不破坏联机体验`）。上游 `upstream/main` 从 `7f31bd9` 到 `64458a9`（8 commits，30 files +2325/-145，tag `v0.6.9.3`、`v0.6.9.4`）；用 `merge --no-ff` 合入 `codex/coop-contact` 保留上游作者历史，合并提交 **7c19bd8**；`Co-op/VERSION` 升到 **0.6.9.4**，protocol **128** 不变。
+- 上游修复（独立于本 fork，直接对应本会话历史问题）：
+  - **#125（3+ 玩家崩溃/竞态）**：自 0.6.3 起 2+ 伙伴在屏时每帧泄漏一点 HLE 内存，120fps 约 10 分钟耗尽后关闭；`multi.inc` 把 `multi_in/multi_ctx` 改原子访问、`multi_mine` 改 `_Thread_local`、新增 `multi_foreign()`（`coop.c`，在 astree/nodepos/avatar 的 worker hook 跳过外来线程）；reload 后未用的 avatar context 现在 `bmod_release()` hn 节点并保留不可释放的 HLE 句柄（chem/bolt/fik/wbinds/glide/mg/mag/...），取代 fork 原先 hn_keep/chemfx_keep 的临时保护；`coop_net.c` 的 relay（AS tree/pose）改为释放 mutex 后再 `coop_sendto`，消除网络线程锁内发包阻塞。
+  - **#114（神兽加入/地图点）**：在神兽内的玩家向所有已连接玩家发 `Location_Remains<Beast>` 与 `Enter_Remains<Beast>`（加入时与新玩家加入时），不依赖 Shared progression / Shared cutscenes；`sharedinv.inc` 的 `sinv_loc_peer`/`sinv_loc_frame` 对神兽地图点放行，并在死亡 reload 用 `session_beast_loc` 恢复（`reloadsync_apply`）。
+  - **#124（神兽 Boss 缺失/黑屏）**：`beast_catchup_frame` 跟踪同神兽的全部远端玩家（不只主 partner），新玩家加入重置 3 轮 catch-up，并新增 `IsGet_App_<Beast>Relic`；`beast_join` 被拒时 500ms 后重试而非永久丢弃；`castle_enemy_radius` 对全部 `Enemy_SiteBoss_*` 用 250m（含四神兽）。
+  - **#126 SAVEGUARD**：`hostsave.inc` 新增 `coop_save_busy()`（BOTW GameSaveMgr/SaveMgr 正在保存/读档，15s cap）；gate/sharedinv/memories/beast 等在保存期间延后 out-of-band GDT 写入；savestuck 增加 gdt c18/saveProhib 与线程转储。
+  - **#72 / #31（神社计数）**：只统计本体 120 个 `Dungeon000..119`（排除 DLC 120..135）；离开神龛后立即（1s 节流）修复 `DungeonClearCounter`/king 旗标；`runtime/coop.c` 非联机/单独读档时也调用 `shrine_count_frame`。
+  - **#144 / #31（奖励幂等/灵魂球）**：`world_event` 对**任意**已在本地为 1 的 flag 不再发物品（覆盖 hashid==0 的剧情/任务，如 Water_Relic_ArmorSend 双卓拉服；`FARQUEST` 分支被通用检查取代删除）；`ORBNAME` 遇 `CompleteTreasure_DungeonNNN` 时额外检查 `Clear_<name>` 是否已开（`RewardRoute.clear_done`），已在本地清过则跳过宝珠；神龛内 `orb_wait` 同神龛最多 1 个宝珠；`world_frame` 增加 `orb_enter` 在事件前的种子读数与 `preserve_orb`（宝珠不被误记到刚结束剧情 flag 的 pouch 差值）；`menu_share` 增加事件期 `dedup_event`/`had` 以扣除本地场景自己给的同一奖励；`CHESTOWNFLAG` 在 `chest_mine_pouch` 先发仍在开着的剧情 flag、让箱子物品留在箱子（`acq_send` 顺序）；`world_flag_priority`/`world_flag_open_acq` 按优先级保留同 tick 的奖励 flag，`acq_allows_item` 只允许 `Clear_Dungeon*` 携带 `Obj_DungeonClearSeal`。
+  - **ORBCATCH（#31 后续）**：新 `runtime/coop/orbcatch.inc`（含于 gate.inc）：记录 Shared progression 补开但未随带宝珠的神龛（`Clear_DungeonNNN`，不含 `Clear_Remains` 兽），本地已得该神龛宝珠则取消；5s 静默后结算，`Orbs = shrines - paid`，`paid` 为同批补开时同步升到伙伴水平的心/精力所花 4 颗/步（兽的心脏容器不计）；`sharedinv.inc` 在应用升级时 `orbcatch_upgrade`，应用循环中 `orbcatch_take` 补发；`SAVAGEWIND_COOP_ORBCATCH=0` 关闭。
+  - **Yiga #135/#136**：`enemies.inc` 记录 reveal unit/state/dying 检查（`PROC_STATE==3`、`+0x178<0`、unit detached）；`enemies_frame.inc` 删除/跳过被 reveal 持有的 Yiga；`commands.inc` 重置 yigarep。
+  - **0.6.9.2 既有内容**：Guardian 改瞄更近玩家、AVAIMPOS、商旅/马/动物半径与 HORSEMINE、ORBNAME（已在上一轮合入）继续有效。
+
+### 71.2 冲突与语义适配（保留 fork 行为）
+
+- `gate.inc`：
+  - 保留 fork 的 per-origin `reward_route()`（`pending_routes.inc` 新增 `clear_done` 字段），不引入上游全局 `peer_world_taken/chest/map`、`peer_clear_name/peer_clear_done_before`、`peer_ev_*` 或 `peer_ev_*` 保存/恢复；`world_event_from` 保持 `reward_route()` 按 origin 独立。
+  - ORBNAME/CompleteTreasure 写 `reward_route()->shrine` 并设置 `reward_route()->clear_done`；宝珠接收用 `reward_route()->shrine`/`clear_done`；`orb_wait` 采纳上游“同祠最多 1 颗”及 `had` 语义，保留 fork 的 `orb_due`/`retry_ns` 重试逻辑。
+  - `menushare` 采用上游 `dedup_event/had` 与新 `menu_share_push` 签名（chest/map 来自 reward route）；`world_event` 采用上游通用“flag 已为 1”幂等检查与 `already %s here` 日志，删除被取代的 FARQUEST 独立分支（QUESTBUSY 保留）；保留 fork 的 `gdt_set_bool` 失败 defer + `world_pend_add_ex`。
+  - `world_frame` 合并 fork 的 RUPEE_SHARE `stand_pending/scene_recent` 与上游 `prev_orbs/preserve_orb`；`orb_enter` seeding 自动并入；保留 fork 的 `world_pend_frame`/RECON/plateau 逻辑。
+  - `world_flag_open_acq`（上游新增）在 flag-only 分支额外调用 `recon_note_local(&w, NULL, 0)`，让 host 的 RECON journal 也记录被降级为纯 flag 的奖励。
+- `beast.inc`：合并 fork 的 **BEASTLATE**（host 在 MainField 也可向神兽内的晚到队友发进度，11 类 flag：terminals 0..4、Access_AllTerminal、Die_PGanon、Clear_Remains、IsGet_App_Relic、Enter_Remains、Appear_PGanon（仅本地 Boss 未死））与上游 **#114/#124** 公告、全同区 peers 追踪、新玩家加入重置轮次、三轮 catch-up；统一用 `target` 区域、`peers_here` 掩码和 `rounds` 控制；保留上游 `beast_join` 重试/暂停/spawn_hold/保存保护。
+- `story.inc`：保留 fork 的 **STORYGUARD** 策略（只共享外层为共享 `Demo*`/`SDemo_*` 或对白 `Npc_*` 中被调用的过场；`Water_Relic`/`RinelMt` 等 quest flow 的内层 Demo 保持本地，避免 Lynel 过场全员冻结）；采纳上游 solo 检查同时比对 `of` 与 `oe`（清除只在 entry 出现的 ClearRemains 等）。fork 的 `story_started` 无 `Cpu *c` 参数（已移除上游阻塞式 `story_hold`），将上游新增调用改回 5 参。
+- `multi.inc`：`MULTI_SWAP` 取并集，保留 fork 的 `gearsnd_h/actsnd_h/snd_step_map/astree_noshield` 并加入上游 `gearlag`；休眠重置采用上游形式（`bmod_release` hn 节点 + 保留 chem/bolt/fik/wbinds 等 HLE 句柄 + `*m = multi_pristine`），删除 fork 的 hn_keep/chemfx_keep 兼容块；原子字段/线程保护自动并入。
+- `commands.inc`：保留 fork 的 `progress_room_reset()`/recon/beam/kill 清理块，追加 `share_boot_reset()`；上游 `wb5_mem/gearsnd_h/actsnd_h` 与 yigarep 清理自动并入。
+- `build_coop.sh`：保留 fork 从 `COOP_VERSION` 动态读取 `PROTOCOL`（不采用上游硬编码 `PROTOCOL=128`，避免今后再次漂移）；复制列表取并集（fork 的 `launcher_common.ps1`/`setup_coop.ps1` + 上游的 `look_clips.py`/`armor_dye.py`）。
+- **事件号 58 冲突修复**：fork `kill_probe.h` 使用 `COOP_EV_KILL_QUERY=58`/`KILL_CONFIRM=59`，而 fork `coop_net.h` 的 RUPEE_SHARE 也用 58；本次把 `COOP_EV_RUPEE_SHARE` 改为 **63**（60 PLATEAU、61 STRIKE、62 FLIGHT 已占用；RUPEE_SHARE 默认关闭）。protocol 仍 128，无 wire 布局变化。
+- **上游新测试适配 fork**（只为让 fork 头/桩可编译，不改断言）：`tests/test_coop_beast.c`、`test_coop_shrine_korok.c` 删去与 fork `coop_net.h` 重复的本地 `EvWorld` typedef（同为 116B，字段序不同但仅按名访问）；`tests/test_coop_share_idempotency.c` 增加 fork gate.inc 依赖桩（Enemy.spawned/strike、StrikeTrack、reload_guard、flight_in/flight_take/enemy_area、fardead_hash/n、revive_streak、hostsave_owns_lock、korok_hold_reset、story_reset_room、coop_net_player_session/my_id/dish_session/send_grant、tp_poke），并让 `coop_net_send_grant` stub 记录 EV_WORLD/EV_ITEM 以便测试的 `sent_ev_n` 计数与上游一致。
+
+### 71.3 学习到的经验
+
+1. **3+ 玩家长时间崩溃/卡顿要查每帧小泄漏与跨线程共享**：#125 的 HLE 每帧泄漏在 120fps 约 10 分钟耗尽，与之前“3 人神兽内打完 Boss 后异常/卡顿”的报告高度相关；dormant context 重置要 `bmod_release` 节点并保留不可释放的 HLE 句柄；网络 relay 不要持锁 send。
+2. **奖励幂等不止“箱子/神庙”：任何 flag 已开就不能再发物品**：#144 将检查推广到无 hashid 的剧情/任务（双卓拉服）；奖励发送方同 tick 多 flag 时按优先级保留主奖励（`world_flag_priority`），物品只允许绑定正确来源（`acq_allows_item`）。
+3. **先到的是 CompleteTreasure，不一定是 Clear**：宝珠归属必须结合两者；神龛内暂存与离开时 balance（`orb_due`）+ 上游同祠去重/ORBCATCH 扣已付心/精力，避免重复或漏发。
+4. **Shared progression 补开内容要补齐其附带奖励**：ORBCATCH 是状态差额补偿而非广播重放；账要扣掉已花掉的宝珠，5s 静默窗口内收到的自有宝珠可撤销补发。
+5. **存档期间不要旁路写 GDT**：SAVEGUARD 把 co-op 写入推迟到游戏保存/读档完成，避免存档与进度共享竞争（#126）。
+6. **神兽/地图/Boss 流程要独立于 Shared 选项、覆盖 3+ 玩家并可重试**：#114/#124 的公告、全 peers catch-up、失败 500ms 重试。
+7. **实体生命周期尊重引擎**：被 reveal action 持有的 Yiga 不可删除；复制距离须在引擎保活半径内、被删/失败要退避；骑手与坐骑成对；马所有权靠真实骑乘记录。
+
+### 71.4 验证与边界（仅离线）
+
+- 完整构建 exit 0（无 error），输出 0.6.9.4 / protocol 128；exe SHA-256 `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`。
+- `tests/test_coop_net.c` 17 模式全 PASS（含 net budget、上游 beam/combat/reward/crates/scenes 等合成断言）；`test_coop_crate` PASS。
+- 上游 CI 新增测试在本 fork 上全 PASS：`test_coop_downed`、`test_coop_downed_die`、`test_coop_multi`、`test_coop_beast`（含 #114/#124 公告与 retry、solo entry 检查）、`test_coop_yiga_reload`、`test_coop_shrine_korok`、`test_coop_share_idempotency`、`test_coop_orbcatch`。
+- **已知 FAIL**：`tests/test_coop_guardian.c` 第 304 行 `assert(!beam_guardian_aiming(1001u))`（LEAD-13 既有契约差异：fork `beam_shot_send` 设 `foe->beam_launch_ns=now` 保留 550ms beam recovery 锁，上游测试期望 shot 后立即释放）；本轮未改行为、未改断言。
+- 首次构建因 fork `story_started` 为 5 参而上游调用改 6 参报 `too many arguments`；按 fork 签名修正并重编成功（非功能 bug）。
+- **未实机**：3+ 玩家长时间稳定（#125 HLE/relay）、神兽地图点/加入/Boss 重现（#114/#124）、Yiga、保存保护、神社计数、奖励幂等/宝珠补发（#144/#68）、ORBCATCH。无多人回归，无 FRP 流量对照（NETSAVE2 见 §70/LEAD-18）。
 
 ## 后续追加格式
 

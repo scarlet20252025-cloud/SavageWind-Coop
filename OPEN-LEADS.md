@@ -106,7 +106,7 @@
 - **状态**：待验证/待讨论（中高）
 - **已做**：合入上游 v0.6.9 `a37f491`（protocol 128），解决 gate.inc/coop_net.c 冲突；17 网络模式 + crate + 上游 downed 两测试通过；构建/安装完成（exe `66d8df4f…`）。
 - **新问题**：
-  1. `test_coop_guardian.c` 断言 `beam_shot_send` 后 `!beam_guardian_aiming(1001u)` 失败：本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now`（保持 550ms beam recovery 锁，源自本地 48bc95a），上游测试期望 shot 立即释放 pre-shot grace lock。需决定：保留本地防 owner 换手语义并更新测试，或按上游改回；实机验证 Guardian 炮弹飞行中 owner 是否被换手。
+  1. `test_coop_guardian.c` 断言 `beam_shot_send` 后 `!beam_guardian_aiming(1001u)` 失败：本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now`（保持 550ms beam recovery 锁，源自本地 48bc95a），上游测试期望 shot 立即释放 pre-shot grace lock。需决定：保留本地防 owner 换手语义并更新测试，或按上游改回；实机验证 Guardian 炮弹飞行中 owner 是否被换手。（2026-12-20 并入 v0.6.9.4 后上游 CI 仍运行该测试，line 304 依旧失败，见 §71.4 / LEAD-20。）
   2. 上游 v0.6.9 把 `world_event` 里的 reward 传递从本地 `reward_route()`（per-origin RewardRoute，`pending_routes.inc`）换成 `peer_world_taken/peer_world_chest/peer_world_map`；本次冲突 hunk 用 `reward_route()->taken` 兼容，但上游新增的 FOUNDRUPEES/SMALLKEY/OWNPLAYEDITEMS/新 EV_ITEM 路径的 chest/map 标记与 `peer_world_chest` 语义需逐路径核对，避免新版本箱子/物品归属误判。
   3. 上游新增 32 Guardian lasers（`BEAM_LASERS`）、Yiga reveal 修复、downed/revive 与我方本地 owner/beam/story/kill 修改的交互需实机回归；`Co-op/VERSION` 0.6.9 / protocol 128，好友必须全员同步升级（旧 0.6.8/127 无法互连）。
   4. `test_coop_flow.inc` 版本断言改为 `>=127`（当前 128），后续升级继续检查测试断言。
@@ -151,6 +151,8 @@
 - **未做**：对象包按 count 变长（要改协议）、状态包空闲量化去重、Fauna 改变化触发、FRP 传输/压缩配置。
 - **exe/提交**：`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（0.6.9.2 / protocol 128）；17 模式 + crate PASS；已安装/推送/交付。
 
+- **2026-12-20 注**：并入 v0.6.9.4 后当前 exe 为 `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（见 §71/LEAD-20）；NETSAVE2 逻辑未变。
+
 ## LEAD-19 · 上游 v0.6.9.2 修复的实机验收与 GuardianPick 注释矛盾（2026-12-19 12:55）
 - **状态**：已合入（源码+离线测试），待实机；中高优先级。
 - **背景**：`upstream/main` `7f31bd9`（tag v0.6.9.2，protocol 128）合入 fork；冲突解决见 `docs/contact-decisions.md §70.1`，经验见 §70.2。
@@ -165,6 +167,21 @@
 - **测试/构建**：见 §70.5；exe SHA-256 `2a20c890…`；合并提交 `a6223fd`。
 
 ---
+## LEAD-20 · 上游 v0.6.9.4 修复的实机验收与合并边界（2026-12-20 12:45，离线已合并，待实机）
+- **状态**：已合入源码并通过离线测试（合并提交 `7c19bd8`，§71），待实机验证；高优先级（#125 直接关联 3 人长时间/神兽内异常）。
+- **已合入内容**：#125（3+ 玩家每帧 HLE 泄漏/worker/relay 竞态：`multi.inc` 原子/thread-local、bmod_release+句柄保留、`coop_net.c` relay 锁外发）；#114（神兽地图点/旅行点公告，不依赖 Shared progression；reload 恢复 `session_beast_loc`）；#124（全同区 peers catch-up、新玩家重置轮次、500ms 重试、SiteBoss 半径）；#126（SAVEGUARD `coop_save_busy` 延后 co-op GDT 写入）；#72（神社计数仅本体 120、出神龛立即修复、solo 也修）；#144/#31（EV_WORLD/EV_ITEM 幂等、CompleteTreasure/Clear 宝珠归属、orb_wait 同祠≤1、CHESTOWNFLAG、菜单事件去重、ORBCATCH `orbcatch.inc`）；Yiga reveal 删除保护。
+- **冲突/边界**：fork `reward_route()`（新增 `clear_done`）替代全局 peer_clear/peer_ev；STORYGUARD 保留；BEASTLATE + 上游公告/全 peers 合并；NPCMULTI 保留；动态 PROTOCOL 检测；`COOP_EV_RUPEE_SHARE` 58→63（与 kill_probe 58 冲突）；上游测试为 fork 头/桩适配（非改断言）。
+- **待实机**（同 3-4 人房间，全员同一构建并完全重启）：
+  1. 3 人神兽/主世界连续玩 ≥15–30 分钟观察是否再出现卡顿/崩溃/内存耗尽（#125）；保留 `exit.log`/崩溃栈。
+  2. 队友在神兽内（含 Shared progression 关）→ 地图应出现神兽并可传送；晚到/重连/Boss 战中进入不再黑屏（#114/#124）；对照日志 `announced ... map marker`、`catch-up ... partners`、`our own boss start ... refused (will retry)`。
+  3. 剧情/任务奖励（如卓拉护甲、心/精力、神龛宝珠）两不重复；关闭后加入的 Shared progression 神龛应补宝珠且扣已花 4/步（#144/ORBCATCH）；观察 `share from the other player: ... already ... here`、`orb balance`。
+  4. 保存时（`SAVEGUARD` 日志窗口）不再丢/回滚进度（#126）；单独读 co-op 存档后神社计数修复（#72）。
+  5. Yiga 旅行者 reveal、无马骑手、动物/商旅复制（0.6.9.2 + 0.6.9.3）。
+- **已知失败**：`tests/test_coop_guardian.c:304`（LEAD-13 既有 550ms beam recovery 锁 vs 上游 shot 后立即释放契约；本轮未改行为/断言）。
+- **回退开关**（上游）：`SAVEGUARD=0`、`ORBCATCH=0`、`PLATEAUKING=0` 等；fork 可用 `git revert -m 1 7c19bd8` 回到 v0.6.9.2 合并态（注意保留后续文档提交）。
+- **代码入口**：`runtime/coop/multi.inc`、`coop.c`、`coop_net.c`、`beast.inc`、`sharedinv.inc`、`orbcatch.inc`、`gate.inc`、`hostsave.inc`、`enemies.inc`/`enemies_frame.inc`、`story.inc`。
+- **构建/测试**：exe `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（0.6.9.4/128）；完整构建 exit 0；17 网络模式 + crate + 上述上游测试全 PASS（guardian 除外）。
+
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`
