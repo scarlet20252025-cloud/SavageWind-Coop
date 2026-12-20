@@ -1,5 +1,13 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+
+## 2026-12-20 22:02 · 上游 v0.6.9.5 合并 + 合并后审计 AUDIT-695（仅离线验证）
+- 合并 `upstream/main` `7f31bd9..64458a9`（v0.6.9.5，tag 提交 `f3823dd`，protocol 128）；merge commit `495ba57`，应用版本 **0.6.9.5**。上游：`#145` FARSHARE（3+ 玩家远距敌人归属：g 已加载/共享条目优先，host 仅剩 damage 的条目补 owner，避免两 guest 都跑同一敌人）+ FARARROW（未渲染 avatar 的队友也按发送位置画伙伴箭头）。
+- 合并冲突仅 `runtime/coop_net.c`：保留 fork `merge_damage`/ENEMYPICK 顺序，`build_enemies_for` 按上游拆为 `pack_local`/`pack_relayed`（fork 版带 cap），合入 `farshare_on/shared_by_guests`。
+- 合并后审计（AUDIT-695，§73）：P0 fork ENEMYRESERVE 的 `stage_limit=16-min(fresh,4)` 截断 g 已加载条目（>12 个共享敌人或三人同区 host 本地 >12 已加载条目 → g 缺包双跑；子代理探针合并初版 13 foes 仅 12/13，上游 13/13）→ 改为所有 pick 包 cap 16，不再截断已加载条目；P1 其他 guest 的 run-time SPAWNED 被 host-local fresh 挤掉（上游同源）→ 顺序改 `local0→relay0→relay1(spawned)→local1(fresh)→relay2`；P2 `relay_owner` 无 ready view 时回退到已加载 guest，避免 FARSHARE 双跑；FARARROW stale `rav` 去重只在 `fresh` 时清位。测试夹具补 `views[g].st.flags=COOP_FLAG_IN_WORLD`；events 模式按 hash 查 12345。
+- 新增/调整：`multi-farhost`（18 模式一部分）含 13/16 foes、`farhost_local_known`、`farhost_spawn_prio`、`farhost_noready`。完整构建 exit 0（0.6.9.5/128，无 error）；18 模式 `NET_ALL_OK=1`；crate PASS；8 份独立测试 PASS；`test_coop_guardian` 仍仅已知 line 304 失败（LEAD-13）。
+- exe SHA-256 `67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`；**未实机**（无 3–4 人联机、无 FARARROW 画面验证）；残余：guest 本地 >16 已加载敌人时 host wl 3s 过期仍可能让 FARSHARE 漏掉（上游同源设计限制，需协议/排序扩展），`ARROWONSCREEN=0`+`coop_arrow_head=1` 近距屏内 far 条目无箭头（上游同源，未修）。
+
 ## 2026-12-20 13:45 · v0.6.9.4 合并后深度审计与修复（AUDIT-694，§72，仅离线验证）
 - 用户：“再认真检查一下有没有别的bug，别像上次那样出现那么严重的问题”。三路只读审计（奖励/保存/神兽；事件/网络；多玩家 HLE/Guardian）+ 人工复核，无必然 P0，但确认并修复：
   1. **P1 卢比双发**：`gate.inc acq_send()` 既把钱包碎片放进 grant（`coop_grant_wallet`）又保留上游独立 `EV_ITEM` 循环 → 共享宝箱/任务卢比接收端翻倍。删除独立循环；新增 A5（2500→3 片/总和 2500；修复前 6 片/5000）。

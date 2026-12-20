@@ -1,5 +1,12 @@
 # SavageWind-Coop 修复工作摘要
 
+
+## 2026-12-20 22:02 · 上游 v0.6.9.5 合并与合并后审计（AUDIT-695，最新）
+- 用户：官方又更新，更新后同样学习排查。合并 `upstream/main` `7f31bd9..64458a9`（v0.6.9.5，`f3823dd`，protocol 128）；merge `495ba57`；版本 **0.6.9.5**。
+- 上游修复：`#145` FARSHARE（host 远离多个 guest 时敌人分包优先 g 已加载/共享条目；host 仅剩 damage 的条目补 owner，避免两 guest 双跑）；FARARROW（`rav[]` 未包含的远距队友用发送状态画箭头）。学习点见 `docs/contact-decisions.md §73.1`：固定槽位优先所有权信号、残缺 damage 条目必须补归属、UI 不依赖渲染 actor 列表。
+- 合并后审计（AUDIT-695，§73.3）：P0 `stage_limit` 截断 g 已加载条目（13 foes 合并初版 12/13 → 修后 13/13；16/16）；P1 spawned 条目被本地 fresh 挤掉→顺序改为 spawned 在 local fresh 前；P2 `relay_owner` 无 ready view 回退到已加载 guest；FARARROW stale 去重只在 fresh 清位。残余：guest 本地 >16 已加载敌人时 host wl 3s 过期（上游同源，需协议/排序扩展）；`ARROWONSCREEN=0`+`coop_arrow_head=1` far 近距无箭头（未修）。
+- 验证：完整构建 exit 0（无 error），exe `67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate PASS；8 份独立测试 PASS；`test_coop_guardian` 仅已知 line 304 失败（LEAD-13）。**未实机**。
+
 ## 2026-12-20 13:45 · 合并后深度审计与修复（AUDIT-694，最新；仅离线验证）
 - 用户：合并后要求仔细检查其他 bug，避免再次出现严重问题。三路只读审计+复核（§72）：无必然 P0，但发现合并回归和高风险默认值。
 - **修**：①`acq_send` 卢比双发（grant 钱包碎片 + 上游 EV_ITEM 循环）→ 删循环，A5 测试；②GuardianPick 默认 ON（上游注释自述 NOT WORKING YET）→ 改 opt-in `SAVAGEWIND_COOP_GUARDIANPICK=1`，默认 GUARDIANAIM；③`multi.inc` 休眠重置漏存 fork HLE 句柄 `gearsnd_h/actsnd_h` → 补保存/恢复；④`progress_room_reset` 漏 `orbcatch_reset()`/`session_beast_loc`/`menu_share_q` → 补，A6；⑤BEASTLATE 只服务一个神兽 → 每神兽独立状态 + 补 `Location_Remains`，新增 `test_beast_late_two_beasts`（stub `coop_net_world_players` 改返回 `fake_peers_mask`）；⑥`world_pend_frame`/`orb_wait`/`korok_hold_frame` 加 `coop_save_busy()` 等待；⑦事件 63 冲突 `_Static_assert`、RUPEE pad 校验、注释。

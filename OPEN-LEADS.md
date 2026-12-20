@@ -203,6 +203,26 @@
 - **代码入口**：`runtime/coop/gate.inc`、`enemies.inc`、`multi.inc`、`beast.inc`、`korok.inc`、`sharedinv.inc`、`orbcatch.inc`、`coop_net.h`；测试 `tests/test_coop_share_idempotency.c`、`tests/test_coop_beast.c`。
 - **构建/测试**：exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（0.6.9.4/128）；完整构建 exit 0；17 模式 + crate + 8 份独立测试 PASS（guardian 已知失败）；未实机。
 
+
+## LEAD-22 · 上游 v0.6.9.5 合并与 AUDIT-695：实机验收与残余风险（2026-12-20 22:02）
+- **状态**：合并与审计修复完成，仅离线验证；待 3–4 人实机。当前 exe `67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`（0.6.9.5/128，取代 `91abc0f2…`）。
+- **已修（§73.3）**：
+  1. P0：`stage_limit=16-min(fresh,4)` 截断 g 已加载条目 → `pick` 全程 cap 16；13/16 foes 与 host-local 16/16 测试通过。
+  2. P1：spawned 被 host-local fresh 挤出 → 顺序 `local0→relay0→relay1(spawned)→local1(fresh)→relay2`（上游 #145 同源的顺序缺陷一并修）。
+  3. P2：`relay_owner` 无 ready view 返回 -1 → 回退到当前/首个 loaded guest。
+  4. FARARROW stale `rav` 去重只对 `fresh` 条目清位；`ARROWONSCREEN=0`+`coop_arrow_head=1` 的 far 近距无箭头未修（低）。
+- **学习点**：固定 16 槽 packet 优先“所有权/宿主运行”信号；damage-only 残缺条目必须补 owner；UI 箭头不依赖渲染 actor 保活表。见 §73.1。
+- **残余风险/未修**：
+  - 上游同源 P3：guest 本地 >16 个已加载敌人时，host `wl.heard` 3s 过期 → `shared_by_guests`/relayed 不识别的敌人仍可能双跑；修需协议/列表扩展。
+  - 16 槽被 g-known/spawned 占满时，host-local fresh 条目（原 ENEMY4P 4 槽预留）等待，不保证每包 4 槽。
+  - FARARROW 无合成测试（`looks.inc` 不在网络测试 TU）；FARSHARE=0/FARARROW=0 回退未实跑。
+  - `test_coop_guardian.c:304` 仍失败（LEAD-13）；FARARROW 上游 `coop_arrow_head` far 近距未修。
+  - v0.6.9.4 LEAD-20/21 的其他未验项（GUARDIANPICK opt-in、ORBCATCH、SAVEGUARD、多神兽、卢比单发、bmod 节点、worker TOCTOU）仍有效。
+- **验收**：3–4 人同房，host 在村庄/营地、两个 guest 远离 host 同打一处 ≥13 敌人；一人打后离开让另一人遇到；检查日志“this side runs it now/follows”只各一人运行；远距队友（>300m、无 avatar）开伙伴箭头可见；全员同 SHA 完整重启。异常先 `tools\collect_coop_logs.ps1`。
+- **回退**：`SAVAGEWIND_COOP_FARSHARE=0`、`SAVAGEWIND_COOP_FARARROW=0`；`FARSHARE=0` 在 fork 仅关 host-local damage-only 分支（relayed 顺序保持 fork 旧序）。
+- **代码入口**：`runtime/coop_net.c`（`pack_local/pack_relayed/build_enemies_for/relay_owner/shared_by_guests`）、`runtime/coop/looks.inc`（`looks_far_players/looks_tags_frame`）、`tests/test_coop_farhost.inc`、`tests/test_coop_net.c`。
+- **构建/测试**：完整构建 exit 0，exe `67bc3c08…`；18 网络模式 + crate + 8 独立测试 PASS；guardian 已知失败 line 304；**未实机**。
+
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`

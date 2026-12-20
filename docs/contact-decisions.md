@@ -608,6 +608,40 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - `test_coop_guardian` 仅剩已知 line 304 失败（LEAD-13）。
 - **未实机**：没有多人联机验证；卢比只入账一次、GuardianPick 默认关、多神兽 catch-up、房间重置、保存等待仍需 3–4 人验收。
 
+## 73 上游 v0.6.9.5 合并与合并后审计（FARSHARE / FARARROW / AUDIT-695，2026-12-20 22:02）
+
+- 合并 `upstream/main` 区间 `7f31bd9..64458a9`（v0.6.9.5，tag 对应提交 **f3823dd**，作者 Jaumjvrs）；merge commit **495ba57**，应用 **0.6.9.5 / protocol 128**，exe SHA-256 `67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`（`build/coop-dist/Co-op/savagewind.exe`）。保留上游提交血缘，merge 而非 cherry-pick。
+- 上游 patch 8 文件 +163/-41：`runtime/coop_net.c`（FARSHARE，敌人分包重构为 `pack_local`/`pack_relayed`）、`runtime/coop/looks.inc`（FARARROW，远距队友箭头）、`tests/test_coop_farhost.inc` 新增、`tests/test_coop_net.c`（`multi-farhost` + `multi*` 模式 `SAVAGEWIND_COOP_MTU=0`）、`Co-op/CHANGELOG.md`/`COOP-HOWTO.md`/`VERSION`、`.github/workflows/coop-tests.yml`。
+
+### 73.1 上游 #145 修复内容与学习点
+1. **FARSHARE（3+ 玩家、host 远离两名 guest 同打一处敌人）**：旧行为下 host 自己附近的村民/动物等无关条目占满 16 槽 enemy 包，两名 guest 互相听不到谁在跑同一敌人，于是**两人都运行**；另外 host 曾打过的敌人只剩 damage 条目、无 owner/LOADED，发给 guest 后同样两边各跑一份。上游新逻辑（`farshare_on()` 默认开，`SAVAGEWIND_COOP_FARSHARE=0` 关）：
+   - `pack_local`/`pack_relayed` 拆开：`build_enemies_for` 先发 g 已加载的本地条目、再发 g 已加载的其他 guest 报告条目（pass 0），然后其余（pass 1/2）。
+   - `shared_by_guests(g, hash, now)`：g 与另一 guest 都加载该敌人时，host 本地仅剩 damage 的条目会按 `relay_owner` 补上 `LOADED|GUEST_RUNS`（属于 g）或 `LOADED`+`relay_pos`（别人跑、g 跟随），避免“damage-only 无 owner”导致双跑。
+   - 学习点：**固定 16 条包是共享资源**，多人分身时优先传“所有权/谁在跑”的信号，而不是 host 附近无关条目；**只有 damage 的残缺条目必须补全归属**，否则接收端只能按“host 没有”处理并自己跑一份；排障要按 (host 位置, guest 数量, 敌人数, 是否 host 曾打过) 分类复现。
+2. **FARARROW（伙伴箭头覆盖所有队友）**：`rav[]` 只保存本端已创建 avatar 的玩家，额外玩家只在 `MULTI_KEEP_M` 内才建 avatar，导致约 250–300m 外的队友没有箭头（host 只给一个队友画）。新增 `looks_far_players()`（`SAVAGEWIND_COOP_FARARROW=0` 关）：对 `coop_net_players(3.0)` 中未出现在 `rav[]` 的玩家，每帧用发送状态填临时 `RemoteAv`（无 actor、无名牌/遮挡），仅用于从 `rs.pos` 画屏内/屏幕边缘箭头。学习点：**UI/箭头列表不能只从渲染模型保活列表派生**；“可见 actor 集合”和“已收到状态的在线玩家集合”要分开建模，无 actor 条目不可流入 raycast/名牌/骨骼等需要 actor 的路径。
+3. **FARARROW 审计低优先级缺口（上游同源、未修）**：`looks_far_players` 的 far 条目 `actor=0`，`in_tag_frustum_ok()` 要求 `ra->actor`，因此当 `SAVAGEWIND_COOP_ARROWONSCREEN=0`（旧规则）且 `coop_arrow_head=1` 时，屏幕内 ≤15m 的无 actor 队友不会得到任何箭头（默认 `ARROWONSCREEN=1` 的 `onscreen_mark` 正常）；仅影响该非默认组合。
+
+### 73.2 合并冲突与测试适配
+- 唯一冲突：`runtime/coop_net.c`（fork 的 `build_enemies_for` 槽位保留/`merge_damage` 与上游拆分函数冲突）。合并保留 fork 的 `merge_damage`/`ENEMYPICK` 顺序和上游 FARSHARE 分支，最终函数为 fork 版 `pack_local`/`pack_relayed`（带 `cap` 参数）。
+- `tests/test_coop_farhost.inc`：fork 的 `relay_owner` 要求 view ready（`COOP_FLAG_IN_WORLD`），上游测试未置该位；给测试 fake guest 的 `views[g].st.flags` 补 `COOP_FLAG_IN_WORLD`（只改测试夹具，不改断言；生产代码随后增加 not-ready 回退，见 73.3）。
+- `tests/test_coop_net.c`：上游 `main()` 对 `multi*` 模式自动 `SAVAGEWIND_COOP_MTU=0` 与 fork 的分片测试适配自动合并；`events` 模式原断言 `relayed.e[0].hash==12345` 依赖旧顺序，改为按 hash 查找（AUDIT-695 调整了 spawned 与本地 fresh 的优先级顺序）。
+
+### 73.3 合并后审计（AUDIT-695）：确认并修复的缺陷
+1. **P0 `pick` 模式 `stage_limit` 截断 g 已加载条目（fork 回归/既有 ENEMYRESERVE 缺陷，直接破坏 #145）**：fork 原 `new_reserve=min(fresh,4); stage_limit=16-new_reserve`，并把 `stage_limit` 作为 `pack_local(pass0)`（g 已加载的 host 本地条目）和 `pack_relayed(pass0)` 的 cap；当 g 已加载条目超过 12 时第 13 条起被丢弃，g 的包缺条目/无 `LOADED` → guest 认为 host 不跑该敌人 → **双跑**。子代理探针：合并初版 `foes=13/16` 仅 12/13、12/16；三人同区 host 本地 40 条时 g1 缺 4 条已加载 host 条目；上游 f3823dd 同探针 13/13、16/16。**修复**：所有 `pick` 包 cap 一律 `COOP_ENEMY_MAX=16`，不再为“4 槽 reserve”截断 g 已加载条目；ENEMYRESERVE 仅剩“高优先级条目填不满 16 时的剩余槽位自然留给 host-local fresh”。回归：`farhost_case` 13/16 foes、`farhost_local_known`（16/16 已加载 host 条目到达且无 `GUEST_RUNS`）。
+2. **P1 其他 guest 的 run-time SPAWNED 敌人被 host-local fresh 挤掉（上游同源顺序缺陷，fork 合并后更易触发）**：原 pick 顺序 `local0 → relay0 → local1(fresh, cap16) → relay1(spawned, cap≤16) → relay2`；host 本地未加载条目≥4 时 `local1` 直接填满，`relay1` 的 spawned 条目永远发不到 g，g 看不到另一 guest 生成的敌人。**修复**：pick 顺序改为 `local0 → relay0 → relay1(spawned) → local1(fresh) → relay2(damage)`，全部 cap 16；非 pick 顺序不变。回归：`farhost_spawn_prio`（host 20 条 fresh 时 g2 的 spawned 仍进 g1 包）。代价：host-local fresh 条目不再保证 4 槽，16 槽被更高优先级占满时等待；优先保证“不要双跑/生成敌人可见”。
+3. **P2 无 ready view 时 `relay_owner` 返回 -1 → FARSHARE/relayed 条目不带 owner，两边都跑**：fork 的 `relay_owner` 要求 `views[L]` 新鲜且 `coop_enemy_player_ready`；两 guest 都死亡/过场/状态丢包 >3s 时返回 -1，FARSHARE 分支不设 `LOADED`/`GUEST_RUNS`。**修复**：`relay_owner` 在无 ready 候选时回退——保留当前 owner（若仍 loaded），否则选第一个 `link_on&&link_loaded` 的 guest；不会给未加载的敌人分配 owner。回归：`farhost_noready`（views 无 `IN_WORLD`，3/3 仍一人 run 一人 follow）。
+4. **FARARROW stale 去重缺口（低，已改）**：`looks_far_players` 无条件把 `rav[]` 中所有 pid 从 `live` 清掉，但 `rav_update` 的 fresh 阈值是 1s，而 far 列表是 3s；1–3s 抖动时 `rav` 行因 `fresh=false` 被外层跳过、far 列表又不含该 pid → 箭头/名牌窗口断档。**修复**：仅对 `rav[i].fresh` 的条目去重，让 stale 窗口由发送位置的 far 条目兜底。无 looks.inc 单测；仅全量构建编译验证。
+5. **未修/残余设计限制**：
+   - 上游同源 P3：guest→host 每包最多 16 条，guest 本地 >16 个已加载敌人时，host `wl` 对未进前 16 的条目 `heard` 3s 过期 → `shared_by_guests`/`pack_relayed` 不再认识它们，FARSHARE 可能失效；彻底修需协议/排序扩围（当前 protocol 128 不改布局），记 LEAD-22。
+   - `farshare_on()==0` 只关 host-local damage-only 的 FARSHARE 分支；fork 的 relayed pass0 提前顺序不回到上游旧序（与 fork 0.6.9.4 前行为一致）。
+   - `test_coop_guardian.c:304` 仍失败（LEAD-13 既有 550ms beam recovery 契约，未改断言/行为）。
+
+### 73.4 验证（仅离线）
+- 完整构建 exit 0（0.6.9.5 / protocol 128，无 `error:`），exe SHA-256 `67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`；日志 `E:/肥鱼不乐园/botw-coop-research/build-20261220-v695.log`（已知 warning：`relay_skipped` 未使用、`near_margin` 未使用等既有告警，非本轮新增）。
+- 网络测试 18 模式（原 17 + `multi-farhost`）`NET_ALL_OK=1`；`test_coop_crate` `CRATE=0`；独立测试 `downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch` 全部 PASS；`test_coop_guardian` 仅 line 304 已知失败。
+- `multi-farhost` 新增覆盖：12/13/16 foes、host_hurt 13 foes、host 已加载 16/16 条、spawn 优先、无 ready view 归属回退。
+- **未实机**：没有 3–4 人真实联机验收 FARSHARE、FARARROW、FARARROW=0、AUDIT-695 优先级；FARARROW 无合成单测（`looks.inc` 不在网络测试 TU）；不声称此前黑屏/物理抽搐/流量问题已实机解决。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

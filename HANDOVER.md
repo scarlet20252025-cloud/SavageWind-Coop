@@ -1,6 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-20 13:45 · 当前最新状态（先读本节）
+## 2026-12-20 22:02 · 当前最新状态（先读本节）
+
+- **分支/版本**：`codex/coop-contact`；已合入 `upstream/main` `7f31bd9..64458a9`（**v0.6.9.5**，`f3823dd`，protocol **128**），merge commit **`495ba57`**；本轮后续文档提交见 `git log -1`。保留上游作者血缘与 fork 的 NPCMULTI/per-origin reward/WORLDPEND/物理/流量优化。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`67bc3c0848547d7737322df9078bcfc1a074f66ed352b8d3510e669b041ab396`**（0.6.9.5，protocol 128；= v0.6.9.4/AUDIT-694 + v0.6.9.5 FARSHARE/FARARROW + AUDIT-695），已安装到本机 Co-op 目录（备份 `.prev-v695`）。旧版本 `91abc0f2…`（0.6.9.4/AUDIT-694）已被取代。已推送到 origin/main 与 origin/codex/coop-contact（以实际 push 回执为准）。
+- **本轮修复摘要**：上游 #145 FARSHARE/FARARROW 合并；AUDIT-695 修复 P0 `stage_limit` 截断 g 已加载条目、P1 guest run-time spawn 被 host-local fresh 挤出、P2 `relay_owner` 无 ready view 无 owner、FARARROW stale rav 去重。详见 `docs/contact-decisions.md §73`；残余风险 LEAD-22。
+- **已验证（自动化）**：完整构建 exit 0（无 error）；网络测试 18 模式（新增 `multi-farhost`，含 13/16 foes、local-known 16/16、spawn 优先、not-ready 回退）`NET_ALL_OK=1`；`test_coop_crate` PASS；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch PASS；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，既有 550ms recovery 契约差异，未改断言/行为）。
+- **尚未验证（必须实机）**：3–4 人远距同打敌人（host 在村庄/营地、13+ 敌人、host 曾打后离开、分处不同神兽、guest 多敌人）；FARARROW 远距箭头（`SAVAGEWIND_COOP_FARARROW=0` 回退）；FARSHARE=0 回退；NETSAVE2 流量对照；GUARDIANPICK/ORBCATCH/SAVEGUARD 等旧 LEAD 项。需所有玩家同一 0.6.9.5 fork 构建（SHA 一致）并完整退出重开。
+- **排查与提交规范**：每项改动构建、跑网络模式 + crate、安装、更新文档、提交推送、同步交付包；未验证项保持“待实机”。异常先 `tools\collect_coop_logs.ps1` 保全各端日志；`test_coop_guardian` 已知失败不得说成全绿。交付目录沿用 `E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\`（内部已是 0.6.9.5 包）。
+
+
+## 2026-12-20 13:45 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/HEAD**：`codex/coop-contact`；在上游 v0.6.9.3/v0.6.9.4 合并（merge `7c19bd8`、docs `3de5307`）之上，本轮为合并后深度审计修复（AUDIT-694，§72）；已推送 origin/main 与 origin/codex/coop-contact。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（**0.6.9.4 / protocol 128**；= v0.6.9.4 合并 + 本轮审计修复）。已安装本机 Co-op 目录；旧进程需完全退出重开才生效；全员同 SHA。
