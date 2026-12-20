@@ -15,6 +15,11 @@ static struct {
     int peer;
 } wild;
 static uint32_t wild_serial;  // survives a game reboot so delayed replies cannot match a new poll
+// (WILDORIGIN, 2026-12-21) Host: the last roster offered to each guest. A single wild.roster/token let guest B's
+// poll replace guest A's token and roster; A's next poll then failed the token check, so neither its caught[] copy
+// removal nor the CATCHONE race was applied in 3-4 player rooms.
+static CoopWildRoster wild_host_roster[COOP_MAX_PLAYERS];
+static uint64_t wild_host_at[COOP_MAX_PLAYERS];
 
 static bool wild_here(CoopState *peer, uint32_t *area, uint64_t *session) {
     char name[96];
@@ -59,8 +64,8 @@ static void wild_scan(Cpu *c, CoopWildRoster *out, const CoopWildPoll *poll, flo
             continue;
         }
         bool remove = false;
-        if (distance <= 8 && poll->previous && poll->previous == wild.roster.token &&
-            poll->area == wild.roster.area && plat_now_ns() - wild.received < 4000000000ull) {
+        if (distance <= 8 && wild_prev_ok(poll->previous, wild.roster.token, wild.received, plat_now_ns()) &&
+            poll->area == wild.roster.area) {
             for (int i = 0; i < COOP_WILD_MAX; i++) {
                 const CoopWildAnimal *old = &wild.roster.animals[i];
                 if (old->id != item.id || old->species != species) continue;
@@ -191,7 +196,7 @@ static bool wild_original_alive(uint32_t id) {
     return false;
 }
 static void wild_host_race(Cpu *c, const CoopWildPoll *poll, uint64_t now) {
-    if (!catchone_on() || !poll->previous || poll->previous != wild.roster.token) return;
+    if (!catchone_on() || !wild_prev_ok(poll->previous, wild.roster.token, wild.received, now)) return;
     wild_host_sample(now);
     for (int j = 0; j < COOP_WILD_MAX; j++) {
         uint32_t id = poll->caught[j];
@@ -240,20 +245,27 @@ static void wildlife_event_inner(Cpu *c, uint16_t type, const uint8_t *data, int
         CoopWildPoll poll;
         memcpy(&poll, data, sizeof poll);
         if (!coop_wild_poll_ok(&poll) || poll.area != area || !in_guest(wildlife_pool())) return;
-        if (wild.peer != origin) wild.roster.token = 0;
+        if (origin >= COOP_MAX_PLAYERS) return;
+        // WILDORIGIN: compare the poll's previous token with the last roster offered to THIS guest.
         wild.peer = origin;
+        wild.roster = wild_host_roster[origin];
+        wild.received = wild_host_at[origin];
         wild_host_race(c, &poll, now);
         CoopWildRoster roster = {.area = area, .token = poll.token};
         if (!critters_near) {
             CoopWildReady ready = {area, poll.token};
-            if (coop_net_send_event_to(origin, COOP_EV_WILD_ROSTER, &ready, sizeof ready))
+            if (coop_net_send_event_to(origin, COOP_EV_WILD_ROSTER, &ready, sizeof ready)) {
                 wild.roster = roster, wild.received = now;
+                wild_host_roster[origin] = roster, wild_host_at[origin] = now;
+            }
             return;
         }
         memcpy(roster.center, peer.pos, sizeof roster.center);
         wild_scan(c, &roster, &poll, 0);
-        if (coop_wild_roster_ok(&roster) && coop_net_send_event_to(origin, COOP_EV_WILD_ROSTER, &roster, sizeof roster))
+        if (coop_wild_roster_ok(&roster) && coop_net_send_event_to(origin, COOP_EV_WILD_ROSTER, &roster, sizeof roster)) {
             wild.roster = roster, wild.received = now;
+            wild_host_roster[origin] = roster, wild_host_at[origin] = now;
+        }
     } else if (type == COOP_EV_WILD_ROSTER && !coop_net_is_host() && origin == 0 &&
                (len == sizeof(CoopWildRoster) || len == sizeof(CoopWildReady))) {
         CoopWildRoster roster = {0};
@@ -369,6 +381,7 @@ static void wildlife_frame(Cpu *c) {
 
 RT_ON_RESET(coop_wildlife_reset) {
     memset(&wild, 0, sizeof wild);
+    memset(wild_host_roster, 0, sizeof wild_host_roster), memset(wild_host_at, 0, sizeof wild_host_at);
     memset(wild_host_gain, 0, sizeof wild_host_gain), memset(wild_race_done, 0, sizeof wild_race_done);
     wild_host_baseline = false;
     wild_baseline = false;

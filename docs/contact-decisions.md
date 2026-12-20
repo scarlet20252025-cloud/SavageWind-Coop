@@ -711,6 +711,23 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256：`d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`。
 - **未实机**：木柴包/营火两端可见（尤其 >120 m 走远后、连续放多个相距 <1 m 的包、点燃后队友端生成火堆）；食材材料手持走远不残留；对象 >120 m 持续同步。全员需同一 fork 0.6.9.5 SHA，重启加载新 exe。
 
+## 76 多 guest 野生动物轮询归属隔离与故事队列淘汰修复（WILDORIGIN / STORYOLDEST，2026-12-21 02:19）
+
+### 76.1 LEAD-02：Host 的 wildlife 单 roster/token 被不同 guest 交替覆盖
+- 复核代码（`runtime/coop/wildlife.inc`）：WILDLIFE4P 后 host 接受任意 world guest 的 `COOP_EV_WILD_POLL`，但 host 只有一份 `wild.roster` / `wild.received` / `wild.peer`；处理新 origin 的 poll 时 `if (wild.peer != origin) wild.roster.token = 0;`，随后 `wild_scan` 的“guest 抓到→host 删除原虫”和 `wild_host_race`（CATCHONE）都用 `poll->previous == wild.roster.token` 判断上一轮 offer。3–4 人 guest 交替 poll 时，A 的 next poll 看到的 host roster 已属于 B（或被清 token），删除原虫与竞速仲裁被静默跳过；host 只保留最后一位 guest 的列表。
+- 修复（WILDORIGIN）：新增文件级 `wild_host_roster[COOP_MAX_PLAYERS]`、`wild_host_at[COOP_MAX_PLAYERS]`，host 处理 origin 的 poll 前载入该 origin 上一次成功发回的 roster/时间再调用 `wild_host_race` 与 `wild_scan`，发送成功后写回该 origin 槽；`RT_ON_RESET` 清空。`wild_prev_ok(previous, sent_token, sent_ns, now_ns)`（sync_policy.h）统一校验“previous 非 0、等于该 guest 收到的 token、4 s 内且时间正向”，wild_scan 与 wild_host_race 共用（race 原先没有年龄检查，现在一致要求 4 s 内）。guest 侧逻辑/线格式/协议不变。
+- 测试：contact 新增 `PASS wildlife: per-guest previous token and freshness`（token 匹配、4 s 边界、首次 poll previous=0、别家 token 不匹配、未发放、时钟逆序）。
+
+### 76.2 LEAD-08 子项：story 满队列总覆盖 slot 0
+- 复核代码（`runtime/coop/story.inc`）：`story_pend_add` 在 4 个槽都 active 时固定 `k = 0`，`story_ack_send` 在 4 槽都 active 时也固定 `k = 0`；slot 0 不保证最旧，可能淘汰刚入队的新条目而留下更老的（所有槽都很快超时，但会改变已排队的重试目标）。
+- 修复（STORYOLDEST）：新增 `slot_oldest(at, n)`；两处满队时按各自 `at` 选最旧的槽覆盖；`story_pend_add` 覆盖时打印 `[coop] story: pending queue full, dropped oldest retry <flow> / <entry>`。其余 ACK 重试/目标位图行为不变。
+- 测试：contact 新增 `PASS story: full queue evicts the oldest pending entry`（乱序/升序/降序数组）；未新增完整 story 队列集成用例，满队覆盖路径仅代码审查 + helper 断言。
+
+### 76.3 验证
+- 完整构建 exit 0（0.6.9.5 / protocol 128）；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；`test_coop_crate` `CRATE=0`；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch EXIT=0；`test_coop_guardian` 仍为已知 line 304 契约差异（LEAD-13，未改断言/行为）。
+- exe SHA-256：`cb26c5c4ba6450c8a0dc36e9ca08484e48842b42c454f7e18c15bda6692f756a`。
+- **未实机**：3–4 人交替捕捉/同时捕捉同一虫子的 WILDORIGIN 效果；story 满队淘汰顺序；均只有代码与合成断言证据。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -1,6 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-21 02:05 · 当前最新状态（先读本节）
+## 2026-12-21 02:19 · 当前最新状态（先读本节）
+
+- **分支/版本**：`codex/coop-contact`；v0.6.9.5（merge `495ba57`）+ 本轮 WILDORIGIN/STORYOLDEST；提交见 `git log -1`。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`cb26c5c4ba6450c8a0dc36e9ca08484e48842b42c454f7e18c15bda6692f756a`**（0.6.9.5 / protocol 128；含 AUDIT-695/MENUDROP2/WOODFIX/HELDMATCH/HELD2 + WILDORIGIN/STORYOLDEST）。已安装到本机 Co-op 目录（旧文件备份 `.prev-wild`）；**运行中的进程 33124 仍为 22:09 启动的 `67bc3c08…`，需完整重启才生效。**
+- **本轮（§76）**：WILDORIGIN — host 为每个 guest origin 单独保存上一轮 wildlife roster/时间，修复 3–4 人交替 poll 导致 caught 删除与 CATCHONE 竞速失效；`wild_prev_ok` 统一 token+4 s 校验。STORYOLDEST — story pending/ACK 满队淘汰最旧而非固定 slot 0。
+- **已验证（自动化）**：完整构建 exit 0；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch EXIT=0；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，未改断言/行为）；新增 contact PASS wildlife/story。
+- **未实机（高优先）**：木柴/营火两端可见（WOODFIX）；食材材料手持走远（LEAD-24，尚需用户说明哪侧屏幕/能否移动）；对象 >120 m 同步；3–4 人 wildlife 交替捕捉；story 满队淘汰；LEAD-23 法杖火球（未修，ELink 球 set 无触发键，需游戏内验证 puppet 或原生 Bullet）。全员需同一 fork 0.6.9.5 SHA。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.5-合并版\` 与同名 zip（含当前 exe、manifest、`SavageWind-Coop-0.6.9.5.zip`、文档、`01-先看这里.txt`）。
+
+
+## 2026-12-21 02:05 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/版本**：`codex/coop-contact`；v0.6.9.5（merge `495ba57`）+ WOODFIX/HELD2/HELDMATCH；当前构建见下方 hash；后续文档提交见 `git log -1`。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`**（0.6.9.5 / protocol 128；= v0.6.9.5 + AUDIT-695 + MENUDROP2 + 本轮 WOODFIX/HELD2/HELDMATCH）。已安装到本机 Co-op 目录（旧文件备份 `.prev-woodfix`）；**正在运行的进程 33124（22:09 启动的 `67bc3c08…`）仍加载旧代码，需完整退出重开才生效。**

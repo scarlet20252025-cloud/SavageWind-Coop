@@ -1,6 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
 
+## 2026-12-21 02:19 · WILDORIGIN（多 guest wildlife 按 origin 保存 roster/token）+ STORYOLDEST（故事队列淘汰最旧）（§76，仅离线验证）
+- LEAD-02 WILDORIGIN：`runtime/coop/wildlife.inc` host 增加 `wild_host_roster[COOP_MAX_PLAYERS]`/`wild_host_at[]`，处理 poll 时载入该 origin 上轮 roster、发送成功后写回；`sync_policy.h wild_prev_ok` 统一 token 与 4 s 新鲜度校验（wild_scan + wild_host_race），修复 3–4 人 guest 交替 poll 时 caught 删除/CATCHONE 静默失效；RT_ON_RESET 清空。
+- LEAD-08 STORYOLDEST：`story_pend_add`/`story_ack_send` 满队不再固定覆盖 slot 0，按 `at` 淘汰最旧（`slot_oldest`），story pending 淘汰记日志。
+- 新增断言：`PASS wildlife: per-guest previous token and freshness`、`PASS story: full queue evicts the oldest pending entry`。
+- 构建 exit 0（0.6.9.5/128）；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；guardian 已知 line 304；exe `cb26c5c4ba6450c8a0dc36e9ca08484e48842b42c454f7e18c15bda6692f756a`；**未实机**。
+
 ## 2026-12-21 02:05 · 木柴/火堆同步 WOODFIX；手持材料 HELD2/HELDMATCH（§75，仅离线验证）
 - 用户 01:16：木柴总是不同步（队友经常看不到自己放/点燃的木柴）；01:45 补充：手持食材等材料后走远，材料留在原地浮空、人物保持手持动作（炸弹/装备正常）。
 - **木柴/火堆**（§75.1/75.2）：活日志 `:151131` 点燃后 `:151175 the shared Obj_FireWoodBundle gone here by itself`、`:30540–30557` 5 个 lit 事件只点到 2 个 Obj（3 个误配已点燃 `FireWoodFromBundle`，相距 0.8–0.9 m 被 1 m 合并）；源码 `fire_seen` 不刷新移动后的 pos、`fire_match` 取 2.5 m 内最近任意火且不排占用/已点燃、`fire_ev` 合并 <1 m 不同木柴、接收端从不补建 `FireWoodFromBundle`、发送端对 FromBundle 有 5 s 入区抑制。修复：刷新 pos；同状态 <0.2 m 才合并；匹配排除被占用并优先未点燃 `Obj_FireWoodBundle`；FromBundle 不受 5 s 抑制；hash=0 lit 事件 0.5 s 无对象时 `spawn_now("FireWoodFromBundle")` + 化学点燃（≤4 次重试，失败清理）；`drops_frame` 离世时重置背包基线消除同区读档假丢包（`:152972`）。

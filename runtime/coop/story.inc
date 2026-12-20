@@ -338,7 +338,13 @@ static struct { EvStory e; CoopStoryReq q; bool hasq, active; uint32_t done; uin
 static void story_pend_add(const EvStory *e, const CoopStoryReq *q, uint32_t done) {
     int k = 0;
     while (k < STORY_PEND_MAX && story_pend[k].active) k++;
-    if (k == STORY_PEND_MAX) k = 0;
+    if (k == STORY_PEND_MAX) {
+        // (STORYOLDEST, 2026-12-21) Evict the oldest pending retry (slot 0 could be a newer one).
+        uint64_t ats[STORY_PEND_MAX];
+        for (int i = 0; i < STORY_PEND_MAX; i++) ats[i] = story_pend[i].at;
+        k = slot_oldest(ats, STORY_PEND_MAX);
+        LOG("[coop] story: pending queue full, dropped oldest retry %s / %s\n", story_pend[k].e.flow, story_pend[k].e.entry);
+    }
     story_pend[k].e = *e; story_pend[k].hasq = q != NULL; if (q) story_pend[k].q = *q;
     story_pend[k].active = true; story_pend[k].done = done; story_pend[k].at = plat_now_ns(); story_pend[k].next_ns = 0;
 }
@@ -411,7 +417,11 @@ static void story_ack_send(const EvStoryAck *a) {
     if (coop_net_send_event(EV_STORY_ACK, a, sizeof *a)) return;
     int k = 0;
     while (k < 4 && story_ack_pend[k].active) k++;
-    if (k == 4) k = 0;
+    if (k == 4) {  // (STORYOLDEST) evict the oldest pending ACK, not slot 0
+        uint64_t ats[4];
+        for (int i = 0; i < 4; i++) ats[i] = story_ack_pend[i].at;
+        k = slot_oldest(ats, 4);
+    }
     story_ack_pend[k].a = *a, story_ack_pend[k].active = true, story_ack_pend[k].at = plat_now_ns(), story_ack_pend[k].next_ns = 0;
 }
 static void story_ack_frame(uint64_t now) {

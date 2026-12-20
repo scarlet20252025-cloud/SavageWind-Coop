@@ -18,12 +18,13 @@
 - **代码入口**：`runtime/coop/aim.inc`（bmod pool 约 198-259）、`runtime/coop/avatar.inc`（`hair_tex_bind`、`dye_reserve_textures`、`puppet_dye_holder`）、`runtime/coop/multi.inc`（per-avatar 句柄保留）。
 - **相关提交/记录**：`8dfe06d`（LOOKCRASH2）、`docs/contact-decisions.md §28/§37/§53`。
 
-## LEAD-02 · Wildlife 多 guest 共用单 roster/token
+## LEAD-02 · Wildlife 多 guest 共用单 roster/token（2026-12-21 02:19：WILDORIGIN 已修复，待实机）
 - **状态**：待实现/待验证（中高）
 - **现象/证据**：`runtime/coop/wildlife.inc` wrapper 允许 host 接受任意 world guest 的 `WILD_POLL`，但只有单个 `wild.roster/token`；`wild.peer != origin` 会清 `wild.roster.token`（约 243-245）。3–4 人 guest 交替 poll 时 `poll->previous == wild.roster.token` 不成立，`wild_scan` 的“guest 抓到→host 删原虫”和 CATCHONE 仲裁失效（final-audit2/story-audit）。
 - **下一步**：按 origin 保存上一轮 token/area/roster（`peer_token[COOP_MAX_PLAYERS]` 或每 guest 槽），host 使用该 origin 自己的 previous；或先限制 wildlife 仅同步单一 partner 并在文档说明；加交替 poll 测试。
 - **代码入口**：`runtime/coop/wildlife.inc`（约 221-245、`wild_scan` 约 60-80、`wild_host_race` 约 193-205）。
 - **相关提交**：`711d63f`（WILDLIFE4P）。
+- **2026-12-21 更新（WILDORIGIN，§76.1）**：host 改为按 origin 保存上一轮 roster/时间（`wild_host_roster[COOP_MAX_PLAYERS]`/`wild_host_at`），`wild_prev_ok` 统一 token+4 s 校验，`wild_host_race` 也检查年龄；contact 断言通过，尚未实机。
 
 ## LEAD-03 · enemyweapon 交接残留武器 actor / 清理顺序
 - **状态**：待验证/待修复（中）
@@ -70,6 +71,7 @@
 - **未解决**：`story_pend`/`story_ack_pend` 槽满覆盖 slot0 而非最旧；host `coop_net_send_event` 部分 link 成功即 true 导致部分 ACK 静默丢；`story_done` 去重仅按 area/flow/entry，第二 origin 被丢；inbox 满淘汰最旧未回 ACK(false)；`story_mine` 旧 matrix、`beast_join_quiet` 跨区清理需确认；15s STORY_WAIT_NS 对长对话是否偏短。
 - **下一步**：按需改 `coop_net_send_event` 为 per-link 重试/返回 bitmask；槽满淘汰最旧；补 `story_done` origin 位图；实机触发 Lynel/村落共享过场记录 `[coop] story:`/`event now`/ACK 日志。
 - **代码入口**：`story.inc`（约 320-700）、`story_inbox.inc`、`coop_net.c::coop_net_send_story/coop_net_story_links/coop_net_send_event`。
+- **2026-12-21 更新（STORYOLDEST，§76.2）**：`story_pend_add`/`story_ack_send` 满队从固定覆盖 slot 0 改为按 `at` 淘汰最旧（`slot_oldest`）；其余 origin 去重/ACK 部分成功/淘汰回 ACK 仍待处理。
 - **相关提交**：`232a71b`、`a16dda9`、`3304ee1`、`d74f965`、`ad8ab30`、`c07597b`。
 
 ## LEAD-09 · 门状态真同步（次要但未解决）

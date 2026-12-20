@@ -550,6 +550,24 @@ static int contact_main(void) {
     assert(!obj_peer_syncable(true, 0.5, false, true));
     assert(!obj_peer_syncable(false, 0.5, true, true));
     puts("PASS objects: same-area peer list keeps far world players");
+    // (WILDORIGIN, 2026-12-21: a guest's poll token only matches the roster offered to that guest and stays fresh 4 s)
+    assert(wild_prev_ok(7, 7, 1000, 1000 + 3999999999ull));
+    assert(!wild_prev_ok(7, 7, 1000, 1000 + 4000000000ull));
+    assert(!wild_prev_ok(0, 0, 1000, 2000));            // a first poll has no previous roster
+    assert(!wild_prev_ok(7, 8, 1000, 2000));            // another guest's token does not match
+    assert(!wild_prev_ok(7, 7, 0, 2000));               // never offered
+    assert(!wild_prev_ok(7, 7, 2000, 1000));            // sender clock/ordering guard
+    puts("PASS wildlife: per-guest previous token and freshness");
+    // (STORYOLDEST, 2026-12-21: fixed story queues evict the oldest pending entry, not always slot 0)
+    {
+        const uint64_t a1[4] = {50, 10, 40, 20};
+        assert(slot_oldest(a1, 4) == 1);
+        const uint64_t a2[4] = {1, 2, 3, 4};
+        assert(slot_oldest(a2, 4) == 0);
+        const uint64_t a3[4] = {9, 8, 7, 6};
+        assert(slot_oldest(a3, 4) == 3);
+    }
+    puts("PASS story: full queue evicts the oldest pending entry");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

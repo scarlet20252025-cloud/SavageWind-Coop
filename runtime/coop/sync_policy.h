@@ -160,3 +160,17 @@ static inline bool fire_spawn_missing(uint32_t hash, bool want_lit, uint64_t age
 static inline bool obj_peer_syncable(bool have, double age, bool in_world, bool same_area) {
     return have && age < 3.0 && in_world && same_area;
 }
+// (WILDORIGIN, 2026-12-21) A wildlife poll's previous token is valid only against the roster last sent to that same
+// guest (host keeps one per origin now) and only while it is less than 4 s old. The old shared roster/token made one
+// guest's poll invalidate another guest's caught[] removal and CATCHONE race check.
+static inline bool wild_prev_ok(uint32_t previous, uint32_t sent_token, uint64_t sent_ns, uint64_t now_ns) {
+    return previous && previous == sent_token && sent_ns && now_ns > sent_ns && now_ns - sent_ns < 4000000000ull;
+}
+// (STORYOLDEST, 2026-12-21) When the fixed story pending/ACK queues are full, evict the OLDEST entry (smallest
+// timestamp), not always slot 0: slot 0 could be the newest while older retries are still pending.
+static inline int slot_oldest(const uint64_t *at, int n) {
+    int k = 0;
+    for (int i = 1; i < n; i++)
+        if (at[i] < at[k]) k = i;
+    return k;
+}
