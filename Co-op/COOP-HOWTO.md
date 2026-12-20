@@ -4,9 +4,9 @@ Two players in the same Hyrule: online on two PCs, or split screen on one PC. Th
 mod for [Savage Wind](https://github.com/Revivedx/SavageWindRecomp). Expect bugs. What changed is in
 `CHANGELOG.md`.
 
-**0.6.9.2 in one line:** Guardians aim at the nearer player, no extra spirit orb, merchants, horses and foxes fixed.
-Same protocol as 0.6.9 (128): it plays with 0.6.9 and 0.6.9.1. (0.6.9.1: rupees from your partner kept after a save
-and load.)
+**0.6.9.4 in one line:** story rewards are no longer given twice, and "Shared progression" also brings the spirit orbs of
+shrines finished before a partner joined. Same protocol as 0.6.9 (128): it plays with 0.6.9 to 0.6.9.3, but everyone
+should update. (0.6.9.3: no more crash after about 10 minutes with three or more players.)
 
 ## Quick start
 
@@ -16,7 +16,7 @@ older need 0.7.0-beta.1): update normal Savage Wind and start it once before the
 built from their own game files.
 
 1. Download `SavageWind-Coop.zip` (everyone in the room should have the **same** version; 0.6.9 to
-   0.6.9.2 use protocol 128 and do not play with 0.6.8 or older).
+   0.6.9.4 use protocol 128 and do not play with 0.6.8 or older).
 2. Right-click it, **Extract All**, and put its `Co-op` folder inside your Savage Wind folder, next to
    `savagewind.exe`: the result is `Savage Wind\Co-op\Savage Wind Co-op.exe`.
 3. Double-click **`Savage Wind Co-op.exe`**. The first time (and after a newer zip) it prepares the co-op files from
@@ -132,13 +132,15 @@ Each player plays their own copy of the game; the mod keeps the important parts 
 - Shrines and towers: when one of you opens a shrine, it opens for a partner nearby. Each rides the elevator alone,
   or both together when both stand on it.
 - **Optional Shared progression & Shared inventory** (Options > Co-op, host's choice, both **Off** by default; protocol
-  107): **Shared progression** syncs Heart Containers, Stamina Vessels, rune upgrades from Purah, map-wide shrine/tower/Divine Beast progress,
+  107): **Shared progression** syncs Heart Containers, Stamina Vessels, rune upgrades from Purah, map-wide shrine (with their Spirit Orbs)/tower/Divine Beast progress,
   quest steps with their rewards (also the quests your mods add, e.g. Second Wind's), and the shrines you can travel
   to, however far apart you are;
   **Shared inventory** syncs pickups and uses of materials, roasted/frozen food, arrows, Spirit Orbs, Korok Seeds,
   weapons, shields, bows and armor (cooked meals still use **Give a dish**). Joining or turning these on reconciles
   existing items, Koroks, orbs, hearts, stamina, shrines and towers to the higher count (never lowering anyone's),
   updates stackable items live even while paused, and shows the right-side pickup popup on live gains.
+- **Share rupees** (Options > Co-op, host's choice, **Off** by default; needs **Shared inventory**): rupees picked up or
+  spent apply to everyone.
 - **Campfire / bed rest** (Options > Co-op, host's choice; protocol 107): **Vote (all players)** (default) prompts
   partners for 15 seconds (**Hold D-Pad Down**) before advancing time together; **Host only** lets only the host rest.
 - **Shared cutscenes** (Options > Co-op, host's choice): **On**, story cutscenes play for every player nearby at once;
@@ -156,9 +158,9 @@ Each player plays their own copy of the game; the mod keeps the important parts 
   **On**, only the host saves and loads. When the host saves, every player's game saves too; when the host loads a
   save, everyone loads the save made at the same moment (a player who has none loads their newest). The others can't
   save or load themselves while it is on. Everyone keeps their own save files.
-- **Extra enemies** (Options > Co-op > **Rules** tab, host's choice, **Off** by default, experimental): **1 / 2 / 3
-  more** adds that many more Bokoblins, Moblins, Lizalfos, Chuchus or Keese next to each one near the players, with
-  the same weapons, for harder fights with more players. Bosses and big enemies are not multiplied.
+- **Extra enemies** (Options > Co-op > **Rules** tab, host's choice, **Off** by default, experimental): **x2**
+  doubles each group of Bokoblins, Moblins, Lizalfos, Chuchus or Keese near the host, **x3** triples it and **x4** makes
+  it four times as big, with the same weapons, for harder fights with more players. Bosses and big enemies are not multiplied.
 - **Lynels:** the Ploymus Mountain Lynel and the Coliseum Ruins Lynel are the same Lynel for everyone (at the
   Coliseum, the host's Lynel is used). Wild horses are each player's own; the horse you ride is shown to the others.
 - **HUD scaling** (Options > Co-op > **Player** tab, or pause menu > System > Options > **Gameplay**; each player
@@ -262,7 +264,7 @@ When a player dies (Options > Co-op > "When a player dies", the host's choice co
   message when your partner is already within 10 m, is loading or in another area, when you are in a cutscene, downed or
   on a horse, and for 10 seconds after each use. Teleporting next to a partner counts as being close for shared items
   and progress.
-Every player in a room needs the same co-op protocol (0.6.9 to 0.6.9.2: **128**; 0.6.7 and 0.6.8: 127; 0.6.3 to 0.6.6.1: 126; 0.5.6 to 0.5.8.2: 123).
+Every player in a room needs the same co-op protocol (0.6.9 to 0.6.9.4: **128**; 0.6.7 and 0.6.8: 127; 0.6.3 to 0.6.6.1: 126; 0.5.6 to 0.5.8.2: 123).
 
 ## Problems
 

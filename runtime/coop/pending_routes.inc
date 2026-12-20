@@ -12,6 +12,7 @@ static void pending_remove(int index, int last) {
 // and each network origin have independent chest, map and held-scene context.
 typedef struct {
     bool taken, chest, map;
+    bool clear_done;  // (#31 v0.6.9.4) Clear_<shrine> was already on before CompleteTreasure arrived
     char shrine[16];
     int held;  // one-based index, zero = no held scene
 } RewardRoute;

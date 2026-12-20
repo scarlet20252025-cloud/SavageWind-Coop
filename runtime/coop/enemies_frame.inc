@@ -53,15 +53,7 @@ static void world_flags(uint64_t now, const float *me) {
             } else if (ours && nm && fruit_flag_send(nm->name, nm->hashid, me)) {
                 // (trees.inc FRUITFALL: an apple dropped off its tree, sent at once)
             } else if (ours && nm) {
-                acq_send();  // (one still open goes first)
-                memset(&acq, 0, sizeof acq);
-                acq.open = true, acq.opened_ns = now;
-                memcpy(acq.w.pos, me, 12);
-                acq.w.hashid = nm->hashid;
-                char area[96];
-                acq.w.area = local_area(area, sizeof area);
-                snprintf(acq.w.flag, sizeof acq.w.flag, "%s", nm->name);
-                LOG("[coop] share: %s turned on here\n", nm->name);
+                world_flag_open_acq(nm->name, nm->hashid, now, me);
             }
         }
         flag_val[i] = v;
@@ -481,9 +473,9 @@ static void spawned_frame(Cpu *c, uint64_t now) {
                 if (!(o->spawned && o->native && o->actor) || strcmp(o->name, name) || o->own ||
                     coop_net_remote_damage(o->hash) || !enemy_alive(o))
                     continue;
-                // (YIGAREPLACE, #135/#136) not one still in the game's dormant first step: a just-revealed Yiga is
-                // still held by its traveller's reveal action, and deleting it then leaves that action a dead pointer
-                if (yigarep_on() && !enemy_set_up(o->actor)) continue;
+                // (YIGAREPLACE, #135/#136) not one still in the game's dormant first step or held by a traveller's
+                // reveal action: deleting it then leaves that action a dead pointer
+                if (yigarep_on() && (!enemy_set_up(o->actor) || yigarep_holds(o->actor))) continue;
                 float q[3], d = actor_dist(o->actor, p, q);
                 if (d < bd) bd = d, best = k;
             }
@@ -543,6 +535,7 @@ static void spawned_frame(Cpu *c, uint64_t now) {
                     if (!(o->spawned && o->native && o->actor) || !yiga_name(o->name) || o->own ||
                         coop_net_remote_damage(o->hash) || !enemy_alive(o))
                         continue;
+                    if (yigarep_on() && (!enemy_set_up(o->actor) || yigarep_holds(o->actor))) continue;
                     LOG("[coop] run-time enemy %s %08x: ours, host Yiga active within %.0f m: removed (host's Yiga is shown)\n",
                         o->name, o->hash, YIGA_HOST_R);
                     despawn_now(c, o->actor, ACTOR_DELETE_REASON);

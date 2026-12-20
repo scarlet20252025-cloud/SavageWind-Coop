@@ -177,6 +177,7 @@ static struct {
 static int session_world_flag_n;
 static int32_t session_korok_max = -1;
 #include "recon_journal.inc"  // (RECON) host session journal of shared world state (flags + item grants), pure data helpers
+static uint8_t session_beast_loc;  // (#114: bit b = Location_Remains<beast_tab[b]> restored on death reload)
 static bool reloadsync_on(void) {
     static int on = -1;
     if (on < 0) on = !(getenv("SAVAGEWIND_COOP_RELOADSYNC") && !strcmp(getenv("SAVAGEWIND_COOP_RELOADSYNC"), "0"));
@@ -235,6 +236,59 @@ static void acq_send(void) {
 static void world_reset(void) {
     flag_n = 0, pouch_prev_n = -1, acq.open = false;
     rupee_prev = -1, rupee_buf_ns = 0, keys_prev = -1;
+}
+
+// Flag priority when multiple bool flags turn on in the same world_flags() scan: keep higher-priority
+// reward flags in `acq` so a lower-priority milestone or quest-start flag scanned later in the GDT array
+// cannot flush it empty and steal the pouch delta (e.g. Clear_DungeonNNN vs Dungeon_Clear_4 / FindDungeon_*).
+static int world_flag_priority(const char *flag, uint32_t hashid) {
+    if (!flag || !flag[0]) return 0;
+    if (!strncmp(flag, "Clear_Dungeon", 13)) return 3;
+    if (hashid) return 2;
+    if (!strncmp(flag, "CompleteTreasure_Dungeon", 24) || !strncmp(flag, "Dungeon_Clear_", 14) ||
+        !strncmp(flag, "FindDungeon_", 12))
+        return 0;
+    size_t len = strlen(flag);
+    if ((len >= 6 && !strcmp(flag + len - 6, "_Ready")) ||
+        (len >= 10 && !strcmp(flag + len - 10, "_Activated")))
+        return 0;
+    return 1;
+}
+
+// Spirit orbs (Obj_DungeonClearSeal) only ever come from clearing a shrine (Clear_DungeonNNN);
+// never attach them to unrelated flags that happen to flip in the same scene.
+static bool acq_allows_item(const char *flag, const char *item) {
+    if (!strcmp(item, "Obj_DungeonClearSeal")) return flag && !strncmp(flag, "Clear_Dungeon", 13);
+    return true;
+}
+
+static void world_flag_open_acq(const char *flag, uint32_t hashid, uint64_t now, const float *me) {
+    char area[96];
+    uint32_t here = local_area(area, sizeof area);
+    if (acq.open && acq.opened_ns == now &&
+        world_flag_priority(flag, hashid) < world_flag_priority(acq.w.flag, acq.w.hashid)) {
+        EvWorld w;
+        memset(&w, 0, sizeof w);
+        memcpy(w.pos, me, 12);
+        w.hashid = hashid;
+        w.area = here;
+        snprintf(w.flag, sizeof w.flag, "%s", flag);
+        session_flag_record(w.flag, w.hashid, w.area);
+        if (coop_net_is_host()) recon_note_local(&w, NULL, 0);
+        bool ok = coop_net_send_event(EV_WORLD, &w, sizeof w);
+        (void)ok;
+        LOG("[coop] share: %s turned on here (same tick as %s: sent as flag only%s)\n",
+            w.flag, acq.w.flag, ok ? "" : ", NOT sent");
+        return;
+    }
+    acq_send();  // (one still open goes first)
+    memset(&acq, 0, sizeof acq);
+    acq.open = true, acq.opened_ns = now;
+    memcpy(acq.w.pos, me, 12);
+    acq.w.hashid = hashid;
+    acq.w.area = here;
+    snprintf(acq.w.flag, sizeof acq.w.flag, "%s", flag);
+    LOG("[coop] share: %s turned on here\n", flag);
 }
 
 static void gate_follow_ev(Cpu *c, const uint8_t *data, int len);
@@ -547,7 +601,6 @@ static void getdemo_frame(Cpu *c) {
 // any gain since then counts as our own orb for this shrine. Another shrine's orb that arrives meanwhile is not
 // mixed up with it (orb_wait.other: always given). SAVAGEWIND_COOP_ORBOWN=0: off.
 static struct { uint32_t area; int32_t had; char name[16]; } orb_enter;
-
 static int orbown_c = -1;
 static struct { int count, other; int32_t had; uint64_t until_ns, retry_ns; } orb_wait;  // (shared spirit orb held in a shrine)
 // (2026-11-29, GitHub #2, MENUSHARE) Shared items / Korok seeds arriving while the receiver has a pause / inventory
@@ -557,7 +610,15 @@ static struct { int count, other; int32_t had; uint64_t until_ns, retry_ns; } or
 #define MENU_SHARE_MAX 32
 #define MENU_SHARE_SETTLE_NS 250000000ull
 #define MENU_SHARE_TTL_NS 300000000000ull
-static struct { char name[64]; int32_t count; bool from_chest; uint64_t queued_ns; } menu_share_q[MENU_SHARE_MAX];
+struct MenuShareEntry {
+    char name[64];
+    int32_t count;
+    int32_t had;       // local count when queued (-1 if unknown / not event-deduplicated)
+    bool from_chest;
+    bool dedup_event;  // non-map (story/quest) reward queued while an event/spawn_hold ran here
+    uint64_t queued_ns;
+};
+static struct MenuShareEntry menu_share_q[MENU_SHARE_MAX];
 static int menu_share_n;
 static uint64_t menu_share_calm_ns;
 static bool menushare_on(void) {
@@ -565,14 +626,36 @@ static bool menushare_on(void) {
     if (on < 0) on = look_on("SAVAGEWIND_COOP_MENUSHARE");
     return on;
 }
-static void menu_share_push(const char *name, int32_t count, bool from_chest, uint64_t now) {
+static int32_t share_item_count(Cpu *c, const char *name) {
+    if (!strcmp(name, FOUND_KEY_NAME)) {
+        int32_t k = -1;
+        return smallkey_get(c, &k) ? k : -1;
+    }
+    if (!strcmp(name, FOUND_RUPEE_NAME)) {
+        int32_t r = -1;
+        return sinv_rupee_now(&r) ? r : -1;
+    }
+    return pouch_count_of(name);
+}
+#include "orbcatch.inc"  // (ORBCATCH) the orbs of shrines caught up with Shared progression
+static void share_boot_reset(void) {
+    orbcatch_reset();
+    memset(&orb_enter, 0, sizeof orb_enter);
+    memset(&orb_wait, 0, sizeof orb_wait);
+    menu_share_n = 0;
+    menu_share_calm_ns = 0;
+    memset(menu_share_q, 0, sizeof menu_share_q);
+}
+static void menu_share_push(const char *name, int32_t count, bool from_chest, bool dedup_event, int32_t had, uint64_t now) {
     if (menu_share_n >= MENU_SHARE_MAX) {
         LOG("[coop] share from the other player: menu queue full, dropping %s x%d\n", name, count);
         return;
     }
     snprintf(menu_share_q[menu_share_n].name, sizeof menu_share_q[0].name, "%s", name);
     menu_share_q[menu_share_n].count = count;
+    menu_share_q[menu_share_n].had = had;
     menu_share_q[menu_share_n].from_chest = from_chest;
+    menu_share_q[menu_share_n].dedup_event = dedup_event;
     menu_share_q[menu_share_n].queued_ns = now;
     menu_share_n++;
     LOG("[coop] share from the other player: %s x%d queued (%s): will grant after menu closes\n", name, count,
@@ -584,18 +667,42 @@ static void menu_share_frame(Cpu *c, uint64_t now) {
     if (!menu_share_calm_ns) { menu_share_calm_ns = now; return; }
     if (now - menu_share_calm_ns < MENU_SHARE_SETTLE_NS) return;
     int n = menu_share_n;
+    struct MenuShareEntry batch[MENU_SHARE_MAX];
+    memcpy(batch, menu_share_q, sizeof batch[0] * (size_t)n);
     menu_share_n = 0;
     menu_share_calm_ns = 0;
     for (int i = 0; i < n; i++) {
-        if (now - menu_share_q[i].queued_ns > MENU_SHARE_TTL_NS) {
-            LOG("[coop] share from the other player: queued %s x%d expired\n", menu_share_q[i].name, menu_share_q[i].count);
+        if (now - batch[i].queued_ns > MENU_SHARE_TTL_NS) {
+            LOG("[coop] share from the other player: queued %s x%d expired\n", batch[i].name, batch[i].count);
             continue;
         }
-        int32_t had = pouch_count_of(menu_share_q[i].name);
-        give_shared_item(c, menu_share_q[i].name, menu_share_q[i].count);
-        if ((pickup_toast_on() || menu_share_q[i].from_chest) && pouch_count_of(menu_share_q[i].name) > had &&
+        int32_t give = batch[i].count;
+        int32_t cur = share_item_count(c, batch[i].name);
+        if (batch[i].dedup_event && batch[i].had >= 0 && cur >= 0) {
+            int32_t own_gain = cur > batch[i].had ? cur - batch[i].had : 0;
+            if (own_gain > 0) {
+                int32_t used = own_gain < give ? own_gain : give;
+                give -= used;
+                for (int j = i + 1; j < n; j++)
+                    if (batch[j].dedup_event && batch[j].had >= 0 && !strcmp(batch[j].name, batch[i].name))
+                        batch[j].had += used;
+                if (give <= 0) {
+                    LOG("[coop] share from the other player: queued %s x%d skipped (our own event gave %d meanwhile)\n",
+                        batch[i].name, batch[i].count, (int)used);
+                    continue;
+                }
+            }
+        }
+        int32_t had = pouch_count_of(batch[i].name);
+        give_shared_item(c, batch[i].name, give);
+        int32_t after = share_item_count(c, batch[i].name);
+        int32_t gained = (cur >= 0 && after > cur) ? after - cur : give;
+        for (int j = i + 1; j < n; j++)
+            if (batch[j].dedup_event && batch[j].had >= 0 && !strcmp(batch[j].name, batch[i].name))
+                batch[j].had += gained;
+        if ((pickup_toast_on() || batch[i].from_chest) && pouch_count_of(batch[i].name) > had &&
             getdemo_mode() >= 0)
-            getdemo_push(menu_share_q[i].name);
+            getdemo_push(batch[i].name);
     }
 }
 static bool chest_early_was(uint64_t a);  // (chest_early_frame) a chest we locked when another player began opening it
@@ -787,13 +894,17 @@ static void sk_apply(Cpu *c, const char *why) {
         }
     LOG("[coop] session kills: %s: %d of %d enemy flags were off here, set again\n", why, set, sk_n);
 }
+static bool coop_save_busy(void);  // (hostsave.inc: #126 defer co-op GDT writes while BOTW saves)
 static void sk_frame(Cpu *c) {
     static bool was_in;
     static uint32_t players_was, inworld_was;
     static uint64_t resend_ns;
     bool in = local_in_world();
     if (in && !was_in) memset(kill_pending, 0, sizeof kill_pending);
-    if (in && !was_in) sk_apply(c, "world loaded");
+    if (in && !was_in) {
+        if (coop_save_busy()) return;
+        sk_apply(c, "world loaded");
+    }
     was_in = in;
     if (!sk_on() || !coop_net_on()) { players_was = 0; inworld_was = 0; return; }
     kill_probe_frame(plat_now_ns());
@@ -1093,24 +1204,18 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             return;  // (a replay that is still out of range: no log every 0.5 s, keep waiting)
         }
         // (2026-11-15, first two-PC session: both players opened the same chest within a second; each game gave its
-        // own item, then took the other's too: the pants twice.) A chest or placed item whose flag is already on here
-        // was already taken here (by us, or shared earlier): its items are not given again.
-        // (2026-11-15: the same for a shrine's clear - our own closing scene already gave our spirit orb.)
-        if ((w.hashid || !strncmp(w.flag, "Clear_Dungeon", 13)) && gdt_get_bool(w.flag) == 1) {
+        // own item, then took the other's too: the pants twice.) Any world/quest/progress flag already on here was
+        // already taken or completed here (by us, or shared earlier): its items are not given again, regardless of
+        // whether hashid is set or Shared progression is on (e.g. Water_Relic_ArmorSend giving two Zora Armors).
+        if (gdt_get_bool(w.flag) == 1) {
             reward_route()->taken = false;
-            LOG("[coop] share from the other player: %s - already taken here too (both took it): items not given twice\n",
-                w.flag);
+            LOG("[coop] share from the other player: %s - already %s here: items not given twice\n",
+                w.flag, w.hashid ? "taken" : "done");
             return;
         }
         // (KOROKOWN, korok.inc) our own copy of this Korok is out with its found scene: that scene gives our seed
         if (w.hashid && korok_share_hold(c, &w)) {
             reward_route()->taken = false;
-            return;
-        }
-        // (FARQUEST) a quest step we did ourselves: our own game already gave its reward
-        if (global_prog && !w.hashid && far_quest_flag(w.flag) && gdt_get_bool(w.flag) == 1) {
-            reward_route()->taken = false;
-            LOG("[coop] share from the other player: %s - already done here: its items not given twice\n", w.flag);
             return;
         }
         // (QUESTBUSY, #118 bug 3) our own minigame of a quest runs (saving is off): its timer is only taken down by
@@ -1138,20 +1243,26 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         }
         reward_route()->chest = w.hashid && strstr(w.flag, "_TBox_");
         reward_route()->map = w.hashid != 0;
+        reward_route()->clear_done = false;
         if (!strncmp(w.flag, "Clear_Dungeon", 13)) snprintf(reward_route()->shrine, sizeof reward_route()->shrine, "%.15s", w.flag + 6);
         // (ORBNAME, GitHub #31 2026-12-18, upstream v0.6.9.2 adapted to our per-origin route: the partner got one orb too
         // many after Kakariko's shrine) The orb can come with CompleteTreasure_DungeonNNN, before Clear_DungeonNNN: the
         // shrine's name is taken from that flag too, or the orb was counted as another shrine's and given on top of our
         // own. SAVAGEWIND_COOP_ORBNAME=0: off.
         static int orbname_c = -1;
-        if (!strncmp(w.flag, "CompleteTreasure_Dungeon", 24) && env_on("SAVAGEWIND_COOP_ORBNAME", &orbname_c))
+        if (!strncmp(w.flag, "CompleteTreasure_Dungeon", 24) && env_on("SAVAGEWIND_COOP_ORBNAME", &orbname_c)) {
             snprintf(reward_route()->shrine, sizeof reward_route()->shrine, "%.15s", w.flag + 17);
+            char cf[32];
+            snprintf(cf, sizeof cf, "Clear_%s", reward_route()->shrine);
+            if (gdt_get_bool(cf) == 1) reward_route()->clear_done = true;
+        }
         if (!gdt_set_bool(c, w.flag, true) && gdt_get_bool(w.flag) != 1) {
             reward_route()->taken = false;
             if (!world_pend_replay) world_pend_add_ex(&w, plat_now_ns(), false);
             LOG("[coop] progress: deferred failed flag %s\n", w.flag);
             return;
         }
+        if (global_prog) orbcatch_flag(w.flag, area, plat_now_ns());
         if (!w.hashid) quest_take_note(w.flag);  // (QUESTTAKE)
         session_flag_record(w.flag, w.hashid, w.area);
         applied[applied_next].crc = crc_of(w.flag), applied[applied_next].at_ns = plat_now_ns();
@@ -1301,15 +1412,21 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
         // the shared one is not given. SAVAGEWIND_COOP_ORBWAIT=0: off.
         char area[96];
         local_area(area, sizeof area);
+        if (!strcmp(it.name, "Obj_DungeonClearSeal")) orbcatch_orb(reward_route()->shrine);
+        if (!strcmp(it.name, "Obj_DungeonClearSeal") && reward_route()->clear_done) {
+            LOG("[coop] share from the other player: spirit orb skipped (%s already cleared here)\n", reward_route()->shrine);
+            return;
+        }
         if (!strcmp(it.name, "Obj_DungeonClearSeal") && !strncmp(area, "CDungeon", 8) && look_on("SAVAGEWIND_COOP_ORBWAIT")) {
             orb_wait.until_ns = plat_now_ns() + 180000000000ull;
+            bool same_shrine = !reward_route()->shrine[0] || !strcmp(reward_route()->shrine, orb_enter.name);
             if (env_on("SAVAGEWIND_COOP_ORBOWN", &orbown_c) && orb_enter.area == crc_of(area) && orb_enter.had >= 0) {
-                if (!orb_wait.count && !orb_wait.other) orb_wait.had = orb_enter.had;
-                if (reward_route()->shrine[0] && strcmp(reward_route()->shrine, orb_enter.name)) orb_wait.other += it.count;
-                else orb_wait.count += it.count;
+                orb_wait.had = orb_enter.had;
+                if (!same_shrine) orb_wait.other += it.count;
+                else if (orb_wait.count < 1) orb_wait.count = 1;
             } else {
-                if (!orb_wait.count && !orb_wait.other) orb_wait.had = pouch_count_of(it.name);
-                orb_wait.count += it.count;
+                if (orb_wait.count < 1) orb_wait.count = 1;
+                orb_wait.had = pouch_count_of(it.name);
             }
             LOG("[coop] share from the other player: spirit orb x%d waits until we leave the shrine (we have %d)\n",
                 it.count, orb_wait.had);
@@ -1325,7 +1442,9 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             return;
         }
         if (menushare_on() && (local_paused() || spawn_hold())) {
-            menu_share_push(it.name, it.count, reward_route()->chest, plat_now_ns());
+            bool dedup_ev = !reward_route()->map && (spawn_hold() || framepace_in_event());
+            int32_t base = dedup_ev ? share_item_count(c, it.name) : -1;
+            menu_share_push(it.name, it.count, reward_route()->chest, dedup_ev, base, plat_now_ns());
             return;
         }
         int32_t had = pouch_count_of(it.name);
@@ -1733,7 +1852,12 @@ static void chest_mine_frame(Cpu *c, uint64_t now, const float me[3]) {
 }
 // While our chest opens: an item that reached the pouch opens its acquisition at once (world_frame, before the diff).
 static void chest_mine_pouch(uint64_t now, const struct PouchCount *cur, int cn) {
-    if (!chest_mine.a || chest_mine.early_sent || acq.open || cn < 0 || pouch_prev_n < 0 || !chest_item_early_on()) return;
+    // (CHESTOWNFLAG, 2026-12-19, test_all fast) A story flag still open (hashid 0: a scene that just ended) took the chest's
+    // item as its own. The partner had that flag already, so since PR #144 the item was dropped there. The story flag is
+    // sent first now (acq_send below) and the item goes with its chest. SAVAGEWIND_COOP_CHESTOWNFLAG=0: as before.
+    static int cof_c = -1;
+    if (acq.open && (acq.w.hashid || !env_on("SAVAGEWIND_COOP_CHESTOWNFLAG", &cof_c))) return;
+    if (!chest_mine.a || chest_mine.early_sent || cn < 0 || pouch_prev_n < 0 || !chest_item_early_on()) return;
     bool gain = false;
     for (int i = 0; i < cn && !gain; i++) {
         int32_t before = 0;
@@ -1960,14 +2084,24 @@ static void world_frame(Cpu *c) {
         area_was = here;
         if (!placed) return;
     }
+    if (local_in_world()) {  // (ORBOWN: seed shrine entry baseline before handling peer events, avoiding 250 ms race)
+        if (strncmp(area, "CDungeon/", 9)) orb_enter.area = 0;
+        else if (orb_enter.area != here) {
+            int32_t orbs = pouch_count_of("Obj_DungeonClearSeal");
+            if (orbs >= 0) {
+                orb_enter.area = here, orb_enter.had = orbs;
+                snprintf(orb_enter.name, sizeof orb_enter.name, "%.15s", area + 9);
+            }
+        }
+    }
     menu_share_frame(c, now);
     {
         uint16_t type;
         int len;
         uint8_t data[COOP_EVENT_DATA];
         int origin = 0;
-        for (int i = 0; i < 8 && local_in_world() && coop_net_next_event_from(&type, data, &len, &origin); i++)
-            world_event_from(c, type, data, len, origin);  // (they wait in the queue while we load)
+        for (int i = 0; i < 8 && local_in_world() && !coop_save_busy() && coop_net_next_event_from(&type, data, &len, &origin); i++)
+            world_event_from(c, type, data, len, origin);  // (they wait in the queue while we load or save)
     }
     gate_frame(c, now);
     if (now < next_ns) return;
@@ -2055,6 +2189,7 @@ static void world_frame(Cpu *c) {
         for (int i = 0; i < 8; i++) {
             if (!recent_gains[i].at_ns || now - recent_gains[i].at_ns > 1000000000ull || recent_gains[i].count <= 0)
                 continue;
+            if (!acq_allows_item(acq.w.flag, recent_gains[i].name)) continue;
             int k = 0;
             while (k < acq.n && strcmp(acq.items[k].name, recent_gains[i].name)) k++;
             if (k < acq.n && gaindedup) {  // (#31: the same item again, from another "before": add to its entry)
@@ -2072,6 +2207,7 @@ static void world_frame(Cpu *c) {
             recent_gains[i].at_ns = 0;
         }
     }
+    bool preserve_orb = false;
     if (cn >= 0 && pouch_prev_n >= 0 && acq.open) {
         for (int i = 0; i < cn; i++) {
             int32_t before = 0;
@@ -2081,6 +2217,10 @@ static void world_frame(Cpu *c) {
             if (cur[i].count <= before || !strncmp(cur[i].name, "Item_Cook_", 10) || drops_owns_gain(cur[i].name, now) ||
                 castle_item_own(cur[i].name))
                 continue;
+            if (!acq_allows_item(acq.w.flag, cur[i].name)) {
+                if (!strcmp(cur[i].name, "Obj_DungeonClearSeal")) preserve_orb = true;
+                continue;
+            }
             int k = 0;
             while (k < acq.n && strcmp(acq.items[k].name, cur[i].name)) k++;
             if (k == acq.n) {
@@ -2151,8 +2291,19 @@ static void world_frame(Cpu *c) {
     } else if (stand_pending && now - stand_last_ns > 10000000000ull) {
         stand_pending = 0;
     }
-    if (cn >= 0 && (acq.open || !scene_recent || pouch_prev_n < 0))
+    int32_t prev_orbs = -1;
+    if (preserve_orb && pouch_prev_n >= 0) {
+        prev_orbs = 0;
+        for (int j = 0; j < pouch_prev_n; j++)
+            if (!strcmp(pouch_prev[j].name, "Obj_DungeonClearSeal")) prev_orbs = pouch_prev[j].count;
+    }
+    if (cn >= 0 && (acq.open || !scene_recent || pouch_prev_n < 0)) {
         memcpy(pouch_prev, cur, sizeof *cur * (size_t)cn), pouch_prev_n = cn;
+        if (preserve_orb && prev_orbs >= 0) {
+            for (int j = 0; j < pouch_prev_n; j++)
+                if (!strcmp(pouch_prev[j].name, "Obj_DungeonClearSeal")) pouch_prev[j].count = prev_orbs;
+        }
+    }
     if (!wallet_ok) rupee_prev = -1;
     else if (acq.open || !scene_recent || rupee_prev < 0 || wallet < rupee_prev) rupee_prev = wallet;  // (less: spent)
     {  // (SMALLKEY) our map's key count, diffed like the wallet (a chest's key comes in its opening scene)
@@ -3067,6 +3218,19 @@ static void reloadsync_apply(Cpu *c, uint64_t now) {
     if (session_korok_max > 0 && gdt_get_s32("HiddenKorok_Number", &kn) && kn >= 0 && kn < session_korok_max) {
         bool ok = gdt_set_s32(c, "HiddenKorok_Number", session_korok_max);
         LOG("[coop] reloadsync: restored HiddenKorok_Number %d -> %d%s\n", kn, session_korok_max, ok ? "" : " (set refused)");
+    }
+    if (session_beast_loc) {  // (#114: keep Divine Beast map markers across death reloads)
+        static const char *const bn[4] = {"Water", "Fire", "Wind", "Electric"};
+        for (int b = 0; b < 4; b++) {
+            if (!(session_beast_loc & (1u << b))) continue;
+            char bf[32];
+            snprintf(bf, sizeof bf, "Location_Remains%s", bn[b]);
+            int32_t bv = 0;
+            if (gdt_get_s32(bf, &bv) && bv <= 0) {
+                bool ok = gdt_set_s32(c, bf, 1);
+                LOG("[coop] reloadsync: restored %s 0 -> 1%s\n", bf, ok ? "" : " (set refused)");
+            }
+        }
     }
 }
 
