@@ -2862,6 +2862,12 @@ static int relay_owner(uint32_t hash, uint64_t now) {
                      sqrtf(bd) + RELAY_MARGIN < sqrtf(cd);
     bool confirmed = owner_confirm(&relay_own[slot].vote, challenge ? best : 0, challenge ? views[best].at_ns : 0);
     int want = !cur_ok || confirmed ? best : cur;
+    if (want <= 0) {  // (FARSHARE fallback, AUDIT-695) no ready guest with a view: name a guest that has it loaded, else both would run it
+        if (cur > 0 && link_on(cur) && link_loaded(cur, hash, now)) want = cur;
+        else
+            for (int L = 1; L < COOP_MAX_PLAYERS; L++)
+                if (link_on(L) && link_loaded(L, hash, now)) { want = L; break; }
+    }
     if (want != cur) relay_own[slot].pid = (int8_t)want, relay_own[slot].since_ns = now;
     return want;
 }
@@ -2871,7 +2877,6 @@ static bool in_packet(const CoopEnemyPacket *q, uint32_t hash) {
         if (q->e[i].hash == hash) return true;
     return false;
 }
-// (lock held) host: the enemy entries for guest g (q->count, q->e)
 // (n6, ENEMYPICK) Two players: our list's first COOP_ENEMY_MAX entries, as before. With more world guests, the entries
 // guest g has loaded (or runs) come first, then the rest: seen in a 3-player test (host with ~25 enemies loaded), an
 // Octorok player 1 ran fell out of the host's 16 entries; player 2 then heard nothing of it, took it as "the host does
@@ -2886,94 +2891,113 @@ static bool other_world_guest(int g) {  // (lock held) another world guest than 
         if (L != g && link_world(L)) return true;
     return false;
 }
+// (FARSHARE, issue #145) Two guests at one camp, the host elsewhere: the enemies g shares with another guest go before
+// the host's entries g does not have. Before, the host's own surroundings (townspeople, animals) filled the packet:
+// neither guest heard who runs the camp, so both ran it. And an enemy the host only remembers (it hit it, then left) was
+// sent as damage alone, with no owner: the same two runners. SAVAGEWIND_COOP_FARSHARE=0: as before.
+static bool farshare_on(void) {
+    static int on = -1;
+    if (on < 0) on = !(getenv("SAVAGEWIND_COOP_FARSHARE") && !strcmp(getenv("SAVAGEWIND_COOP_FARSHARE"), "0"));
+    return on;
+}
+static bool shared_by_guests(int g, uint32_t hash, uint64_t now) {  // (lock held) g and another guest have it loaded
+    if (!link_loaded(g, hash, now)) return false;
+    for (int L = 1; L < COOP_MAX_PLAYERS; L++)
+        if (L != g && link_on(L) && link_loaded(L, hash, now)) return true;
+    return false;
+}
+// our own list (pass 0: what g has loaded or runs; pass 1: the rest, or everything without `pick`)
+// (AUDIT-695 merge) upstream v0.6.9.5 split build_enemies_for into pack_local/pack_relayed and added FARSHARE;
+// the fork keeps its ENEMYRESERVE/ENEMY4P slot reservation and merge_damage inside the same split functions.
+static void pack_local(int g, CoopEnemyPacket *q, uint64_t now, bool pick, int pass, int cap) {
+    int n_local = pick ? local_enemy_count : (local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
+    for (int i = 0; i < n_local && q->count < cap; i++) {
+        CoopEnemyDamage o = local_enemies[i];
+        if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
+            int ow = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+            bool g_has = ow == g || link_loaded(g, o.hash, now);
+            if ((pass == 0) != g_has) continue;
+        }
+        int owner = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
+        bool copy = (o.flags & COOP_ENEMY_COPY) != 0;
+        if (!owner && !copy && (o.flags & COOP_ENEMY_GUEST_RUNS)) owner = partner_pid;  // (no owner named: the partner)
+        o.flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY | COOP_ENEMY_GUEST_RUNS);
+        merge_damage(&o, g, now);
+        if (copy) {
+            // our copy of a guest's run-time enemy: to that guest as before; to the others as that guest's spawn
+            if (owner != g && owner > 0) {
+                int k = link_find(&wl[owner], o.hash);
+                o.flags |= COOP_ENEMY_SPAWNED;
+                if (k < 0 || !(wl[owner].en[k].flags & COOP_ENEMY_LOADED)) o.flags &= ~COOP_ENEMY_LOADED;
+                relay_pos(&o, owner, now);
+            }
+        } else if (owner == g) {
+            o.flags |= COOP_ENEMY_GUEST_RUNS;
+        } else if (owner > 0) {
+            relay_pos(&o, owner, now);  // (another guest runs it: g's copy follows that one)
+        } else if (g != partner_pid && (o.flags & COOP_ENEMY_LOOK_PARTNER)) {
+            if (o.flags & COOP_ENEMY_LOOK_PID) o.flags &= ~COOP_ENEMY_LOOK_PARTNER;  // (61: the id says who)
+            else o.flags &= ~(COOP_ENEMY_LOOK | COOP_ENEMY_LOOK_PARTNER | COOP_ENEMY_LOOK_BATTLE);  // (it looks at our partner)
+        } else if (pick && farshare_on() && !(o.flags & (COOP_ENEMY_LOADED | COOP_ENEMY_SPAWNED)) &&
+                   shared_by_guests(g, o.hash, now)) {  // (FARSHARE: only remembered here, the guests have it)
+            int own = relay_owner(o.hash, now);
+            if (own == g) o.flags |= COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS;
+            else if (own > 0) o.flags |= COOP_ENEMY_LOADED, relay_pos(&o, own, now);
+        }
+        o.flags |= enemy_elem(o.hash, g, now);
+        q->e[q->count++] = o;
+    }
+}
+// Enemies only other guests report: those g has loaded first (pass 0: whom to follow), then run-time enemies of another
+// guest (pass 1: g makes a copy), then damage totals (pass 2).
+static void pack_relayed(int g, CoopEnemyPacket *q, uint64_t now, int pass, int cap) {
+    for (int L = 1; L < COOP_MAX_PLAYERS && q->count < cap; L++) {
+        if (L == g || !link_on(L)) continue;
+        const WorldLink *w = &wl[L];
+        for (int i = 0; i < w->n && q->count < cap; i++) {
+            const CoopEnemyDamage *s = &w->en[i];
+            if (!w->heard[i] || now - w->heard[i] > RELAY_FRESH_NS || in_packet(q, s->hash)) continue;
+            bool spawned = (s->flags & COOP_ENEMY_SPAWNED) != 0;
+            bool here = link_loaded(g, s->hash, now) && (s->flags & COOP_ENEMY_LOADED);
+            if (pass == 0 ? !(here && !spawned) : pass == 1 ? !spawned : !s->damage) continue;
+            bool ours = false;  // (in our own list: sent above)
+            for (int j = 0; j < local_enemy_count && !ours; j++) ours = local_enemies[j].hash == s->hash;
+            if (ours) continue;
+            CoopEnemyDamage o = {.hash = s->hash};
+            if (spawned) {
+                o.flags = COOP_ENEMY_SPAWNED | (s->flags & COOP_ENEMY_LOADED);
+                relay_pos(&o, L, now);
+            } else {
+                int own = relay_owner(s->hash, now);
+                if (own == g) o.flags = COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS;
+                else if (own > 0) o.flags = COOP_ENEMY_LOADED, relay_pos(&o, own, now);
+            }
+            merge_damage(&o, g, now);
+            o.flags |= enemy_elem(o.hash, g, now);
+            q->e[q->count++] = o;
+        }
+    }
+}
+// (lock held) host: the enemy entries for guest g (q->count, q->e)
 static void build_enemies_for(int g, CoopEnemyPacket *q, uint64_t now) {
     q->count = 0;
     bool pick = enemypick_on() && other_world_guest(g);
-    int n_local = pick ? local_enemy_count : (local_enemy_count < COOP_ENEMY_MAX ? local_enemy_count : COOP_ENEMY_MAX);
-    int new_reserve = 0;
+    // (ENEMYRESERVE was 16-fresh, capped to 12) AUDIT-695: never truncate entries g already has: a missing g-loaded
+    // entry makes g run a second copy (observed at 13 shared enemies). Priority with pick, all cap 16:
+    //   local g-loaded -> relayed g-loaded -> relayed run-time spawns -> host-local g-missing -> relayed damage-only.
+    // The old 4-slot "reserve" is now only what those higher priorities leave over; spawned copies come before
+    // host-local fresh entries (AUDIT-695, upstream #145 follow-up).
     if (pick) {
-        int fresh = 0;
-        for (int i = 0; i < n_local; i++) {
-            int ow0 = (int)((local_enemies[i].flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-            if (!(ow0 == g || link_loaded(g, local_enemies[i].hash, now))) fresh++;
-        }
-        new_reserve = fresh < 4 ? fresh : 4;
-    }
-    int stage_limit = pick ? COOP_ENEMY_MAX - new_reserve : COOP_ENEMY_MAX;
-    // Include shared guest-only enemies before unrelated local entries.
-    // Otherwise a busy host can fill all 16 slots before naming their runner.
-    // In legacy mode keep local entries ahead of all relays.
-    for (int stage = 0; stage < 5 && q->count < COOP_ENEMY_MAX; stage++) {
-        int phase = !pick && (stage == 1 || stage == 2) ? 3 - stage : stage;
-        if (phase == 0 || phase == 2) {
-            if (!pick && phase == 0) continue;
-            int pass = phase == 0 ? 0 : 1;
-            // (ENEMY4P) In multi-world rooms leave 4 slots free for host-side entries g has not loaded yet (new spawns,
-            // travellers, host NPCs); otherwise g's 16 slots filled with its own loaded enemies and the new ones never
-            // reached it.
-            int cap = (pick && pass == 0) ? stage_limit : COOP_ENEMY_MAX;
-            for (int i = 0; i < n_local && q->count < cap; i++) {
-                CoopEnemyDamage o = local_enemies[i];
-                if (pick) {  // (pass 0: what g has loaded or runs; pass 1: the rest)
-                    int ow = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-                    bool g_has = ow == g || link_loaded(g, o.hash, now);
-                    if ((pass == 0) != g_has) continue;
-                }
-                int owner = (int)((o.flags & COOP_ENEMY_OWNER_MASK) >> COOP_ENEMY_OWNER_SHIFT);
-                bool copy = (o.flags & COOP_ENEMY_COPY) != 0;
-                if (!owner && !copy && (o.flags & COOP_ENEMY_GUEST_RUNS)) owner = partner_pid;  // (no owner named: the partner)
-                o.flags &= ~(COOP_ENEMY_OWNER_MASK | COOP_ENEMY_COPY | COOP_ENEMY_GUEST_RUNS);
-                merge_damage(&o, g, now);
-                if (copy) {
-                    // our copy of a guest's run-time enemy: to that guest as before; to the others as that guest's spawn
-                    if (owner != g && owner > 0) {
-                        int k = link_find(&wl[owner], o.hash);
-                        o.flags |= COOP_ENEMY_SPAWNED;
-                        if (k < 0 || !(wl[owner].en[k].flags & COOP_ENEMY_LOADED)) o.flags &= ~COOP_ENEMY_LOADED;
-                        relay_pos(&o, owner, now);
-                    }
-                } else if (owner == g) {
-                    o.flags |= COOP_ENEMY_GUEST_RUNS;
-                } else if (owner > 0) {
-                    relay_pos(&o, owner, now);  // (another guest runs it: g's copy follows that one)
-                } else if (g != partner_pid && (o.flags & COOP_ENEMY_LOOK_PARTNER)) {
-                    if (o.flags & COOP_ENEMY_LOOK_PID) o.flags &= ~COOP_ENEMY_LOOK_PARTNER;  // (61: the id says who)
-                    else o.flags &= ~(COOP_ENEMY_LOOK | COOP_ENEMY_LOOK_PARTNER | COOP_ENEMY_LOOK_BATTLE);  // (it looks at our partner)
-                }
-                o.flags |= enemy_elem(o.hash, g, now);
-                q->e[q->count++] = o;
-            }
-            continue;
-        }
-        int pass = phase == 1 ? 0 : phase - 2;
-        // Enemies only other guests report: those g has loaded first (whom to follow), then run-time enemies of another
-        // guest (g makes a copy), then damage totals.
-        for (int L = 1; L < COOP_MAX_PLAYERS && q->count < stage_limit; L++) {
-            if (L == g || !link_on(L)) continue;
-            const WorldLink *w = &wl[L];
-            for (int i = 0; i < w->n && q->count < stage_limit; i++) {
-                const CoopEnemyDamage *s = &w->en[i];
-                if (!w->heard[i] || now - w->heard[i] > RELAY_FRESH_NS || in_packet(q, s->hash)) continue;
-                bool spawned = (s->flags & COOP_ENEMY_SPAWNED) != 0;
-                bool here = link_loaded(g, s->hash, now) && (s->flags & COOP_ENEMY_LOADED);
-                if (pass == 0 ? !(here && !spawned) : pass == 1 ? !spawned : !s->damage) continue;
-                bool ours = false;  // (in our own list: sent above)
-                for (int j = 0; j < local_enemy_count && !ours; j++) ours = local_enemies[j].hash == s->hash;
-                if (ours) continue;
-                CoopEnemyDamage o = {.hash = s->hash};
-                if (spawned) {
-                    o.flags = COOP_ENEMY_SPAWNED | (s->flags & COOP_ENEMY_LOADED);
-                    relay_pos(&o, L, now);
-                } else {
-                    int own = relay_owner(s->hash, now);
-                    if (own == g) o.flags = COOP_ENEMY_LOADED | COOP_ENEMY_GUEST_RUNS;
-                    else if (own > 0) o.flags = COOP_ENEMY_LOADED, relay_pos(&o, own, now);
-                }
-                merge_damage(&o, g, now);
-                o.flags |= enemy_elem(o.hash, g, now);
-                q->e[q->count++] = o;
-            }
-        }
+        pack_local(g, q, now, true, 0, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 0, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 1, COOP_ENEMY_MAX);
+        pack_local(g, q, now, true, 1, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 2, COOP_ENEMY_MAX);
+    } else {
+        pack_local(g, q, now, false, 1, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 0, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 1, COOP_ENEMY_MAX);
+        pack_relayed(g, q, now, 2, COOP_ENEMY_MAX);
     }
     // run-time enemies' names: every other packet, names of other guests' ones (from the ring) when there are any
     static int name_turn[COOP_MAX_PLAYERS];

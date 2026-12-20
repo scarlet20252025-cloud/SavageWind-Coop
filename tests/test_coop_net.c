@@ -860,13 +860,16 @@ static int events_main(void) {
     pthread_mutex_lock(&lock);
     CoopEnemyPacket relayed={0};
     uint64_t elem_now=plat_now_ns();
+    // (AUDIT-695) run-time spawns now precede host-local fresh entries, so find 12345 instead of assuming index 0.
     build_enemies_for(2,&relayed,elem_now);
-    assert(relayed.count>=1 && relayed.e[0].hash==12345 &&
-           (relayed.e[0].flags & COOP_ENEMY_ELEM_MASK)==COOP_ENEMY_ELEM_MASK);
+    { const CoopEnemyDamage *e=NULL; for(int i=0;i<relayed.count;i++) if(relayed.e[i].hash==12345) e=&relayed.e[i];
+      assert(e && (e->flags & COOP_ENEMY_ELEM_MASK)==COOP_ENEMY_ELEM_MASK); }
     build_enemies_for(1,&relayed,elem_now);
-    assert(relayed.count>=1 && relayed.e[0].hash==12345 && !(relayed.e[0].flags & COOP_ENEMY_ELEM_MASK));
+    { const CoopEnemyDamage *e=NULL; for(int i=0;i<relayed.count;i++) if(relayed.e[i].hash==12345) e=&relayed.e[i];
+      assert(e && !(e->flags & COOP_ENEMY_ELEM_MASK)); }
     build_enemies_for(2,&relayed,elem_now+COOP_ENEMY_ELEM_FRESH_NS);
-    assert(relayed.count>=1 && relayed.e[0].hash==12345 && !(relayed.e[0].flags & COOP_ENEMY_ELEM_MASK));
+    { const CoopEnemyDamage *e=NULL; for(int i=0;i<relayed.count;i++) if(relayed.e[i].hash==12345) e=&relayed.e[i];
+      assert(e && !(e->flags & COOP_ENEMY_ELEM_MASK)); }
     pthread_mutex_unlock(&lock);
     coop_net_set_enemies(NULL,0);
     ep.seq=8; ep.e[0].flags=COOP_ENEMY_LOADED;
@@ -1414,6 +1417,7 @@ static int multi_guest_main(void) {
 #include "test_coop_multiworld.inc"  // (58) `multi-world`, `multi-world-guest`
 #include "test_coop_multitarget.inc"  // (60) `multi-target`, `multi-target-guest`
 #include "test_coop_multihandover.inc"  // (n6) `multi-handover`
+#include "test_coop_farhost.inc"  // (#145) `multi-farhost`
 #include "test_coop_dishmulti.inc"  // (DISHINV) `multi-dish`, `multi-dish-guest`, `utf8`
 // `test_coop_net names` (protocol 62): player names and ping, both as the host and (after coop_net_stop, in the same
 // process) as a guest started from a config (the co-op menu's way), plus the field checks.
@@ -1613,6 +1617,8 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "flow")) return flow_main();
     if (argc > 1 && !strcmp(argv[1], "sync")) return sync_main();
     _putenv("SAVAGEWIND_COOP_BIND=127.0.0.1");
+    // (the fake guests never send a full-size packet: after 2.5 s MTUCHUNK would split what they get, which they cannot join)
+    if (argc > 1 && !strncmp(argv[1], "multi", 5)) _putenv("SAVAGEWIND_COOP_MTU=0");
     if (argc > 1 && !strcmp(argv[1], "rejoin")) return rejoin_main();
     if (argc > 1 && !strcmp(argv[1], "upnp")) return upnp_main();
     if (argc > 1 && !strcmp(argv[1], "names")) return names_main();
@@ -1621,6 +1627,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "utf8")) return utf8_main();
     if (argc > 1 && !strcmp(argv[1], "multi-world")) return multiworld_main();
     if (argc > 1 && !strcmp(argv[1], "multi-target")) return multitarget_main();
+    if (argc > 1 && !strcmp(argv[1], "multi-farhost")) return farhost_main();
     if (argc > 1 && !strcmp(argv[1], "multi-handover")) return multihandover_main();
     if (argc > 1 && !strcmp(argv[1], "multi-target-guest")) return multitarget_guest_main();
     if (argc > 1 && !strcmp(argv[1], "multi-objects")) return multiobj_main();
