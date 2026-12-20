@@ -7,7 +7,7 @@
 - **本轮修复摘要**：上游 #145 FARSHARE/FARARROW 合并；AUDIT-695 修复 P0 `stage_limit` 截断 g 已加载条目、P1 guest run-time spawn 被 host-local fresh 挤出、P2 `relay_owner` 无 ready view 无 owner、FARARROW stale rav 去重。详见 `docs/contact-decisions.md §73`；残余风险 LEAD-22。
 - **已验证（自动化）**：完整构建 exit 0（无 error）；网络测试 18 模式（新增 `multi-farhost`，含 13/16 foes、local-known 16/16、spawn 优先、not-ready 回退）`NET_ALL_OK=1`；`test_coop_crate` PASS；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch PASS；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，既有 550ms recovery 契约差异，未改断言/行为）。
 - **尚未验证（必须实机）**：3–4 人远距同打敌人（host 在村庄/营地、13+ 敌人、host 曾打后离开、分处不同神兽、guest 多敌人）；FARARROW 远距箭头（`SAVAGEWIND_COOP_FARARROW=0` 回退）；FARSHARE=0 回退；NETSAVE2 流量对照；GUARDIANPICK/ORBCATCH/SAVEGUARD 等旧 LEAD 项。需所有玩家同一 0.6.9.5 fork 构建（SHA 一致）并完整退出重开。
-- **排查与提交规范**：每项改动构建、跑网络模式 + crate、安装、更新文档、提交推送、同步交付包；未验证项保持“待实机”。异常先 `tools\collect_coop_logs.ps1` 保全各端日志；`test_coop_guardian` 已知失败不得说成全绿。交付目录沿用 `E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\`（内部已是 0.6.9.5 包）。
+- **排查与提交规范**：每项改动构建、跑网络模式 + crate、安装、更新文档、提交推送、同步交付包；未验证项保持“待实机”。异常先 `tools\collect_coop_logs.ps1` 保全各端日志；`test_coop_guardian` 已知失败不得说成全绿。交付目录/外包已改名为 `E:\作业\交付\SavageWind-Coop-0.6.9.5-合并版\` 与 `SavageWind-Coop-0.6.9.5-合并版.zip`（与版本一致）。
 
 
 ## 2026-12-20 13:45 · 上一状态快照（已过期，以最新一节为准）
