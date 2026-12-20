@@ -3236,6 +3236,9 @@ static bool switch_hold(Cpu *c, struct Enemy *e, uint64_t now) {
 // pick the AI's target link (+0xc50) read 0 within 0.4 s every time and it never aimed or fired at the avatar: the
 // Guardian AI drops a target it does not perceive (as Bokoblins / Lynels do, LOSTAIM / LYNELAIM). Needs RE of how a
 // Guardian acquires its target. SAVAGEWIND_COOP_GPICKLOG=1 (dev): the picker's inputs every 2 s.
+// (FORK 2026-12-20: upstream's call site enabled this with env_on(), i.e. ON by default despite this comment; the
+// fork makes it explicitly opt-in (SAVAGEWIND_COOP_GUARDIANPICK=1) until the target acquisition is fixed and tested,
+// because a Guardian that never accepts its target is a worse gameplay regression than the old one-player aiming.)
 #define GPICK_RANGE 60.0f
 #define GPICK_MARGIN 5.0f
 #define GPICK_HOLD_NS 6000000000ull
@@ -3390,11 +3393,14 @@ static void enemy_target_frame(Cpu *c, struct Enemy *e, uint64_t now) {
         static int lynelaim_c = -1;
         bool lynel = !strncmp(e->name, "Enemy_Lynel", 11) && env_on("SAVAGEWIND_COOP_LYNELAIM", &lynelaim_c);
         if ((guardianaim && !strncmp(e->name, "Enemy_Guardian", 14)) || lynel) {
-            static int gpick = -1;  // (GUARDIANPICK: ON by default; SAVAGEWIND_COOP_GUARDIANPICK=0 turns it off)
+            static int gpick = -1;  // (GUARDIANPICK, fork: opt-in only; SAVAGEWIND_COOP_GUARDIANPICK=1 turns it on)
             // (only Enemy_Guardian_A*: Stalkers and the rooted Fixed ones. guardian_pick writes their sight timers
             // +0x18c0/+0x18c4 and reads the eye +0x15a8 - verified on that class only. Scouts (Mini, profile Enemy),
             // Skywatchers (B) and turrets (C) are other classes: they keep GUARDIANAIM, our own Link only.)
-            if (!lynel && !strncmp(e->name, "Enemy_Guardian_A", 16) && env_on("SAVAGEWIND_COOP_GUARDIANPICK", &gpick)) {
+            if (gpick < 0)
+                gpick = getenv("SAVAGEWIND_COOP_GUARDIANPICK") &&
+                        !strcmp(getenv("SAVAGEWIND_COOP_GUARDIANPICK"), "1");
+            if (!lynel && !strncmp(e->name, "Enemy_Guardian_A", 16) && gpick) {
                 guardian_pick(c, e, now);
                 return;
             }

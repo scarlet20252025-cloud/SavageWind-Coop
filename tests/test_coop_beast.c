@@ -181,7 +181,7 @@ bool coop_net_get_remote(CoopState *out, double *age_s) {
     return true;
 }
 
-uint32_t coop_net_world_players(double age) { (void)age; return 0; }
+uint32_t coop_net_world_players(double age) { (void)age; return fake_peers_mask; }
 static EvWorld sent_w[64];
 static int sent_w_n = 0;
 bool coop_net_send_event(uint16_t type, const void *data, int len) {
@@ -258,6 +258,39 @@ static void test_beast_announce_and_3p_catchup(void) {
     assert(sent_has("Appear_PGanonWater"));
 
     printf("PASS test_beast_announce_and_3p_catchup (#114/#124)\n");
+}
+
+// Test 1b: BEASTLATE with 3+ players: the host is outside with progress for two beasts while different guests are
+// inside different beasts. Both beasts must get their catch-up (the old single sent_area/rounds slot served only the
+// first eligible beast forever).
+static void test_beast_late_two_beasts(void) {
+    fake_gdt_init();
+    sent_w_n = 0;
+    fake_now_ns += 30000000000ull;  // clear the 10 s catch-up spacing left by the previous test
+    snprintf(fake_area_name, sizeof fake_area_name, "MainField");
+    uint32_t water_crc = crc_of("MainFieldDungeon/RemainsWater");
+    uint32_t fire_crc = crc_of("MainFieldDungeon/RemainsFire");
+
+    fake_gdt_put_bool("Die_PGanonWater", true);
+    fake_gdt_put_bool("Clear_RemainsWater", true);
+    fake_gdt_put_bool("Die_PGanonFire", true);
+    fake_gdt_put_bool("Clear_RemainsFire", true);
+    fake_gdt_put_bool("Access_AllTerminalFire", true);
+
+    fake_peers_mask = (1u << 1) | (1u << 2);
+    memset(fake_remote_have, 0, sizeof fake_remote_have);
+    fake_remote_have[1] = true;
+    fake_remote[1].flags = COOP_FLAG_IN_WORLD;
+    fake_remote[1].area = water_crc;
+    fake_remote_have[2] = true;
+    fake_remote[2].flags = COOP_FLAG_IN_WORLD;
+    fake_remote[2].area = fire_crc;
+
+    beast_catchup_frame();
+    assert(sent_has("Die_PGanonWater") && sent_has("Clear_RemainsWater"));
+    assert(sent_has("Die_PGanonFire") && sent_has("Clear_RemainsFire") && sent_has("Access_AllTerminalFire"));
+    assert(sent_has("Location_RemainsWater") && sent_has("Location_RemainsFire"));
+    printf("PASS test_beast_late_two_beasts (BEASTLATE multi-beast)\n");
 }
 
 // Test 2: #124 beast_join_frame guards (paused/spawn_hold) & retry on refused event_start for all 4 Blights
@@ -340,6 +373,7 @@ static void test_story_solo_checks_entry_name(void) {
 
 int main(void) {
     test_beast_announce_and_3p_catchup();
+    test_beast_late_two_beasts();
     test_beast_join_retry_all_four();
     test_story_solo_checks_entry_name();
     printf("PASS all Divine Beast tests\n");

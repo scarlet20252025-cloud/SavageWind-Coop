@@ -484,75 +484,25 @@ static bool beast_local_has_progress(int b) {
     }
     return false;
 }
-static void beast_catchup_frame(void) {
-    static int on_c = -1;
-    static uint32_t sent_area, prev_peers, ann_area, ann_peers;
-    static uint64_t next_ns;
-    static int rounds;
-    if (!env_on("SAVAGEWIND_COOP_BEASTCATCHUP", &on_c) || !beast_on() || !coop_net_on()) return;
-    char area[96];
-    uint32_t here = local_area(area, sizeof area);
-    int b = beast_here();
-    bool inw = local_in_world();
-    uint64_t now = plat_now_ns();
-    uint32_t live = coop_net_players(3.0);
-    int me = coop_net_my_id();
-    if (!inw) { sent_area = 0, prev_peers = 0, ann_area = 0, ann_peers = 0, rounds = 0; return; }
-    if (b >= 0) {
-        // (#114) While inside a Divine Beast, announce its map marker and travel point to any connected partner
-        // (on entering and whenever a new player joins), even when Shared progression / Shared cutscenes are off.
-        if (live && (ann_area != here || (live & ~ann_peers))) {
-            ann_area = here, ann_peers = live;
-            EvWorld aw;
-            const char *prefixes[2] = {"Location_Remains", "Enter_Remains"};
-            for (int k = 0; k < 2; k++) {
-                memset(&aw, 0, sizeof aw);
-                memcpy(aw.pos, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
-                aw.area = here;
-                snprintf(aw.flag, sizeof aw.flag, "%s%s", prefixes[k], beast_tab[b].name);
-                coop_net_send_event(EV_WORLD, &aw, sizeof aw);
-            }
-            LOG("[coop] beast: announced %s map marker and travel point to connected players (mask %02x)\n",
-                beast_tab[b].name, live);
-        }
-    } else {
-        ann_area = 0, ann_peers = 0;
-    }
-    uint32_t target = here;
-    if (b < 0) {
-        // (BEASTLATE, 2026-12-18: a teammate who enters a beast after the host has already defeated the boss sat in
-        // MainField while the teammate was inside RemainsWater: the catch-up only ran when the sender itself was in the
-        // beast, so no progress was ever sent. Let a host outside also send the beast's progress to a player inside it.)
-        for (int k = 0; k < 4; k++) {
-            char nm[64];
-            snprintf(nm, sizeof nm, "MainFieldDungeon/Remains%s", beast_tab[k].name);
-            uint32_t a = crc_of(nm);
-            if (beast_local_has_progress(k) && beast_remote_in_area(a)) { b = k; target = a; break; }
-        }
-        if (b < 0) { sent_area = 0, prev_peers = 0, rounds = 0; return; }
-    }
-    // (#124) Track ALL remote players in the same Divine Beast (not only the primary partner: 3-4P & split-screen)
-    uint32_t peers_here = 0;
-    for (int pid = 0; pid < COOP_MAX_PLAYERS; pid++) {
-        if (pid == me || !(live >> pid & 1)) continue;
-        CoopState rs;
-        double age = 99;
-        coop_net_view(pid);
-        bool ok = coop_net_get_remote(&rs, &age) && age < 2.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == target;
-        coop_net_view(-1);
-        if (ok) peers_here |= 1u << pid;
-    }
-    if (!peers_here) { sent_area = 0, prev_peers = 0, rounds = 0; return; }
-    if (sent_area != target || (peers_here & ~prev_peers)) rounds = 0;
-    prev_peers = peers_here;
-    if (sent_area == target && (rounds >= 3 || now < next_ns)) return;
-    sent_area = target, next_ns = now + 10000000000ull, rounds++;
+// Per-beast catch-up state (BEASTLATE / #124): a host in MainField can have progress for several beasts while
+// different guests are inside different beasts (3-4 players). One shared target/rounds slot let the first beast block
+// every other one until its 3 rounds were done, so track each beast separately.
+static uint32_t beast_cu_area[4], beast_cu_peers[4], beast_cu_ann_area, beast_cu_ann_peers;
+static uint64_t beast_cu_next[4];
+static int beast_cu_rounds[4];
+
+// Send one catch-up round (up to 3) for beast b to the peers currently inside it.
+static void beast_catchup_send(int b, uint32_t target, uint32_t peers_here, uint64_t now) {
+    if (beast_cu_area[b] != target || (peers_here & ~beast_cu_peers[b])) beast_cu_rounds[b] = 0;
+    beast_cu_peers[b] = peers_here;
+    if (beast_cu_area[b] == target && (beast_cu_rounds[b] >= 3 || now < beast_cu_next[b])) return;
+    beast_cu_area[b] = target, beast_cu_next[b] = now + 10000000000ull, beast_cu_rounds[b]++;
     EvWorld w;
     int sent = 0;
     // t 0..4 terminals, 5 Access_AllTerminal, 6 Die_PGanon (if the boss is dead), 7 Clear_Remains,
-    // 8 IsGet_App_<Beast>Relic, 9 Enter_Remains, 10 Appear_PGanon (only while the boss is alive here).
-    for (int t = 0; t <= 10; t++) {
-
+    // 8 IsGet_App_<Beast>Relic, 9 Enter_Remains, 10 Appear_PGanon (only while the boss is alive here),
+    // 11 Location_Remains<Beast> (an s32 map flag: sent like the #114 announcement, not tested as a bool).
+    for (int t = 0; t <= 11; t++) {
         memset(&w, 0, sizeof w);
         memcpy(w.pos, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
         w.area = target;
@@ -566,15 +516,97 @@ static void beast_catchup_frame(void) {
         else if (t == 7) snprintf(w.flag, sizeof w.flag, "Clear_Remains%s", beast_tab[b].name);
         else if (t == 8) snprintf(w.flag, sizeof w.flag, "IsGet_App_%sRelic", beast_tab[b].name);
         else if (t == 9) snprintf(w.flag, sizeof w.flag, "Enter_Remains%s", beast_tab[b].name);
-        else {
+        else if (t == 10) {
             if (gdt_get_bool(die) == 1) continue;  // dead here: the partner must not start a boss fight
             snprintf(w.flag, sizeof w.flag, "Appear_PGanon%s", beast_tab[b].name);
-        }
-        if (gdt_get_bool(w.flag) != 1) continue;
+        } else snprintf(w.flag, sizeof w.flag, "Location_Remains%s", beast_tab[b].name);
+        if (t != 11 && gdt_get_bool(w.flag) != 1) continue;
         if (coop_net_send_event(EV_WORLD, &w, sizeof w)) sent++;
     }
-    LOG("[coop] beast: catch-up %d/3 for partners (%02x) in the same beast (%s): %d progress flags sent\n", rounds,
-        peers_here, beast_tab[b].name, sent);
+    LOG("[coop] beast: catch-up %d/3 for partners (%02x) in the same beast (%s): %d progress flags sent\n",
+        beast_cu_rounds[b], peers_here, beast_tab[b].name, sent);
+}
+
+static void beast_catchup_frame(void) {
+    static int on_c = -1;
+    if (!env_on("SAVAGEWIND_COOP_BEASTCATCHUP", &on_c) || !beast_on() || !coop_net_on()) return;
+    char area[96];
+    uint32_t here = local_area(area, sizeof area);
+    int b = beast_here();
+    bool inw = local_in_world();
+    uint64_t now = plat_now_ns();
+    uint32_t live = coop_net_players(3.0);
+    int me = coop_net_my_id();
+    if (!inw) {
+        memset(beast_cu_area, 0, sizeof beast_cu_area);
+        memset(beast_cu_peers, 0, sizeof beast_cu_peers);
+        memset(beast_cu_rounds, 0, sizeof beast_cu_rounds);
+        beast_cu_ann_area = beast_cu_ann_peers = 0;
+        return;
+    }
+    if (b >= 0) {
+        // (#114) While inside a Divine Beast, announce its map marker and travel point to any connected partner
+        // (on entering and whenever a new player joins), even when Shared progression / Shared cutscenes are off.
+        if (live && (beast_cu_ann_area != here || (live & ~beast_cu_ann_peers))) {
+            beast_cu_ann_area = here, beast_cu_ann_peers = live;
+            EvWorld aw;
+            const char *prefixes[2] = {"Location_Remains", "Enter_Remains"};
+            for (int k = 0; k < 2; k++) {
+                memset(&aw, 0, sizeof aw);
+                memcpy(aw.pos, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
+                aw.area = here;
+                snprintf(aw.flag, sizeof aw.flag, "%s%s", prefixes[k], beast_tab[b].name);
+                coop_net_send_event(EV_WORLD, &aw, sizeof aw);
+            }
+            LOG("[coop] beast: announced %s map marker and travel point to connected players (mask %02x)\n",
+                beast_tab[b].name, live);
+        }
+    } else {
+        beast_cu_ann_area = beast_cu_ann_peers = 0;
+    }
+    // (#124) Track ALL remote players in the same Divine Beast (not only the primary partner: 3-4P & split-screen)
+    if (b < 0) {
+        // (BEASTLATE, 2026-12-18: a teammate who enters a beast after the host has already defeated the boss sat in
+        // MainField while the teammate was inside RemainsWater: the catch-up only ran when the sender itself was in the
+        // beast, so no progress was ever sent. Let a host outside also send each beast's progress to a player in it.)
+        for (int k = 0; k < 4; k++) {
+            char nm[64];
+            snprintf(nm, sizeof nm, "MainFieldDungeon/Remains%s", beast_tab[k].name);
+            uint32_t a = crc_of(nm);
+            if (!beast_local_has_progress(k) || !beast_remote_in_area(a)) {
+                beast_cu_area[k] = 0, beast_cu_peers[k] = 0, beast_cu_rounds[k] = 0;
+                continue;
+            }
+            uint32_t peers_here = 0;
+            for (int pid = 0; pid < COOP_MAX_PLAYERS; pid++) {
+                if (pid == me || !(live >> pid & 1)) continue;
+                CoopState rs;
+                double age = 99;
+                coop_net_view(pid);
+                bool ok = coop_net_get_remote(&rs, &age) && age < 2.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == a;
+                coop_net_view(-1);
+                if (ok) peers_here |= 1u << pid;
+            }
+            if (!peers_here) {
+                beast_cu_area[k] = 0, beast_cu_peers[k] = 0, beast_cu_rounds[k] = 0;
+                continue;
+            }
+            beast_catchup_send(k, a, peers_here, now);
+        }
+        return;
+    }
+    uint32_t peers_here = 0;
+    for (int pid = 0; pid < COOP_MAX_PLAYERS; pid++) {
+        if (pid == me || !(live >> pid & 1)) continue;
+        CoopState rs;
+        double age = 99;
+        coop_net_view(pid);
+        bool ok = coop_net_get_remote(&rs, &age) && age < 2.0 && (rs.flags & COOP_FLAG_IN_WORLD) && rs.area == here;
+        coop_net_view(-1);
+        if (ok) peers_here |= 1u << pid;
+    }
+    if (!peers_here) { beast_cu_area[b] = 0, beast_cu_peers[b] = 0, beast_cu_rounds[b] = 0; return; }
+    beast_catchup_send(b, here, peers_here, now);
 }
 
 // A player who comes into the beast while the partner's boss fight is on (rejoined mid-fight) has no boss in their

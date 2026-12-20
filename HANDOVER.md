@@ -1,6 +1,16 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-20 12:45 · 当前最新状态（先读本节）
+## 2026-12-20 13:45 · 当前最新状态（先读本节）
+
+- **分支/HEAD**：`codex/coop-contact`；在上游 v0.6.9.3/v0.6.9.4 合并（merge `7c19bd8`、docs `3de5307`）之上，本轮为合并后深度审计修复（AUDIT-694，§72）；已推送 origin/main 与 origin/codex/coop-contact。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（**0.6.9.4 / protocol 128**；= v0.6.9.4 合并 + 本轮审计修复）。已安装本机 Co-op 目录；旧进程需完全退出重开才生效；全员同 SHA。
+- **本轮审计修复（§72）**：①`acq_send` 卢比双发（grant 钱包碎片 + 上游 EV_ITEM 循环）→ 删循环（共享卢比不再翻倍）；②GUARDIANPICK 默认 ON 与上游“NOT WORKING YET”注释矛盾 → 改 opt-in（`SAVAGEWIND_COOP_GUARDIANPICK=1`），默认 GUARDIANAIM；③multi 休眠重置漏存 `gearsnd_h/actsnd_h` → 补保存恢复；④`progress_room_reset` 补 `orbcatch_reset()`/`session_beast_loc`/`menu_share_q`；⑤BEASTLATE 支持多神兽同时 catch-up + `Location_Remains<Beast>`；⑥`world_pend_frame`/`orb_wait`/`korok_hold_frame` 加 `coop_save_busy()` 等待；⑦事件 63 编译期断言、RUPEE pad 校验。
+- **已验证（离线）**：build exit 0；17 网络模式 PASS；crate PASS；`test_coop_downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch` PASS（新增 A5、A6、test_beast_late_two_beasts）。`test_coop_guardian.c:304` 仍因既有 LEAD-13 失败（未改契约）。
+- **未改/已知边界**：bmod 节点池默认关（park/重建仍会丢节点，残余 HLE 泄漏，LEAD-21）；multi worker TOCTOU；protocol 128 与上游相同但 fork 事件 56–63 上游不识别（全员同 fork SHA）；同房间读档/换存档不触发 progress_room_reset；ORBNAME=0 时 ORBCATCH 双发的上游同源边缘；Appear_PGanon RECON 无效重试（日志噪声）。以上均未实机。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.1-合并版\` 与同名 zip（本轮同步；内含 0.6.9.4 exe/manifest/全包/文档/`01-先看这里.txt`）。
+- **排查与提交规范**：先读 `docs/contact-decisions.md`（最新 §72）、`docs/USER-FEEDBACK.md`、`FIXES-PROGRESS.md`、`WORK-SUMMARY.md`、`OPEN-LEADS.md`（LEAD-18/19/20/21）；异常先 `tools\collect_coop_logs.ps1`；不清楚的根因保持“假设/待验证”。
+
+## 2026-12-20 12:45 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/HEAD**：`codex/coop-contact`；本轮将上游 **v0.6.9.3 / v0.6.9.4**（`7f31bd9..64458a9`，tag v0.6.9.4，protocol 128）以 `merge --no-ff` 合入，合并提交 **7c19bd8**（保留 Jaumjvrs/6576576/kdsirius 提交血缘）；已推送 origin/main 与 origin/codex/coop-contact。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（**0.6.9.4**，protocol 128；= 上游 v0.6.9.4 + 本 fork 的 VAHICE/VAHWATER2、GANDAMAGE/SHCEND、NPC/Magnesis 加固、NETSAVE/NETSAVE2、per-origin reward_route/STORYGUARD/BEASTLATE/NPCMULTI/RECON 等）。已安装到本机 Co-op 目录并同步启动器；**运行中的旧进程必须完全退出重开才生效**；所有玩家需同版本同 SHA。

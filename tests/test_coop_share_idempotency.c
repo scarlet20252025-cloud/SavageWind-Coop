@@ -841,11 +841,57 @@ static void test_a4_orb_context_and_eager_entry(void) {
     printf("PASS test_a4_orb_context_and_eager_entry\n");
 }
 
+// A5: a shared chest/quest wallet gain must reach the peers exactly once: the wallet chunks ride in the grant
+// (coop_grant_wallet) and must not be sent a second time as standalone EV_ITEM rupees after the grant.
+static void test_a5_acq_send_rupees_once(void) {
+    reset_env();
+    acq.open = true;
+    memset(&acq.w, 0, sizeof acq.w);
+    snprintf(acq.w.flag, sizeof acq.w.flag, "Clear_Dungeon005");
+    acq.w.area = local_area(NULL, 0);
+    acq.n = 0;
+    acq.rupees = 2500;
+    acq.keys = 0;
+    acq.early = false;
+    sent_ev_n = 0;
+    acq_send();
+    assert(!acq.open);
+    assert(acq.n == 3);  // 999 + 999 + 502 fragments inside the grant
+    int32_t rupees = 0, chunks = 0;
+    for (int i = 0; i < sent_ev_n; i++) {
+        if (sent_ev[i].type != COOP_EV_ITEM || sent_ev[i].len != (int)sizeof(EvItem)) continue;
+        EvItem it;
+        memcpy(&it, sent_ev[i].data, sizeof it);
+        if (!strcmp(it.name, FOUND_RUPEE_NAME)) rupees += it.count, chunks++;
+    }
+    assert(chunks == 3 && rupees == 2500);
+    printf("PASS test_a5_acq_send_rupees_once\n");
+}
+
+// A6: leaving/joining another room must reset the per-session ORBCATCH state (got[] is otherwise never cleared),
+// the beast map-marker restore bits, and the held menu-reward queue.
+static void test_a6_room_reset_clears_orbcatch(void) {
+    reset_env();
+    orbcatch.due[7] = true;
+    orbcatch.got[8] = true;
+    orbcatch.upgrades = 2;
+    orbcatch.beasts = 1;
+    orbcatch.last_ns = 123;
+    session_beast_loc = 0x0f;
+    menu_share_n = 2;
+    progress_room_reset();
+    assert(!orbcatch.due[7] && !orbcatch.got[8] && orbcatch.upgrades == 0 && orbcatch.beasts == 0 && orbcatch.last_ns == 0);
+    assert(session_beast_loc == 0 && menu_share_n == 0);
+    printf("PASS test_a6_room_reset_clears_orbcatch\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
     test_a3_sender_flag_priority_and_orb_binding();
     test_a4_orb_context_and_eager_entry();
+    test_a5_acq_send_rupees_once();
+    test_a6_room_reset_clears_orbcatch();
     printf("PASS all share idempotency tests\n");
     return 0;
 }

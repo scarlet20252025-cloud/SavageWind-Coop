@@ -561,6 +561,7 @@ static bool korok_hold_item(const EvItem *it) {
     return true;
 }
 static void korok_hold_frame(Cpu *c, uint64_t now) {
+    if (coop_save_busy()) return;  // (#126 SAVEGUARD) do not replay a held share into the GDT while BOTW saves
     for (int s = 0; s < KOR_HOLD_MAX; s++) {
         if (!kor_hold[s].at_ns) continue;
         if (gdt_get_bool(kor_hold[s].w.flag) == 1) {

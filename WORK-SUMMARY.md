@@ -1,5 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-20 13:45 · 合并后深度审计与修复（AUDIT-694，最新；仅离线验证）
+- 用户：合并后要求仔细检查其他 bug，避免再次出现严重问题。三路只读审计+复核（§72）：无必然 P0，但发现合并回归和高风险默认值。
+- **修**：①`acq_send` 卢比双发（grant 钱包碎片 + 上游 EV_ITEM 循环）→ 删循环，A5 测试；②GuardianPick 默认 ON（上游注释自述 NOT WORKING YET）→ 改 opt-in `SAVAGEWIND_COOP_GUARDIANPICK=1`，默认 GUARDIANAIM；③`multi.inc` 休眠重置漏存 fork HLE 句柄 `gearsnd_h/actsnd_h` → 补保存/恢复；④`progress_room_reset` 漏 `orbcatch_reset()`/`session_beast_loc`/`menu_share_q` → 补，A6；⑤BEASTLATE 只服务一个神兽 → 每神兽独立状态 + 补 `Location_Remains`，新增 `test_beast_late_two_beasts`（stub `coop_net_world_players` 改返回 `fake_peers_mask`）；⑥`world_pend_frame`/`orb_wait`/`korok_hold_frame` 加 `coop_save_busy()` 等待；⑦事件 63 冲突 `_Static_assert`、RUPEE pad 校验、注释。
+- **未改/边界**：`test_coop_guardian.c:304`（LEAD-13）仍失败；bmod 池默认关（残余泄漏，不冒二次挂链风险）；multi worker TOCTOU；protocol 128 与上游事件重叠（全员同 fork 构建）；同房间读档/换存档不触发 room reset（保留 pending 设计）。
+- 验证：构建 exit 0（0.6.9.4 / protocol 128），exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`；17 模式 + crate + 8 份独立测试 PASS（guardian 已知失败）。未实机；新回归测试覆盖 A5/A6 与多神兽 catch-up。
+
 ## 2026-12-20 12:45 · 合并上游 v0.6.9.3 / v0.6.9.4（最新，仅离线验证）
 - 用户：“又更新了” → 合并 `upstream/main` `7f31bd9..64458a9`（8 commits、30 files +2325/-145；tag v0.6.9.3 / v0.6.9.4；0.6.9.4 / protocol 128 不变）；`merge --no-ff` 合并提交 **7c19bd8**；保留上游 Jaumjvrs/6576576/kdsirius 提交血缘。
 - 上游内容直接对应本会话遗留：#125 3+玩家每帧 HLE 泄漏（2+伙伴在屏、120fps 约10分钟耗尽崩溃）+ worker/relay 竞态；#114 神兽地图点/加入不依赖 Shared progression + 死亡 reload 恢复；#124 3人/shared cutscenes off/被拒重试的 Blight Boss 缺失与黑屏；#126 SAVEGUARD 保存中延后 co-op GDT 写入；#72 神社计数只计本体120个、出神龛立即修复（solo 也修）；#144/#31 奖励幂等（任意已开 flag 不再发物品、CompleteTreasure/Clear 顺序、宝珠同祠≤1、CHESTOWNFLAG、菜单去重）、ORBCATCH 补发 Shared progression 漏的宝珠；Yiga reveal 删除保护；0.6.9.2 的 Guardian/商旅/马/动物/ORBNAME 保留。

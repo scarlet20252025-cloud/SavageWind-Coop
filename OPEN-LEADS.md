@@ -151,10 +151,10 @@
 - **未做**：对象包按 count 变长（要改协议）、状态包空闲量化去重、Fauna 改变化触发、FRP 传输/压缩配置。
 - **exe/提交**：`2a20c89087f6e97373a73d3af64ffd8f39cba429b404507ecdbd0a4dc47b2660`（0.6.9.2 / protocol 128）；17 模式 + crate PASS；已安装/推送/交付。
 
-- **2026-12-20 注**：并入 v0.6.9.4 后当前 exe 为 `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（见 §71/LEAD-20）；NETSAVE2 逻辑未变。
+- **2026-12-20 注**：并入 v0.6.9.4 并完成 AUDIT-694 后当前 exe 为 `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（见 §71/§72/LEAD-20/LEAD-21）；NETSAVE2 逻辑未变。
 
 ## LEAD-19 · 上游 v0.6.9.2 修复的实机验收与 GuardianPick 注释矛盾（2026-12-19 12:55）
-- **状态**：已合入（源码+离线测试），待实机；中高优先级。
+- **状态**：已合入（源码+离线测试），待实机；中高优先级。**2026-12-20 审计更新**：上游调用点实际默认 ON 与其函数头“NOT WORKING YET, OFF by default”矛盾，且 7f31bd9 后无修复提交；fork 已改为 **opt-in**（`SAVAGEWIND_COOP_GUARDIANPICK=1` 才开，默认走既有 GUARDIANAIM）。因此原始“Guardian 改瞄更近玩家”默认不生效；实机验证 GuardianPick 需显式开环境变量并配合 `SAVAGEWIND_COOP_GPICKLOG=1`，先确认 Stalker/rooted Fixed 目标不再 0.4s 归零、能瞄准开火。其余 v0.6.9.2 修复（AVAIMPOS/ORBNAME/ANIMALNEAR/ROAD*/HORSEMINE）保持默认。
 - **背景**：`upstream/main` `7f31bd9`（tag v0.6.9.2，protocol 128）合入 fork；冲突解决见 `docs/contact-decisions.md §70.1`，经验见 §70.2。
 - **待验证**：
   1. **GUARDIANPICK**：上游函数前注释写 “NOT WORKING YET, so OFF by default (=1: on)”，引用 12-18 Fixed_Moss 试验中目标 `+0xc50` 每次 pick 后 0.4s 内归零、未瞄/射 avatar；但调用点实际默认 on，changelog 称已修复。仅对 `Enemy_Guardian_A*`（Stalker/rooted Fixed）应用，依赖其类 offsets（eye `+0x15a8`、sight timers `+0x18c0/+0x18c4`）；`beam_guardian_aiming` 时不切目标；60m/5m 粘滞/6s hold；`SAVAGEWIND_COOP_GUARDIANPICK=0` 关，`SAVAGEWIND_COOP_GPICKLOG=1` 日志。**不要只信 release 文案**；若实机不瞄/不射，优先复测并考虑关掉或继续修，不能把合成 `beam replicas` PASS 当 AI 已工作。
@@ -180,7 +180,28 @@
 - **已知失败**：`tests/test_coop_guardian.c:304`（LEAD-13 既有 550ms beam recovery 锁 vs 上游 shot 后立即释放契约；本轮未改行为/断言）。
 - **回退开关**（上游）：`SAVEGUARD=0`、`ORBCATCH=0`、`PLATEAUKING=0` 等；fork 可用 `git revert -m 1 7c19bd8` 回到 v0.6.9.2 合并态（注意保留后续文档提交）。
 - **代码入口**：`runtime/coop/multi.inc`、`coop.c`、`coop_net.c`、`beast.inc`、`sharedinv.inc`、`orbcatch.inc`、`gate.inc`、`hostsave.inc`、`enemies.inc`/`enemies_frame.inc`、`story.inc`。
-- **构建/测试**：exe `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`（0.6.9.4/128）；完整构建 exit 0；17 网络模式 + crate + 上述上游测试全 PASS（guardian 除外）。
+- **构建/测试**：合入态 exe `2c8f4bec9f1d000eefa3a3bdf61c79b61e3a4986a04c041ad194c26980e8c9e2`；经 AUDIT-694 后当前 exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（0.6.9.4/128）；完整构建 exit 0；17 网络模式 + crate + 上述上游测试全 PASS（guardian 除外）。
+
+## LEAD-21 · v0.6.9.4 合并后审计：已修回归与残余风险（AUDIT-694，2026-12-20 13:45）
+- **状态**：已修部分仅离线验证，待 3–4 人实机；中高优先级（涉及卢比经济、Guardian 行为、多神兽 3+ 玩家、HLE 残余泄漏）。
+- **已修（§72.2）**：
+  1. `gate.inc acq_send()` 卢比双发（grant 内钱包碎片 + 上游 `EV_ITEM` 循环）→ 删循环；回归 A5（2500 只入一次）。
+  2. GUARDIANPICK 默认 ON（上游注释自述未工作）→ fork 默认 OFF，opt-in `SAVAGEWIND_COOP_GUARDIANPICK=1`；默认 GUARDIANAIM。
+  3. `multi.inc` 休眠重置漏保存 `gearsnd_h`/`actsnd_h` → 补存/恢复，避免每次 park/重建再 hle_alloc(0x20)。
+  4. `progress_room_reset()` 补 `orbcatch_reset()`、`session_beast_loc=0`、`menu_share_q` 清零；回归 A6。
+  5. BEASTLATE 改为每神兽独立 catch-up 状态（3+ 玩家分处不同神兽也能各发 3 轮）+ `Location_Remains<Beast>`；回归 `test_beast_late_two_beasts`（修复前 Fire 永不发）。
+  6. `world_pend_frame`/`orb_wait` 结算/`korok_hold_frame` 在 `coop_save_busy()` 时等待；71.4/72.4。
+  7. 事件 63 `_Static_assert` 不撞 58/59、`CoopRupeeShare.pad==0` 校验、过时协议注释修正。
+- **实机验收**：3 人开共享宝箱/任务带卢比，接收方钱包只增加一次（对照日志 `share: ... rupees xN` 与钱包）；Guardian（默认关 GuardianPick）应继续只瞄本机 Link、不停机/不丢目标；3 人分处 Water/Fire 神兽且 host 在 MainField，各神兽内玩家能收到 catch-up（日志 `beast: catch-up ...`）；切房/换主机后旧房间宝珠不补发（`sharedinv: caught up ...` 不跨房）；保存中 `world pend`/korok/orb_wait 等到保存结束再写；3–4 人 250/300m 边界进出后 `bmod: ... allocated/reused/released` 与 HLE 水位不异常增长。
+- **未修/残余风险（未实机、低到中）**：
+  - `tests/test_coop_guardian.c:304` 既有失败（LEAD-13）。
+  - bmod 节点池默认关：`bmod_release` 在 park/重建丢节点（约 101×0x140≈32KiB/次），但开启池有活动 actor 节点二次挂链的严重风险，不默认开；需 soak/RE 后决定或单独安全池化 park 路径。
+  - multi worker `multi_in`/`multi_ctx` 原子与普通读混用（TOCTOU）；`multi_col_near` 普通读，未证明可崩但可能读混合 context。
+  - fork 事件 56–63 与上游共用 protocol 128；全员必须同一 fork 构建/SHA，未来上游若分配 56–63 需重排事件号。
+  - 同房间读档/手动换存档不触发 `progress_room_reset`（保留 pending 的既有设计）；host 同一会话换存档可能保留旧奖励状态。
+  - `ORBNAME=0` 时 ORBCATCH/ORBWAIT 双发宝珠（上游同源，默认 ORBNAME 开不触发）；`Appear_PGanon*` 入 RECON 后非本神兽玩家 8 次无效重试（日志噪声）；`gate_frame` 其余 fork 子函数未全部加 save-busy guard。
+- **代码入口**：`runtime/coop/gate.inc`、`enemies.inc`、`multi.inc`、`beast.inc`、`korok.inc`、`sharedinv.inc`、`orbcatch.inc`、`coop_net.h`；测试 `tests/test_coop_share_idempotency.c`、`tests/test_coop_beast.c`。
+- **构建/测试**：exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（0.6.9.4/128）；完整构建 exit 0；17 模式 + crate + 8 份独立测试 PASS（guardian 已知失败）；未实机。
 
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`

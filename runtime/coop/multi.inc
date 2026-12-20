@@ -252,6 +252,7 @@ static void multi_frame(Cpu *c) {
             uint64_t glide_h = m->avl.glide_h, mg_h = m->avl.mg_h, mg_move_h = m->avl.mg_move_h;
             uint64_t stasis = m->stasisfx.handles, ears_mem = m->ears.mem, champ_mem = m->champ.mem;
             uint64_t torch = m->fire_torch.h, chem_h = m->chemfx.h, bolt_h = m->boltfx.h, fik_ray = m->fik.ray_mem;
+            uint64_t gear_snd = m->gearsnd_h, act_snd = m->actsnd_h;
             uint64_t weapon[2] = {m->wfx.h[0], m->wfx.h[1]};
             uint64_t wb_mem[3] = {m->wbinds[0].mem, m->wbinds[1].mem, m->wbinds[2].mem};
             for (int i = 0; i < HN_N; i++) bmod_release(&m->hn.n[i].node);
@@ -266,6 +267,7 @@ static void multi_frame(Cpu *c) {
             m->chemfx.h = chem_h;
             m->boltfx.h = bolt_h;
             m->fik.ray_mem = fik_ray;
+            m->gearsnd_h = gear_snd, m->actsnd_h = act_snd;
             m->wfx.h[0] = weapon[0], m->wfx.h[1] = weapon[1];
             m->wbinds[0].mem = wb_mem[0], m->wbinds[1].mem = wb_mem[1], m->wbinds[2].mem = wb_mem[2];
             LOG("[coop] multi: cleared dormant avatar state for player %d%s\n", p, p == partner ? " (now partner)" : "");

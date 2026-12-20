@@ -1198,7 +1198,7 @@ bool coop_enemy_pose_ok(const CoopEnemyPose *p);               // (the receiver'
 #define COOP_EV_WORLD 1
 #define COOP_EV_ITEM 2
 #define COOP_GRANT_MAX 109  // 8 pouch entries + ceil(99999 / 999) wallet chunks, no wire change
-// (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol 126 unchanged)
+// (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol unchanged)
 #define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
 #define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
 // (RUPEE_SHARE) standalone rupee pickup (broken chest / enemy drop / ground rupees, no chest or quest flag): share the

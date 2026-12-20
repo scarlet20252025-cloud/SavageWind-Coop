@@ -580,6 +580,34 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 首次构建因 fork `story_started` 为 5 参而上游调用改 6 参报 `too many arguments`；按 fork 签名修正并重编成功（非功能 bug）。
 - **未实机**：3+ 玩家长时间稳定（#125 HLE/relay）、神兽地图点/加入/Boss 重现（#114/#124）、Yiga、保存保护、神社计数、奖励幂等/宝珠补发（#144/#68）、ORBCATCH。无多人回归，无 FRP 流量对照（NETSAVE2 见 §70/LEAD-18）。
 
+## 72 v0.6.9.4 合并后深度审计与修复（AUDIT-694，2026-12-20 13:45）
+
+### 72.1 触发与范围
+- 用户（合并后）：“再认真检查一下用别的bug，别像上次那样出现那么严重的问题” → 对 HEAD 3de5307（v0.6.9.4 合并完成态）做三路只读审计 + 人工复核：①奖励/保存/神兽（per-origin reward_route、ORBCATCH、SAVEGUARD、BEASTLATE）；②事件号/分发/网络与 NETSAVE2；③多玩家 HLE/线程/GuardianPick。
+- 审计未发现必然 P0（越界/死锁/悬空 guest 指针证据），但确认了合并适配回归与高风险默认值，已修复并补回归测试。只读审计没有改代码；修复在本轮实现，见 72.2。
+
+### 72.2 已修问题（本轮代码）
+1. **共享宝箱/任务卢比双发（P1，合并回归，严重经济 bug）**：`gate.inc acq_send()` 既把钱包碎片放进 grant（`acq.n = coop_grant_wallet(acq.items, acq.n, acq.rupees)`），又保留了上游 0.6.9.4 的独立 `EV_ITEM` 卢比循环 → 接收端两份都入账（100→200）。`FOUNDRUPEES` 默认开，任何带钱包增量的共享旗标都会触发。修复：删除独立循环，仅保留日志；钱包碎片只随 grant 发送（也进入 RECON journal）。新增 `tests/test_coop_share_idempotency.c` A5：`acq_send(rupees=2500)` 只产生 3 个 `CurrentRupee` 碎片且总和 2500；修复前为 6 个/5000。
+2. **GUARDIANPICK 默认值（P1，体验风险）**：上游 `guardian_pick` 函数头注释明确 `NOT WORKING YET, so OFF by default`，记录 12-18 在 Fixed_Moss 上目标 `+0xc50` 0.4s 内归零、不瞄/不射 avatar；但调用点用 `env_on()` 实际默认 ON，且 `git log -S GUARDIANPICK` 显示注释/代码自 7f31bd9 后没有后续修复提交。fork 改为**显式 opt-in**（`SAVAGEWIND_COOP_GUARDIANPICK=1` 才启用），默认回到既有 `GUARDIANAIM`（Guardian 不中途改目标、只瞄本机 Link）。保留上游代码与 LEAD-19 实机验证项。
+3. **休眠 extra avatar 重置漏保存 fork 句柄（P1，HLE 泄漏）**：`multi.inc` 的休眠清理块保存/恢复了一长串 HLE 缓冲，但遗漏 `MULTI_SWAP` 中 fork 自有的 `gearsnd_h`/`actsnd_h`（`avatarsnd.inc` 的 `hle_alloc(0x20)` 句柄）。每次 extra 玩家离场/超 300m 被 park 并再次重建都会重新分配、旧句柄无法回收。修复：保存并在 `*m = multi_pristine` 后恢复两者。
+4. **房间/会话重置漏新上游状态（P1）**：`gate.inc progress_room_reset()` 未清 `orbcatch`（`orbcatch_drop` 故意不清 `got[]`，只有 `orbcatch_reset` 清）、`session_beast_loc`、`menu_share_q`。跨房间/换主机/换存档会把旧房间的待补宝珠/已得宝珠标记/神兽地图恢复位带入下一房间。修复：增加 `orbcatch_reset()`、`session_beast_loc = 0`、`memset(menu_share_q, 0, ...)`。新增 A6 断言（修复前 orbcatch 残留）。说明：该 reset 的触发条件仍是网络 session 变化（`coop_net_dish_session(0)` 的 `ours`/`host`）；同一房间内的读档/死亡重载故意保留 `world_pend`/`orb_wait` 等待重试（原有设计），host 同一会话内手动换存档不会重置，列为已知边界。
+5. **BEASTLATE 多神兽并发（P2，影响 3+ 玩家）**：原 `beast_catchup_frame` 只有单个 `sent_area/rounds/next_ns`；host 在 MainField 且有多个神兽进度、不同 guest 分别在多个神兽时，只服务编号最小的一个，其余永远不发。改为每个神兽独立 area/peers/rounds/next_ns 状态与 `beast_catchup_send` helper；并在 catch-up 增加 `Location_Remains<Beast>`（s32 地图标记，同 #114 公告，不经 bool 检查）。`tests/test_coop_beast.c` 新增 `test_beast_late_two_beasts`，并将 stub `coop_net_world_players` 改为返回 `fake_peers_mask`（原 stub 恒 0，导致 BEASTLATE 路径不可测）；修复前仅 Water 收到、Fire 缺失。
+6. **#126 SAVEGUARD 覆盖 fork 延迟写入（P2）**：`world_pend_frame`（重放 EV_WORLD→GDT 写）、`orb_wait` 结算（写 pouch）、`korok_hold_frame`（重放）在 `coop_save_busy()` 期间仍执行；现在三处都等待保存结束（`world_pend` 不消耗 force tries）。
+7. **加固**：`COOP_EV_RUPEE_SHARE==63` 增加 `_Static_assert` 不与 KILL_QUERY/KILL_CONFIRM(58/59) 冲突且 ≤0xff；接收 RUPEE_SHARE 要求 `pad==0`；修正 `coop_net.h` 过时 “protocol 126 unchanged” 注释。
+
+### 72.3 审计确认但未改/需实机或后续
+- **test_coop_guardian.c:304 仍失败**（LEAD-13，既有 550ms beam recovery 锁 vs 上游立释放契约）；未改语义/断言。GuardianPick 默认关闭后该锁仍被 `firing`/LOSTAIM 使用。
+- **bmod 节点池**默认仍关（`SAVAGEWIND_COOP_BMODREUSE=0`）：`bmod_release` 在 park/重建周期会丢弃节点（估算每次约 101×0x140≈32KiB）而非复用；pool 开启的注释记载过可把仍在活动 actor modifier list 的节点复用导致二次挂链的严重风险，缺实机证据前不默认开启；列为残余泄漏风险，需在 4 人远距离进出场景观察 `bmod: ... allocated/reused/released` 与 HLE 水位。
+- **multi worker TOCTOU**（`multi_in`/`multi_ctx` 原子与普通读混用、`multi_col_near` 普通读）：审计未证明可导致崩溃/越界（字段定长），列为并发加固项。
+- **protocol 128 与上游相同**：fork 专用事件 56–63（RECON/KILL/PLATEAU/STRIKE/FLIGHT/RUPEE_SHARE）在同版本上游构建中会被忽略，且未来上游若分配 56–63 会撞号；全员必须使用同一 fork 构建/SHA，不能只对 protocol 版本。
+- **低概率/上游同源**：`ORBNAME=0` 时 ORBCATCH 可能与 ORBWAIT 双发宝珠（默认 ORBNAME 开不触发）；`Appear_PGanon*` 进入 RECON journal 后非本神兽玩家重放 8 次无效重试（日志噪声）；`BEASTLATE` host 自身没有 `Location_Remains` 标记时设置是否一致待实机；`GuardianPick` 需 RE 真实目标获取后再评审默认开；保存期间 `gate_frame` 其他 fork 子函数（如 `tower_late_frame`/`shrine_door_check_frame` 等）未全部加 `coop_save_busy`，与上游同构，如再遇保存竞争继续审计。
+
+### 72.4 验证（仅离线）
+- 全量发布构建 exit 0：`0.6.9.4 / protocol 128`，exe SHA-256 `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`（`build/coop-dist/Co-op/savagewind.exe`；日志 `botw-coop-research/build-20261220-audit.log`）。
+- 17 网络模式（contact … sync）`NET_ALL_OK=1`；`test_coop_crate` `CRATE=0`；`test_coop_downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch` 全 PASS（新增 A5/A6、test_beast_late_two_beasts）。
+- `test_coop_guardian` 仅剩已知 line 304 失败（LEAD-13）。
+- **未实机**：没有多人联机验证；卢比只入账一次、GuardianPick 默认关、多神兽 catch-up、房间重置、保存等待仍需 3–4 人验收。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

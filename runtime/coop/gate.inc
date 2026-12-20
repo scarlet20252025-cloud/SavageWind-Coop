@@ -216,13 +216,8 @@ static void acq_send(void) {
     char list[256] = "";
     for (int i = 0; i < acq.n; i++)
         snprintf(list + strlen(list), sizeof list - strlen(list), " %s x%d", acq.items[i].name, acq.items[i].count);
-    if (acq.rupees > 0) {  // (FOUNDRUPEES: in parts of at most 999, the receiver's item limit)
-        for (int32_t left = acq.rupees; left > 0 && ok; left -= 999) {
-            EvItem r = {left > 999 ? 999 : left, FOUND_RUPEE_NAME};
-            ok = coop_net_send_event(EV_ITEM, &r, sizeof r);
-        }
+    if (acq.rupees > 0)  // (FOUNDRUPEES) the wallet chunks already ride in the grant above (coop_grant_wallet)
         snprintf(list + strlen(list), sizeof list - strlen(list), " rupees x%d", (int)acq.rupees);
-    }
     if (acq.keys > 0 && ok) {  // (SMALLKEY)
         EvItem k = {acq.keys > 9 ? 9 : acq.keys, FOUND_KEY_NAME};
         ok = coop_net_send_event(EV_ITEM, &k, sizeof k);
@@ -876,6 +871,9 @@ static void sk_record(const char *flag, uint32_t h) {
     sk_slot[i] = h;
 }
 #include "kill_probe.inc"
+_Static_assert(COOP_EV_RUPEE_SHARE != COOP_EV_KILL_QUERY && COOP_EV_RUPEE_SHARE != COOP_EV_KILL_CONFIRM &&
+                   COOP_EV_RUPEE_SHARE <= 0xff,
+               "RUPEE_SHARE must not collide with kill_probe event IDs and must fit one event byte");
 static void sk_clear(const char *why) {
     memset(kill_pending, 0, sizeof kill_pending);
     if (sk_n) LOG("[coop] session kills: %d forgotten (%s)\n", sk_n, why);
@@ -1580,7 +1578,7 @@ static void world_event_from(Cpu *c, uint16_t type, const uint8_t *data, int len
     else if (type == COOP_EV_RUPEE_SHARE && len == (int)sizeof(CoopRupeeShare)) {
         CoopRupeeShare e;
         memcpy(&e, data, sizeof e);
-        if (e.count > 0 && e.count <= 9999 && foundrupees_on() && !shared_rupees_on()) {
+        if (e.count > 0 && e.count <= 9999 && !e.pad && foundrupees_on() && !shared_rupees_on()) {
             int32_t before = 0, after = -1;
             if (sinv_rupee_now(&before)) {
                 sinv_rupee_set(c, before + e.count, &after);
@@ -1937,6 +1935,7 @@ static void world_pend_frame(Cpu *c, uint64_t now) {
             pending_by_origin[o] = -1;
     }
     if (!world_pend_n || now < next_ns) return;
+    if (coop_save_busy()) return;  // (#126 SAVEGUARD) no out-of-band GDT write (nor a consumed retry) while BOTW saves
     next_ns = now + 500000000ull;
     char area[96];
     uint32_t here = local_area(area, sizeof area);
@@ -1990,9 +1989,12 @@ static void progress_room_reset(void) {
     memset(flight_in,0,sizeof flight_in);
     for (int i=0; i<enemy_count; ++i) enemies[i].strike = (StrikeTrack){0};
     reward_reset();
+    orbcatch_reset();  // (ORBCATCH) no pending orb catch-up from another room/save may leak into the next
+    session_beast_loc = 0;  // (#114) the map-marker restore bits belong to this room's session only
     plateau_reset();
     world_pend_n = menu_share_n = 0;
     menu_share_calm_ns = 0;
+    memset(menu_share_q, 0, sizeof menu_share_q);
     memset(&orb_wait, 0, sizeof orb_wait);
     memset(&orb_enter, 0, sizeof orb_enter);
     korok_hold_reset();
@@ -2026,7 +2028,7 @@ static void world_frame(Cpu *c) {
     getdemo_frame(c);
     world_pend_frame(c, plat_now_ns());  // (WORLDPEND) retry shared flags kept while we were out of range/area
     recon_frame(c, plat_now_ns());  // (RECON) host: send journal snapshots / guest: ask for one on (re)join
-    if ((orb_wait.count || orb_wait.other) && local_in_world() && !reload_guard() &&
+    if ((orb_wait.count || orb_wait.other) && local_in_world() && !reload_guard() && !coop_save_busy() &&
         !local_paused() && !spawn_hold() && !event_running() && plat_now_ns() >= orb_wait.retry_ns) {
         char area[96];
         local_area(area, sizeof area);

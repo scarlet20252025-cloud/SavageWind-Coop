@@ -1,5 +1,17 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-20 13:45 · v0.6.9.4 合并后深度审计与修复（AUDIT-694，§72，仅离线验证）
+- 用户：“再认真检查一下有没有别的bug，别像上次那样出现那么严重的问题”。三路只读审计（奖励/保存/神兽；事件/网络；多玩家 HLE/Guardian）+ 人工复核，无必然 P0，但确认并修复：
+  1. **P1 卢比双发**：`gate.inc acq_send()` 既把钱包碎片放进 grant（`coop_grant_wallet`）又保留上游独立 `EV_ITEM` 循环 → 共享宝箱/任务卢比接收端翻倍。删除独立循环；新增 A5（2500→3 片/总和 2500；修复前 6 片/5000）。
+  2. **P1 GuardianPick 默认 ON**：上游注释明确 NOT WORKING YET（目标 +0xc50 0.4s 归零/不瞄 avatar）但调用点默认 ON；fork 改为 opt-in（`SAVAGEWIND_COOP_GUARDIANPICK=1`），默认回既有 GUARDIANAIM。
+  3. **P1 multi 休眠句柄泄漏**：休眠清理漏保存/恢复 fork 的 `gearsnd_h`/`actsnd_h`（hle_alloc(0x20)）→ 每次 park/重建再分配。已补。
+  4. **P1 房间重置漏状态**：`progress_room_reset()` 加 `orbcatch_reset()`、`session_beast_loc=0`、`menu_share_q` 清零；新增 A6。
+  5. **BEASTLATE 多神兽**：改每神兽独立 area/peers/rounds/next_ns；catch-up 加 `Location_Remains<Beast>`；新增 `test_beast_late_two_beasts`（修复前 Fire 永不发）。
+  6. **SAVEGUARD**：`world_pend_frame`、`orb_wait` 结算、`korok_hold_frame` 在 `coop_save_busy()` 时等待。
+  7. **加固**：事件 63≠58/59 的 `_Static_assert`、RUPEE_SHARE `pad==0`、过时协议注释。
+- 未改/已知边界：`test_coop_guardian.c:304`（LEAD-13）仍失败；bmod 节点池默认关（残余泄漏风险，不启用）；multi worker TOCTOU；protocol 128 与上游重叠（事件 56–63 需全员同 fork 构建）；房间 reset 仍以网络 session 变化触发、同房间读档不清 pending。
+- 验证：构建 exit 0（0.6.9.4 / protocol 128，无 error），exe `91abc0f203221a1ca63a41a8695407791bd0605bd1762aa8c7a447c3bcb742c1`；17 模式 `NET_ALL_OK=1`、crate `CRATE=0`；8 份独立测试全 PASS，仅 guardian 已知失败。未实机。
+
 ## 2026-12-20 12:45 · 合并上游 v0.6.9.3 / v0.6.9.4（#125/#114/#124/#126/#72/#144/ORBCATCH；§71，仅离线验证）
 - 用户：“又更新了”（承接“尽量不破坏联机体验”）。`upstream/main` `7f31bd9..64458a9`（8 commits、30 files +2325/-145，tag v0.6.9.3 / v0.6.9.4）以 `merge --no-ff` 合入 `codex/coop-contact`，合并提交 **7c19bd8**；版本 **0.6.9.4** / protocol **128** 不变。
 - 上游关键修复：#125 3+玩家每帧 HLE 泄漏（2+伙伴在屏、120fps 约10分钟耗尽崩溃）/worker/relay 竞态（原子 multi_in、_Thread_local multi_mine、bmod_release+保留 HLE 句柄、relay 锁外发）；#114 神兽地图点/旅行点对队友公布（不依赖 Shared progression）及死亡 reload 恢复；#124 3人/shared cutscenes off/被拒重试的 Boss 缺失与黑屏（全 peers catch-up、500ms 重试、SiteBoss 半径）；#126 SAVEGUARD 保存中延后 co-op GDT 写入；#72 只统计本体120神社/出神龛立即修复（solo 也修）；#144/#31 EV_WORLD/EV_ITEM 幂等（任意已开 flag 不再发物品、CompleteTreasure/Clear 顺序、宝珠同祠≤1）、CHESTOWNFLAG、菜单事件去重、`orbcatch.inc` 补发 Shared progression 漏的宝珠（扣已付心/精力）；Yiga reveal 删除保护。
