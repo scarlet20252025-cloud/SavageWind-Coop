@@ -530,6 +530,26 @@ static int contact_main(void) {
     assert(!drop_menu_shape_ok(1.5f, 0.0f, 0.99f, true));
     assert(drop_menu_shape_ok(1.5f, 0.0f, 0.85f, false) && !drop_menu_shape_ok(1.5f, 0.0f, 0.79f, false));
     puts("PASS drops: weapon-wheel pose and real menu-drop shapes separated");
+    // (WOODFIX, 2026-12-21: firewood bundle fires - distinct bundles, match rank, missing campfire fallback)
+    assert(fire_event_dup(true, 100.0f, false));                            // same map hash: the same object
+    assert(!fire_event_dup(false, 0.9f * 0.9f, true));                     // two bundles 0.9 m apart
+    assert(fire_event_dup(false, 0.1f * 0.1f, true));                       // retransmission at the same spot/state
+    assert(!fire_event_dup(false, 0.1f * 0.1f, false));                     // lit vs out at the same spot differ
+    assert(fire_match_rank(true, true, false) < fire_match_rank(true, true, true));   // prefer the unlit bundle
+    assert(fire_match_rank(true, true, true) == fire_match_rank(true, false, true));
+    assert(fire_match_rank(false, true, true) == fire_match_rank(false, true, false));  // extinguish: no preference
+    assert(!fire_spawn_missing(123u, true, 1000000000ull));                 // a map fire waits for its object
+    assert(!fire_spawn_missing(0u, false, 1000000000ull));                  // an out event creates nothing
+    assert(!fire_spawn_missing(0u, true, 499999999ull));
+    assert(fire_spawn_missing(0u, true, 500000000ull));
+    puts("PASS firewood: bundle event merge, match rank and missing campfire");
+    // (HELD2, 2026-12-21: far same-area peers stay syncable; only missing/stale/other-area players are left out)
+    assert(obj_peer_syncable(true, 2.9, true, true));
+    assert(!obj_peer_syncable(true, 3.0, true, true));
+    assert(!obj_peer_syncable(true, 0.5, true, false));
+    assert(!obj_peer_syncable(true, 0.5, false, true));
+    assert(!obj_peer_syncable(false, 0.5, true, true));
+    puts("PASS objects: same-area peer list keeps far world players");
     assert(!horse_pre_mount_enabled(NULL) && !horse_pre_mount_enabled("0"));
     assert(!horse_pre_mount_enabled("") && horse_pre_mount_enabled("1"));
     puts("PASS rider: unmounted saddled horse ignored by default, explicit opt-in");

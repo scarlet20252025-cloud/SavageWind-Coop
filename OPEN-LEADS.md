@@ -230,6 +230,14 @@
 - **下一步/设计**：隔离测试先验证 `spawn_now("FireRodLv2Fire", pos)` 是否显示、是否带 AI/伤害，再决定原生 AI-off 视觉副本或特效专用 puppet；随后加玩家法杖弹丸的 spawn/位置/结束/命中可靠事件（3 人、多发、撞墙/跨区）。参见 §74.3。
 - **入口**：`runtime/coop/shots.inc`（`shots_scan`、`shot_view_kind`、`shot_view_pup`、`shot_kinds`）、`runtime/coop/arrows.inc`（可借鉴的飞行事件/视觉 puppet 框架）、`Co-op/build_overlay.py`（puppet 变体）。
 
+## LEAD-24 · 手持食材等材料走远后残留浮空、角色保持手持动作（2026-12-21 02:05，部分加固，待实机）
+- **状态**：高优先级体验问题；HELDMATCH/HELD2 已加固 puppet 槽序与 >120 m 对象冻结，但材料 Hold 的直接机制未证实。
+- **用户**：手持炸弹/装备正常；食材等材料（Hold 举起的 CarryBox 物品）无论看别人还是看自己，手持后走远，材料留在原地浮空、人物仍保持手持动作。
+- **证据缺口**：活日志（进程 33124，0.6.9.5 初版 `67bc3c08…`）在 00:5x 时段无 `Dm_CoopW_Item_*` 新建；`look: holding` 只在 `coop_look_log` 输出；无对端日志/录屏。本段无法确认是持有者自己的屏幕还是队友屏幕、持有者实际能否移动。
+- **已改**：`runtime/coop/avatar.inc held_items_frame` 按名字复用/匹配 puppets（原按 slot 下标，槽序变化反复删除/重建，见 §75.3）；`gear_world` 无骨骼时删除 puppets 不留旧矩阵；`runtime/coop/objects.inc obj_near_players` 去掉 MainField 120 m 过滤（原 `together=false` 会清空发送并冻结远端副本/把 parked 副本 unpark 回旧位），`obj_player_pos` 取不到 pid 时回退 `me`。
+- **下一步诊断**：实机出现时记录是“拿着材料的一方自己屏幕”还是“另一人屏幕”，持有者 Link 是否还能移动、材料是真实 Item actor 还是队友端 Dm_CoopW_Item_* puppet；必要时开 `SAVAGEWIND_COOP_LOOKLOG=1` 抓 `look: holding` / `held item puppet` 日志。
+- **入口**：`runtime/coop/avatar.inc`（`held_items_frame`、`local_look` carried 分支、`classify_upper`、`astree` Grab* 提升）、`runtime/coop/objects.inc`（`obj_near_players`、`objects_frame` together 路径）。
+
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`

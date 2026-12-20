@@ -367,11 +367,16 @@ static float dist3(const float a[3], const float b[3]) {
     float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
     return sqrtf(dx * dx + dy * dy + dz * dz);
 }
-// (59, coop-n3) More than two players: objects are shared with every world player near us (in the world, our area,
-// and in the overworld within 120 m), not only with the partner. Their ids and positions; with two players (or
-// SAVAGEWIND_COOP_MULTIWORLD=0: coop_net_world_players is the partner alone) just the partner, as before.
+// (59, coop-n3) More than two players: objects are shared with every world player in our area (in the world, same
+// area). (HELD2, 2026-12-21: the overworld 120 m limit made "together" false as soon as the carrier walked >120 m
+// from every teammate: the whole object sync stopped, the sender cleared its list and remote-owned copies froze /
+// were unparked at the last sent spot - a lifted item left standing at the old place. Discovery is still limited
+// to 120 m of us in obj_found; already tracked objects keep following / being sent to same-area players at any
+// distance. nr is also used for claims/parking, whose radius checks are unchanged.) Their ids and positions; with
+// two players (or SAVAGEWIND_COOP_MULTIWORLD=0: coop_net_world_players is the partner alone) just the partner.
 struct ObjNear { int n; int pid[COOP_MAX_PLAYERS]; float pos[COOP_MAX_PLAYERS][3]; };
 static void obj_near_players(struct ObjNear *nr, uint32_t here, bool shrine, bool overworld, const float me[3]) {
+    (void)shrine, (void)overworld, (void)me;
     nr->n = 0;
     uint32_t w = coop_net_world_players(3.0);
     for (int p = 0; p < COOP_MAX_PLAYERS; p++) {
@@ -381,8 +386,7 @@ static void obj_near_players(struct ObjNear *nr, uint32_t here, bool shrine, boo
         coop_net_view(p);
         bool ok = coop_net_get_remote(&rs, &age);
         coop_net_view(-1);
-        if (!ok || age >= 3.0 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != here) continue;
-        if (!shrine && !(overworld && dist3(me, rs.pos) < 120.0f)) continue;
+        if (!obj_peer_syncable(ok, age, ok && (rs.flags & COOP_FLAG_IN_WORLD), ok && rs.area == here)) continue;
         nr->pid[nr->n] = p;
         memcpy(nr->pos[nr->n], rs.pos, 12);
         nr->n++;
@@ -395,11 +399,11 @@ static bool obj_near_any(const struct ObjNear *nr, const float me[3], const floa
         if (dist3(p, nr->pos[i]) < r) return true;
     return false;
 }
-// Where player pid is (the first near player when not near: the parking spot only needs to be out of sight).
-static const float *obj_player_pos(const struct ObjNear *nr, int pid) {
+// Where player pid is (another known same-area player as a parking spot; our own position when none is known).
+static const float *obj_player_pos(const struct ObjNear *nr, int pid, const float *fallback) {
     for (int i = 0; i < nr->n; i++)
         if (nr->pid[i] == pid) return nr->pos[i];
-    return nr->pos[0];
+    return nr->n ? nr->pos[0] : fallback;
 }
 // ---- carried objects (2026-11-11, protocol 30; a dropped barrel should drop for the other
 // player). Probe (Dungeon034 barrel): while Link holds a barrel (*(player actor + 0x88)) its
@@ -1336,7 +1340,7 @@ static void objects_frame(Cpu *c) {
             float d = dist3(pos, nr.pos[p]);
             if (d < other_d) other_d = d;
         }
-        float owner_d = o->owner == 2 ? dist3(pos, obj_player_pos(&nr, o->opid)) : other_d;
+        float owner_d = o->owner == 2 ? dist3(pos, obj_player_pos(&nr, o->opid, me)) : other_d;
         bool seated_ball = socket_guard(&o->landing, pos, holding || mag_holding || frozen || gyro_driving);
         if (seated_ball && (now - o->landing.at < 850000000ull || my_d > 2.2f)) calm = false;
         bool active_interact = holding || mag_holding || frozen || gyro_driving ||
@@ -1372,11 +1376,11 @@ static void objects_frame(Cpu *c) {
         if (carried_there) {
             // The other player holds it: our copy out of sight (they see their own; we see the prop puppet).
             if (!o->parked) {
-                obj_park(c, o, obj_player_pos(&nr, o->opid));
+                obj_park(c, o, obj_player_pos(&nr, o->opid, me));
                 LOG("[coop] objects: %s %u carried by the other player: parked here (from %.2f %.2f %.2f)\n", o->name,
                     o->hash, o->park_from[0], o->park_from[1], o->park_from[2]);
             } else if (dist3(pos, o->park_at) > 1.0f || !(LD32(o->rb + 0x68) & 0xc0000)) {
-                obj_park(c, o, obj_player_pos(&nr, o->opid));  // (something moved or woke it)
+                obj_park(c, o, obj_player_pos(&nr, o->opid, me));  // (something moved or woke it)
             }
             o->park_wait_ns = 0;
         } else if (o->parked && o->owner == 2 && theirs) {

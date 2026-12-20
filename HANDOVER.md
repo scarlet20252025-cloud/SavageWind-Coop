@@ -1,6 +1,18 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-21 00:26 · 当前最新状态（先读本节）
+## 2026-12-21 02:05 · 当前最新状态（先读本节）
+
+- **分支/版本**：`codex/coop-contact`；v0.6.9.5（merge `495ba57`）+ WOODFIX/HELD2/HELDMATCH；当前构建见下方 hash；后续文档提交见 `git log -1`。
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`**（0.6.9.5 / protocol 128；= v0.6.9.5 + AUDIT-695 + MENUDROP2 + 本轮 WOODFIX/HELD2/HELDMATCH）。已安装到本机 Co-op 目录（旧文件备份 `.prev-woodfix`）；**正在运行的进程 33124（22:09 启动的 `67bc3c08…`）仍加载旧代码，需完整退出重开才生效。**
+- **本轮修复（§75）**：WOODFIX — 木柴包/营火：`fire_seen` 刷新移动后坐标；hash=0 事件仅同状态 <0.2 m 合并；`fire_match` 排除已占用并优先未点燃 `Obj_FireWoodBundle`；`FireWoodFromBundle` 首次发现不设 5 s 入区门槛；0.5 s 无匹配时 `spawn_now("FireWoodFromBundle")` + 化学点燃（≤4 次重试，失败清理）；`drops_frame` 离世重置背包基线（消同区读档假丢包）。HELDMATCH — `held_items_frame` 按物品名复用 puppet、不再按 slot 下标；取不到 avatar 骨骼时删除 puppet 不留旧矩阵。HELD2 — `obj_near_players` 移除 MainField 120 m 过滤，持物者走远后同区玩家继续同步，避免 `together=false` 冻结副本；`obj_player_pos` 回退 `me`。
+- **未解（LEAD-24 / §75.3）**：用户 01:45 澄清“手持食材等材料后走远，材料留在原地浮空、人物保持手持动作（炸弹/装备正常）”——材料 Hold 直接机制尚未在对端复现证实；本段只加固了 puppet 槽序与 >120 m 对象门控。需要实机时说明哪一侧屏幕、持有者能否移动，并开启 `SAVAGEWIND_COOP_LOOKLOG=1` 抓 `look: holding`。
+- **已验证（自动化）**：完整构建 exit 0（1 条既有 warning `objects.inc:1511 unused 'near_margin'`）；18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch EXIT=0；**`test_coop_guardian` 仍失败于 line 304**（LEAD-13，未改断言/行为）。
+- **尚未验证（必须实机）**：木柴包/营火两端可见（>120 m、相邻多包 <1 m、点燃后生成火堆）、食材材料手持走远、对象 >120 m 跟随；以及 LEAD-20/21/22 历史项。全员需同一 fork 0.6.9.5 SHA，重启新 exe。
+- **交付包**：`E:\作业\交付\SavageWind-Coop-0.6.9.5-合并版\` 与同名 zip（同步 exe、manifest、`SavageWind-Coop-0.6.9.5.zip`、文档、`01-先看这里.txt`）。
+- **排查与提交规范**：每项改动构建、18 网络模式 + crate、安装、更新文档、双分支提交推送、同步交付包；未验证项保持“待实机”。异常先 `tools\collect_coop_logs.ps1`。
+
+
+## 2026-12-21 00:26 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/版本**：`codex/coop-contact`；在 v0.6.9.5（merge `495ba57`，应用 0.6.9.5 / protocol 128）基础上追加 MENUDROP2；后续文档提交见 `git log -1`。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`92c6b526ab3a12ea44726d00f9fca1614f91a631c3e7e83ee0dfafda857f686c`**（0.6.9.5 / protocol 128；= v0.6.9.5 + 武器轮盘假掉落修复 MENUDROP2）。已热替换到本机 Co-op 目录（旧 exe 备份 `.prev-menudrop2`）；**正在运行的进程 33124（22:09 启动的 `67bc3c08…`）仍加载旧代码，需完整退出重开才生效。**

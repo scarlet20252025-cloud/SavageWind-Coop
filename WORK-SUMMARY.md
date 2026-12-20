@@ -1,6 +1,12 @@
 # SavageWind-Coop 修复工作摘要
 
 
+## 2026-12-21 02:05 · 木柴/营火同步 WOODFIX；手持材料残留加固（最新）
+- 用户 01:16：木柴总是不同步，队友经常看不到自己放的木柴，点燃的也是。01:45 补充：问题在食材等材料（背包 Hold）；走远后材料留在原地浮空、人物保持手持动作；炸弹/装备正常。
+- **木柴**：活日志 `:151131` 点燃后 `:151175` drop 副本 `gone here by itself`；更早 `:30540–30557` 5 个 lit 事件只点 2 个 Obj（3 个误配已点燃 FromBundle；0.8–0.9 m 被 1 m 合并）。根因链：`fire_seen` 不刷新移动后的 pos；`fire_match` 2.5 m 内取最近任意火、不排占用/已点燃；`fire_ev` 合并过宽；接收端从不创建 `FireWoodFromBundle`；FromBundle 首见受 5 s 入区抑制；`drops_frame` 离世不重置背包基线致同区读档假丢包（`:152972`）。修复：刷新 pos；0.2 m 同状态才合并；匹配优先未点燃 `Obj_FireWoodBundle`并排占用；FromBundle 立即发；0.5 s 无对象时 `spawn_now("FireWoodFromBundle")` + 点燃（≤4 次重试/失败清理）；离世重置背包基线。
+- **手持材料/对象**：`held_items_frame` 按名字复用 puppets（不再按 slot 下标反复删建）；取不到骨骼时删 puppet 不留旧矩阵；`obj_near_players` 去掉 MainField 120 m 过滤（>120 m 原 `together=false` 清空/冻结副本、unpark 回旧位）；`obj_player_pos` 回退 `me`。材料 Hold 直接机制未证实（LEAD-24）。
+- 构建 exit 0；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；exe `d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`；未实机。
+
 ## 2026-12-21 00:26 · 武器轮盘假掉落修复 MENUDROP2；陨石杖火球未修（最新）
 - 用户 00:05：陨石杖火球看不到；玩家武器有时会莫名其妙被丢出来。现场本机 guest 1 + 另 2 人，进程 33124 于 22:09 启动、v0.6.9.5 `67bc3c08…`。
 - **武器随机丢落（MENUDROP2，§74.1/74.2）**：日志 `:21753`、`:22936` 武器轮盘打开期间在手 `Weapon_Spear_050` 被当作菜单掉落（离 Link 0.7 m、骨骼 0.61 m），发给队友后 `:21808 never left the pouch: not a drop` / `:21809 vanished here`（第二次 `:23166`）。修复：武器轮盘（`pause_state & 0x04`）不进入菜单掉落扫描；`drop_menu_shape_ok` 真实形状门限（水平 >=1.2 m、骨骼 >=1.0 m/0.8 m）。真实菜单掉落 1.6–3.5 m 仍保留，贴墙漏检由 pouch 兜底。contact 新增 PASS。

@@ -1609,7 +1609,13 @@ static void drops_frame(Cpu *c) {
         memset(drop_held_was, 0, sizeof drop_held_was);  // (actor addresses are reused after a load)
         return;
     }
-    if (!here) return;  // (out of the world: keep watching nothing until local_in_world is back)
+    if (!here) {  // (out of the world: keep watching nothing until local_in_world is back)
+        // (WOODFIX, 2026-12-21) Same-area reloads can leave the world briefly without changing the area crc; the
+        // pouch baseline from before the load then looked like a new drop (e.g. "Obj_FireWoodBundle x2 left our
+        // pouch" after loading a save with more wood). Re-baseline when the world returns.
+        drop_pouch_n = -1;
+        return;
+    }
     if (drop_hold_n && !spawn_hold()) {  // (drops that came in during the spawn hold: made now)
         CoopDrop q[sizeof drop_hold_q / sizeof *drop_hold_q];  // (review) must match drop_hold_q (32), was 8 -> OOB
         int n = drop_hold_n;

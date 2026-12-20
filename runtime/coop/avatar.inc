@@ -2358,23 +2358,55 @@ static void gear_diag_recv(Cpu *c, const CoopState *rs, int k, const CoopGear *g
 static void held_items_frame(Cpu *c, const CoopState *rs, bool show) {
     const CoopGear *box = show ? &rs->gear[COOP_GEAR_CARRIED] : NULL;
     bool ok = box && !strcmp(box->name, COOP_CARRY_BOX) && box->bone > COOP_BONE_NONE && box->bone < COOP_BONE_COUNT;
+    char want[COOP_HELD_ITEMS][48];
+    for (int i = 0; i < COOP_HELD_ITEMS; i++) {
+        want[i][0] = 0;
+        if (!ok || !rs->held[i].name[0]) continue;
+        snprintf(want[i], sizeof want[i], "Dm_CoopW_%.31s", rs->held[i].name);
+        if (!pack_exists(want[i])) {
+            static char said[32];
+            if (strcmp(said, rs->held[i].name) && coop_look_log())
+                snprintf(said, sizeof said, "%s", rs->held[i].name),
+                LOG("[coop] look: no model for the held item %s\n", rs->held[i].name);
+            want[i][0] = 0;
+        }
+    }
+    // (HELDMATCH, 2026-12-21) The sender's held-item slot order depends on an actor walk and changes while holding
+    // several materials; keying puppets by slot index deleted and re-created them on every order change (spawns at
+    // jittering spots). Keep existing puppets by item name, drop those no longer held, create only for new names.
+    bool kept[COOP_HELD_ITEMS] = {0};
+    for (int j = 0; j < COOP_HELD_ITEMS; j++)
+        for (int i = 0; i < COOP_HELD_ITEMS; i++)
+            if (want[i][0] && held_pup[j].actor && !strcmp(held_pup[j].name, want[i])) kept[j] = true;
+    for (int j = 0; j < COOP_HELD_ITEMS; j++)
+        if (held_pup[j].actor && !kept[j]) pup_need(c, &held_pup[j], "");
     float bm[12];
     bool have_bm = false;
+    bool used[COOP_HELD_ITEMS] = {0};
     for (int i = 0; i < COOP_HELD_ITEMS; i++) {
-        struct Pup *p = &held_pup[i];
-        char want[48] = "";
-        if (ok && rs->held[i].name[0]) {
-            snprintf(want, sizeof want, "Dm_CoopW_%.31s", rs->held[i].name);
-            if (!pack_exists(want)) {
-                static char said[32];
-                if (strcmp(said, rs->held[i].name) && coop_look_log())
-                    snprintf(said, sizeof said, "%s", rs->held[i].name),
-                    LOG("[coop] look: no model for the held item %s\n", rs->held[i].name);
-                want[0] = 0;
-            }
+        if (!want[i][0]) continue;
+        struct Pup *p = NULL;
+        for (int j = 0; j < COOP_HELD_ITEMS; j++)
+            if (!used[j] && held_pup[j].actor && !strcmp(held_pup[j].name, want[i])) { p = &held_pup[j], used[j] = true; break; }
+        if (!p) {
+            int j = -1;
+            for (int k = 0; k < COOP_HELD_ITEMS; k++) if (!held_pup[k].actor) { j = k; break; }
+            if (j < 0) continue;
+            used[j] = true;
+            if (!pup_need(c, &held_pup[j], want[i])) continue;
+            p = &held_pup[j];
+        } else if (!pup_need(c, p, want[i])) continue;
+        if (!have_bm && !(have_bm = gear_world(c, box, bm))) {
+            // (HELDMATCH) the avatar's bone is not readable this frame: remove the puppets instead of leaving them
+            // hanging at the last place while the avatar walks away (the next readable frame creates them again).
+            for (int j = 0; j < COOP_HELD_ITEMS; j++)
+                if (held_pup[j].actor) {
+                    static unsigned said;
+                    if (said++ < 10) LOG("[coop] look: held item puppet lost the avatar's bone: removed\n");
+                    pup_need(c, &held_pup[j], "");
+                }
+            return;
         }
-        if (!pup_need(c, p, want)) continue;
-        if (!have_bm && !(have_bm = gear_world(c, box, bm))) continue;
         float m[12], rel[12], qr[4] = {0, 0, 0, 1};
         const int16_t *hr = rs->held[i].rot;
         if (hr[0] || hr[1] || hr[2] || hr[3]) {  // (102) the item's own tilt in the hand; all 0 (old sender) = upright

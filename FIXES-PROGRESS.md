@@ -1,6 +1,13 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
 
+## 2026-12-21 02:05 · 木柴/火堆同步 WOODFIX；手持材料 HELD2/HELDMATCH（§75，仅离线验证）
+- 用户 01:16：木柴总是不同步（队友经常看不到自己放/点燃的木柴）；01:45 补充：手持食材等材料后走远，材料留在原地浮空、人物保持手持动作（炸弹/装备正常）。
+- **木柴/火堆**（§75.1/75.2）：活日志 `:151131` 点燃后 `:151175 the shared Obj_FireWoodBundle gone here by itself`、`:30540–30557` 5 个 lit 事件只点到 2 个 Obj（3 个误配已点燃 `FireWoodFromBundle`，相距 0.8–0.9 m 被 1 m 合并）；源码 `fire_seen` 不刷新移动后的 pos、`fire_match` 取 2.5 m 内最近任意火且不排占用/已点燃、`fire_ev` 合并 <1 m 不同木柴、接收端从不补建 `FireWoodFromBundle`、发送端对 FromBundle 有 5 s 入区抑制。修复：刷新 pos；同状态 <0.2 m 才合并；匹配排除被占用并优先未点燃 `Obj_FireWoodBundle`；FromBundle 不受 5 s 抑制；hash=0 lit 事件 0.5 s 无对象时 `spawn_now("FireWoodFromBundle")` + 化学点燃（≤4 次重试，失败清理）；`drops_frame` 离世时重置背包基线消除同区读档假丢包（`:152972`）。
+- **手持材料**（§75.3/LEAD-24）：`held_items_frame` 改为按物品名复用 puppet（不再按 slot 下标，消除槽序变化反复删建）；`gear_world` 无骨骼时删 puppet 不留旧矩阵；`obj_near_players` 去掉 MainField 120 m 过滤（持物者走远 >120 m 原会 `together=false` 清空/冻结远端副本、unpark 回旧位），`obj_player_pos` 回退 `me`。材料 Hold 的直接根因仍待实机确认。
+- 新断言：`PASS firewood: bundle event merge, match rank and missing campfire`、`PASS objects: same-area peer list keeps far world players`。
+- 构建 exit 0（0.6.9.5/128）；18 网络模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；guardian 已知 line 304；exe `d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`；**未实机**。
+
 ## 2026-12-21 00:26 · 武器轮盘误判掉落修复 MENUDROP2；陨石杖火球定位（未修）（仅离线验证）
 - 用户 00:05 反馈：陨石杖火球看不到；玩家武器有时会莫名其妙被丢出来。现场为本机 guest 1 + 另 2 人，进程 33124（22:09 启动，v0.6.9.5 `67bc3c08…`）。
 - **MENUDROP2 已修（§74）**：`savagewind.log:21753/22936` 打开武器轮盘时，在手 `Weapon_Spear_050` actor 距 Link 0.7 m、距最近骨骼 0.61 m，被旧 0.7 m/0.6 m 门限当成菜单掉落发给队友，随后 `:21808 never left the pouch: not a drop`、`:21809 vanished here`（`:23166` 第二次）——背包未减少的假掉落。修复：`drops_menu_watch` 在 `pause_state & 0x04`（武器轮盘）时不扫描；`sync_policy.h drop_menu_shape_ok` 将门限提高到水平 >=1.2 m、骨骼 >=1.0 m（was_held）/0.8 m（新 actor），真实菜单掉落 1.6–3.5 m 保留，贴墙漏检由 pouch 兜底。测试新增 `PASS drops: weapon-wheel pose and real menu-drop shapes separated`。

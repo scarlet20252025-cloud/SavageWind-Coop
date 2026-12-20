@@ -669,6 +669,48 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate `CRATE=0`；contact 新增 drops PASS。
 - **未实机**：MENUDROP2 需要重启到新构建后，在武器轮盘/切武器时观察队友端不再出现假武器复制品；火球问题未修（LEAD-23）。
 
+## 75 木柴/火堆同步修复与手持材料残留加固（WOODFIX / HELD2 / HELDMATCH，2026-12-21 02:05）
+
+### 75.1 用户反馈与证据
+- 2026-12-21 01:16 用户反馈：木柴总是不同步，队友经常看不到自己放的木柴，点燃的也是。当前日志仍来自 22:09 启动的进程 33124（0.6.9.5 初版 `67bc3c08…`），本机为 guest 1，三人房。
+- 活日志 `E:/Games/The Legend of Zelda Breath of the Wild v0.7.0/Co-op/play/savagewind.log`：
+  - `:151108–151131`：对方丢下 `Obj_FireWoodBundle`（id `c000004a`）本机 `made here`，随后 `:151175 gone here by itself`（点燃时游戏把木柴包换成 `FireWoodFromBundle`，旧 drop actor 消失，本机按 drop 消失处理）；`:151131` 本机 `FireWoodFromBundle 0 lit here ... sent`，`:151188 FireWoodFromBundle 0 lit here too`（只点亮了本端副本或重复匹配）。
+  - `:152972` `Obj_FireWoodBundle x2 left our pouch (19 -> 17): looking for it on the ground` → `:153279` 无地面物品：位于 `:152858` 死亡、`:152907` 读档之后，是同一区域读档的假爆点，不是真正丢包（见 75.2）。
+  - 更早窗口 `:30540–30557`：本机收到 5 个 lit 事件，只有 2 个 `Obj_FireWoodBundle 0: the other player's fire lit here`，其余 3 个是 `FireWoodFromBundle 0 lit here too`（匹配到已点燃对象），随后 5 个 Obj 都消失；成堆木柴相距约 0.8–0.9 m 被合并/误匹配。
+  - `:151586`、`:152983` 的 `fire: ... never matched here; dropped` 是固定营火 hash，不是木柴。
+- 源码机制（`runtime/coop/fire.inc`）：
+  - `fire_seen` 对已在表中的对象只置 `seen`，**不刷新位置**；木柴副本被碰动/物理移动后 `fire_match` 仍按首次位置 2.5 m 匹配。
+  - `fire_match(hash=0,pos)` 在 2.5 m 内取最近任意火对象，不排除已被其他 pending 占用/已点燃的 `FireWoodFromBundle`，也不优先未点燃的 `Obj_FireWoodBundle`，多个事件会消耗在同一个对象上。
+  - `fire_ev` 将 hash=0 且距离 <1 m 的事件并入同一 pending（覆盖 pos），把相距 0.8–0.9 m 的不同木柴合并。
+  - 接收端 `fire_ev`/`fire_pending_frame` 只会匹配**已有**火对象，永远不会创建火堆；对方点燃后本机 drop 消失时（`gone here by itself`）便无对象可点。
+  - 发送端 `fire_seen` 对新 `FireWoodFromBundle` 要求进入区域 >5 s 且 5 m 内无 pending 才立即发送，否则等后续状态变化（可能永不发送）。
+- 读档假爆点：`drops_frame` 只在区域变化时重置 `drop_pouch_n=-1`；离世（`!here`）短暂返回时不重置，同区读档回退的背包数量被当作新的 `left our pouch`。
+
+### 75.2 WOODFIX 修复
+- `runtime/coop/fire.inc`：
+  - `fire_seen`：已在表对象每次扫描刷新 `pos`。
+  - 新 `FireWoodFromBundle`（hash=0）：不再受 `fire_area_since > 5s` 限制；仅当 3 s 内有同位置 5 m 内、want=1 的 pending 时视为对方点亮（`injected_ns`），否则立即发送。
+  - `fire_match(hash,pos,want,for_k)`：排除被其他有效 pending 占用的对象；`want=1` 时优先未点燃的 `Obj_FireWoodBundle`（`fire_match_rank`）。
+  - `fire_ev`：hash=0 只合并同一状态且距离 <0.2 m 的重复事件（`fire_event_dup`），不再合并 0.8–0.9 m 的不同木柴；hash 事件按 hash+area 合并。
+  - `fire_pending_frame`：hash=0、want=1、事件已到 0.5 s 仍无匹配对象时（`fire_spawn_missing`），在 `spawn_hold` 结束后 `spawn_now(c,"FireWoodFromBundle",pos)` 并用既有 `fire_set_chem(..., true, blue)` 点燃；创建失败/无化学 1 s 间隔重试至多 4 次，无 burnable 化学则删除该 actor；日志 `made FireWoodFromBundle ...`。每个 pending 记录 `target`，避免重复占用。
+- `runtime/coop/drops.inc`：`!here` 时 `drop_pouch_n = -1`，回到世界重新基线，消除同区读档假丢包。
+- 纯逻辑 helper 在 `runtime/coop/sync_policy.h`，断言在 `tests/test_coop_contact.inc`：`PASS firewood: bundle event merge, match rank and missing campfire`。
+- 保留：固定营火/火把/锅的 hash 路径、15 s settle 逻辑不变；旧客户端（未含 WOODFIX）与新端仍 protocol 128，但 0.6.9.5 fork 与上游混合时不会创建缺失火堆。
+
+### 75.3 手持材料残留（HELD2 / HELDMATCH，部分缓解，仍待实机确认）
+- 用户 01:45 追加澄清：手持炸弹/装备正常；问题在食材等材料（背包 Hold 举起的 CarryBox 物品）；无论看别人还是看自己，手持材料后走远，材料留在原地浮空，人物保持手持动作。当前日志该时段（00:5x）未再出现 `Dm_CoopW_Item_*` 新建，`look: holding` 需 `coop_look_log`，无法直接定位该次现象的端别；此前 `:131564–133800` 可见 `Dm_CoopW_Item_Fruit_A` 等 puppet 反复创建（槽序变化致删建抖动），avatar 位置当时仍在更新。
+- 本段代码加固：
+  - `runtime/coop/avatar.inc held_items_frame`（HELDMATCH）：按物品名匹配/复用 puppets，不再按 slot 下标一一对应（发送端 slot 顺序随 actor 遍历改变时会反复 drop/create）；`gear_world` 读不到 avatar 骨骼时删除手持 puppets 而不是留旧矩阵（最多 10 条日志），避免材料停在最后位置。
+  - `runtime/coop/objects.inc obj_near_players`（HELD2）：MainField 不再以 120 m 排除同区玩家——此前持物者走远 >120 m 时 `together=false`，发送端 `coop_net_set_objects(NULL,0)` 且不再跟随，远端副本冻结在最后位置，parked 副本被 unpark 回 `ro.pos`（拿起处）。对象发现仍在 120 m 内；claim/park 半径不变。`obj_player_pos` 取不到 pid 时回退本机位置 `me`。
+  - 断言 `PASS objects: same-area peer list keeps far world players`。
+- 未证实：材料浮空的直接根因（是远端 avatar puppet 冻结、观察端 bone 读取失败、还是背包 Hold 的本地状态问题）本段无对端日志/录屏；LEAD-24。
+
+### 75.4 验证
+- 完整构建 exit 0（0.6.9.5 / protocol 128）；1 条既有 warning `runtime/coop/objects.inc:1511 unused variable 'near_margin'`。
+- 18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；`test_coop_crate` `CRATE=0`；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch 均 EXIT=0；`test_coop_guardian` 仍为已知 line 304 契约差异（LEAD-13，未改断言/行为）。
+- exe SHA-256：`d087406892708838ae4b63ab341748531e62400553598550de76c9e29e523805`。
+- **未实机**：木柴包/营火两端可见（尤其 >120 m 走远后、连续放多个相距 <1 m 的包、点燃后队友端生成火堆）；食材材料手持走远不残留；对象 >120 m 持续同步。全员需同一 fork 0.6.9.5 SHA，重启加载新 exe。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

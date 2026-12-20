@@ -137,3 +137,26 @@ static inline bool drop_menu_shape_ok(float dx, float dz, float bone_dist, bool 
 static bool obj_moving_claim_ok(bool shrine_calm, bool remote_moving, bool local_active) {
     return !shrine_calm || !remote_moving || local_active;
 }
+
+// (WOODFIX, 2026-12-21) Fire events for run-time firewood bundles (hash 0) are matched by position. Two bundles lying
+// 0.8-0.9 m apart are different fires, not duplicates: only merge events with the same map hash, or with the same
+// wanted state and within 0.2 m (a retransmission / the same fire reported twice).
+static inline bool fire_event_dup(bool same_hash, float dist_sq, bool same_want) {
+    return same_hash || (dist_sq < 0.04f && same_want);
+}
+// Prefer a local still-unlit Obj_FireWoodBundle when the other game says a bundle was lit: it turns into the same
+// FireWoodFromBundle by itself, while an already lit fire of the same kind must not swallow the event.
+static inline int fire_match_rank(bool want_lit, bool is_bundle, bool lit) {
+    return want_lit && is_bundle && !lit ? 0 : 1;
+}
+// If a lit run-time fire (hash 0) has no matching object here after 0.5 s (the sender's dropped bundle was replaced
+// by FireWoodFromBundle and its copy removed here), the receiver creates the campfire itself.
+static inline bool fire_spawn_missing(uint32_t hash, bool want_lit, uint64_t age_ns) {
+    return hash == 0 && want_lit && age_ns >= 500000000ull;
+}
+// (HELD2, 2026-12-21) Same-area world players stay in ObjNear regardless of distance: the overworld 120 m limit made
+// "together" false when the carrier walked away from every teammate, freezing remote-owned copies at the last spot.
+// Discovery is still limited to 120 m in obj_found; claim/parking radii are unchanged in objects_frame.
+static inline bool obj_peer_syncable(bool have, double age, bool in_world, bool same_area) {
+    return have && age < 3.0 && in_world && same_area;
+}

@@ -59,7 +59,7 @@ struct Fire {
 };
 static struct Fire fires[FIRE_MAX];
 static int fire_n;
-static struct { uint32_t hash, area; float pos[3]; bool want, blue; uint8_t tries; uint64_t until_ns, try_ns; } fire_pend[FIRE_PEND];
+static struct { uint32_t hash, area; float pos[3]; bool want, blue; uint8_t tries; uint64_t until_ns, try_ns, at_ns, target; } fire_pend[FIRE_PEND];
 static uint64_t fire_area_since;
 enum { FIRE_LIST, FIRE_ON, FIRE_ON_BLUE, FIRE_OFF, FIRE_HELD_ON, FIRE_HELD_OFF, FIRE_HELD_BLUE, FIRE_HELD_STATUS };
 static struct { volatile int pending; int mode; uint32_t hash; } fire_dev;
@@ -103,7 +103,14 @@ static void fire_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     (void)ctx;
     uint32_t uid = LD32(a + PROC_ID);
     for (int i = 0; i < fire_n; i++)
-        if (fires[i].actor == a && fires[i].unit_id == uid) { fires[i].seen = true; return; }
+        if (fires[i].actor == a && fires[i].unit_id == uid) {
+            fires[i].seen = true;
+            // (WOODFIX, 2026-12-21) A firewood bundle or a lit campfire can be moved or kicked: refresh its position
+            // on every scan, or hash=0 events match the stale first-seen spot (2.5 m radius) and are lost.
+            const float *m = (const float *)(uintptr_t)(a + ACTOR_MTX);
+            fires[i].pos[0] = m[3], fires[i].pos[1] = m[7], fires[i].pos[2] = m[11];
+            return;
+        }
     if (fire_n == FIRE_MAX) return;
     uint64_t chm = fire_chem(c, a);
     struct Fire *f = &fires[fire_n++];
@@ -117,14 +124,19 @@ static void fire_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     f->found_ns = plat_now_ns();
     // A run-time fire (no HashId) already burning when it appears is a bundle that was just lit here (it becomes
     // FireWoodFromBundle) - unless we lit it for the other player (an event near it is pending / just applied).
-    if (f->on && !f->hash && strstr(name, "FromBundle") && plat_now_ns() - fire_area_since > 5000000000ull) {
+    if (f->on && !f->hash && strstr(name, "FromBundle")) {
+        // (WOODFIX, 2026-12-21) A lit bundle is a run-time fire whose actor the game creates here when it is lit; it
+        // did not come from the map load and must be shared even right after entering the area or loading. Only a
+        // recent lit event from the other game means this fire was lit by their event instead.
+        uint64_t now = plat_now_ns();
         bool theirs = false;
         for (int k = 0; k < FIRE_PEND; k++) {
+            if (!fire_pend[k].until_ns || !fire_pend[k].want || now - fire_pend[k].at_ns > 3000000000ull) continue;
             float dx = fire_pend[k].pos[0] - f->pos[0], dy = fire_pend[k].pos[1] - f->pos[1], dz = fire_pend[k].pos[2] - f->pos[2];
-            theirs |= fire_pend[k].until_ns && dx * dx + dy * dy + dz * dz < 25.0f;
+            theirs |= dx * dx + dy * dy + dz * dz < 25.0f;
         }
         if (!theirs) f->found_ns = 0;  // (fire_frame sends it)
-        else f->injected_ns = plat_now_ns();
+        else f->injected_ns = now;
     }
 }
 static void fire_send(struct Fire *f, uint32_t area) {
@@ -138,9 +150,10 @@ static void fire_send(struct Fire *f, uint32_t area) {
         f->on ? (f->blue ? "lit (blue)" : "lit") : "put out", f->pos[0], f->pos[1], f->pos[2],
         ok ? "sent" : "NOT sent (no peer / queue full)");
 }
-static struct Fire *fire_match(uint32_t hash, const float pos[3]) {
+static struct Fire *fire_match(uint32_t hash, const float pos[3], bool want, int for_k) {
     struct Fire *best = NULL;
-    float bd = FIRE_NEAR_M * FIRE_NEAR_M;
+    float bd = FIRE_NEAR_M * FIRE_NEAR_M, maxd = bd;
+    int best_rank = 99;
     for (int i = 0; i < fire_n; i++) {
         struct Fire *f = &fires[i];
         if (!fire_alive(f)) continue;
@@ -148,8 +161,16 @@ static struct Fire *fire_match(uint32_t hash, const float pos[3]) {
             if (f->hash == hash) return f;
             continue;
         }
+        // (WOODFIX, 2026-12-21) Do not let two pending fires consume the same local object, and prefer an unlit
+        // bundle over an already lit campfire nearby (proximity alone used to point every hash=0 event at the same one).
+        bool taken = false;
+        for (int j = 0; j < FIRE_PEND; j++)
+            if (j != for_k && fire_pend[j].until_ns && fire_pend[j].target == f->actor) { taken = true; break; }
+        if (taken) continue;
         float dx = f->pos[0] - pos[0], dy = f->pos[1] - pos[1], dz = f->pos[2] - pos[2], d = dx * dx + dy * dy + dz * dz;
-        if (d < bd) bd = d, best = f;
+        if (d >= maxd) continue;
+        int rank = fire_match_rank(want, strstr(f->name, "FireWoodBundle") != NULL, f->on);
+        if (!best || rank < best_rank || (rank == best_rank && d < bd)) bd = d, best_rank = rank, best = f;
     }
     return best;
 }
@@ -158,24 +179,49 @@ static void fire_pending_frame(Cpu *c, uint32_t here, uint64_t now) {
         if (!fire_pend[k].until_ns) continue;
         if (now > fire_pend[k].until_ns) {
             LOG("[coop] fire: %u (the other player's) never matched here; dropped\n", fire_pend[k].hash);
-            fire_pend[k].until_ns = 0;
+            fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
             continue;
         }
         if (fire_pend[k].area != here) continue;
-        struct Fire *f = fire_match(fire_pend[k].hash, fire_pend[k].pos);
+        struct Fire *f = fire_match(fire_pend[k].hash, fire_pend[k].pos, fire_pend[k].want, k);
+        if (f) fire_pend[k].target = f->actor;
+        // (WOODFIX, 2026-12-21) A lit firewood bundle is a run-time actor (hash 0): the sender's dropped bundle actor
+        // is replaced by FireWoodFromBundle when it is lit, and the receiver's copy of the dropped bundle is removed by
+        // the drop's gone event, so there may be nothing here to light. Give a delayed copy 0.5 s to arrive, then create
+        // the campfire actor at the event's position and light it with the same chemical call as any other fire.
+        if (!f && fire_spawn_missing(fire_pend[k].hash, fire_pend[k].want, now - fire_pend[k].at_ns)) {
+            if (spawn_hold()) continue;
+            if (now < fire_pend[k].try_ns) continue;
+            if (fire_pend[k].tries >= 4) {
+                LOG("[coop] fire: %u at %.1f %.1f %.1f could not be created here after %d tries; dropped\n",
+                    fire_pend[k].hash, fire_pend[k].pos[0], fire_pend[k].pos[1], fire_pend[k].pos[2],
+                    fire_pend[k].tries);
+                fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
+                continue;
+            }
+            fire_pend[k].tries++, fire_pend[k].try_ns = now + 1000000000ull;
+            uint64_t na = spawn_now(c, "FireWoodFromBundle", fire_pend[k].pos);
+            bool ok = na && fire_set_chem(c, fire_chem(c, na), true, fire_pend[k].blue);
+            if (na && !ok) despawn_now(c, na, ACTOR_DELETE_REASON);
+            LOG("[coop] fire: made FireWoodFromBundle %llx for the other player's fire at %.1f %.1f %.1f: %s\n",
+                (unsigned long long)na, fire_pend[k].pos[0], fire_pend[k].pos[1], fire_pend[k].pos[2],
+                na ? (ok ? "lit" : "no burnable chemical: removed") : "creation refused");
+            fire_pend[k].target = ok ? na : 0;
+            continue;
+        }
         if (!f) continue;
         bool cur = fire_burning(fire_chem(c, f->actor));
         if (cur == fire_pend[k].want) {
             LOG("[coop] fire: %s %u %s here too\n", f->name, f->hash, cur ? "lit" : "out");
             f->on = cur, f->injected_ns = now;
-            fire_pend[k].until_ns = 0;
+            fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
             continue;
         }
         if (now - fire_pend[k].try_ns < 1000000000ull) continue;
         if (fire_pend[k].tries >= 4) {
             LOG("[coop] fire: %s %u still %s here after %d tries; giving up\n", f->name, f->hash, cur ? "lit" : "out",
                 fire_pend[k].tries);
-            fire_pend[k].until_ns = 0;
+            fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
             continue;
         }
         fire_pend[k].tries++, fire_pend[k].try_ns = now;
@@ -184,7 +230,7 @@ static void fire_pending_frame(Cpu *c, uint32_t here, uint64_t now) {
         LOG("[coop] fire: %s %u: the other player's fire %s here%s\n", f->name, f->hash,
             fire_pend[k].want ? (fire_pend[k].blue ? "lit (blue)" : "lit") : "put out",
             ok ? "" : " (FAILED: no burnable chemical)");
-        if (!ok) fire_pend[k].until_ns = 0;
+        if (!ok) fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
     }
 }
 static void fire_held_dev_run(Cpu *c);
@@ -398,7 +444,11 @@ static void fire_ev(Cpu *c, const uint8_t *data, int len) {
     for (int i = 0; i < FIRE_PEND && k < 0; i++) {
         if (!fire_pend[i].until_ns) continue;
         float dx = fire_pend[i].pos[0] - e.pos[0], dy = fire_pend[i].pos[1] - e.pos[1], dz = fire_pend[i].pos[2] - e.pos[2];
-        if (e.hash ? fire_pend[i].hash == e.hash : (!fire_pend[i].hash && dx * dx + dy * dy + dz * dz < 1.0f)) k = i;
+        // (WOODFIX, 2026-12-21) Do not merge two distinct bundles lying 0.8-0.9 m apart (old radius 1 m): only a
+        // duplicate close to the same point with the same state is the same event.
+        bool dup = e.hash ? fire_pend[i].hash == e.hash && fire_pend[i].area == e.area
+                          : fire_event_dup(false, dx * dx + dy * dy + dz * dz, fire_pend[i].want == e.on);
+        if (dup) k = i;
     }
     for (int i = 0; i < FIRE_PEND && k < 0; i++)
         if (!fire_pend[i].until_ns) k = i;
@@ -410,7 +460,8 @@ static void fire_ev(Cpu *c, const uint8_t *data, int len) {
     fire_pend[k].hash = e.hash, fire_pend[k].area = e.area, fire_pend[k].want = e.on, fire_pend[k].tries = 0;
     fire_pend[k].blue = e.on && (e.flags & COOP_FIRE_BLUE);
     memcpy(fire_pend[k].pos, e.pos, 12);
-    fire_pend[k].try_ns = 0, fire_pend[k].until_ns = now + (e.hash ? FIRE_WAIT_NS : FIRE_WAIT_RT_NS);
+    fire_pend[k].try_ns = 0, fire_pend[k].target = 0, fire_pend[k].at_ns = now;
+    fire_pend[k].until_ns = now + (e.hash ? FIRE_WAIT_NS : FIRE_WAIT_RT_NS);
     LOG("[coop] fire: the other player's %u at %.1f %.1f %.1f is %s (applied when it is here)\n", e.hash, e.pos[0],
         e.pos[1], e.pos[2], e.on ? (fire_pend[k].blue ? "lit (blue)" : "lit") : "out");
 }
