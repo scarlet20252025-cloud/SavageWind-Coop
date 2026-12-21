@@ -4380,6 +4380,21 @@ static void avatar_inputs_reset(void) {
     LOG("[coop] avatar: cleared animation targets and look state for %llx\n", (unsigned long long)avatar.actor);
 }
 
+// (AVPUPDROP, 2026-12-21, user report "the teammate teleported away and left a twitching body behind"): when the
+// partner's avatar is despawned (out of the world / loading menu / area change / look change), drop its puppets here
+// as well, in the same frame and before the remaining pipeline can bail out for this player. The per-subsystem frame
+// functions repeat this cleanup with have=false, but any early return in between leaves live armor / hair / gear /
+// held-item puppets frozen at the old spot, still animated by their own dummy AI. pup_drop does not delete during a
+// real load (the game deletes them with the world); otherwise it despawns them.
+static void avatar_puppets_release(Cpu *c) {
+    for (int i = 0; i < COOP_ARMOR_SLOTS; i++) pup_need(c, &armor_pup[i], "");
+    for (int k = 0; k < COOP_GEAR_COUNT; k++) pup_need(c, &gear_pup[k], "");
+    for (int i = 0; i < COOP_HELD_ITEMS; i++) pup_need(c, &held_pup[i], "");
+    pup_need(c, &quiver_pup, "");
+    pup_need(c, &nock_pup, "");
+    pup_need(c, &glidefx_pup, "");
+    for (int k = 0; k < 2; k++) pup_need(c, &pouch.p[k], "");
+}
 static void avatar_frame(Cpu *c) {
     uint64_t now = plat_now_ns();
     char area[96];
@@ -4400,10 +4415,12 @@ static void avatar_frame(Cpu *c) {
         if (alive && !loading) weapon_fx_kill(c);
         forget_actor(a);
         bool ok = alive && !loading && despawn_now(c, a, ACTOR_DELETE_REASON);
+        avatar_puppets_release(c);
         LOG("[coop] avatar dropped while loading/dead (%s)\n",
             loading ? "area changed: the load deletes it" : alive ? (ok ? "deleted" : "delete refused") : "already gone");
     }
     if (avatar.actor && !avatar_alive()) {
+        avatar_puppets_release(c);
         LOG("[coop] avatar gone (the game deleted it)\n");
         forget_actor(avatar.actor);
         // The game deletes actors in waves during a reload: count the world as settled again only 3 s from now.
@@ -4432,7 +4449,8 @@ static void avatar_frame(Cpu *c) {
             weapon_fx_kill(c);
             forget_actor(a);
             bool ok = despawn_now(c, a, ACTOR_DELETE_REASON);
-            LOG("[coop] avatar despawn %llx -> %d\n", (unsigned long long)a, (int)ok);
+            avatar_puppets_release(c);
+        LOG("[coop] avatar despawn %llx -> %d\n", (unsigned long long)a, (int)ok);
             avatar.retry_ns = now + 1000000000ull;  // don't recreate in the same frame
         }
         return;
@@ -4442,6 +4460,7 @@ static void avatar_frame(Cpu *c) {
         weapon_fx_kill(c);
         forget_actor(a);
         bool ok = despawn_now(c, a, ACTOR_DELETE_REASON);
+        avatar_puppets_release(c);
         LOG("[coop] avatar despawn %llx for the partner's new look -> %d\n", (unsigned long long)a, (int)ok);
         avatar.retry_ns = now + 1000000000ull;
         return;

@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 20:11 · 队友传送离开残留抽搐躯体清理（AVPUPDROP，§81.5）
+- `avatar_frame` 删除 avatar 的四个分支（loading/dead、avatar gone、!show despawn、look 变化）新增 `avatar_puppets_release(c)`：同帧释放 armor/gear/held/quiver/nock/glidefx/pouch puppets，防后续清理帧提前返回或 `!local_in_world()` 只 forget 不 despawn 留下抖动的 NPC puppet。构建 exit 0，exe `7e7b12bc3d4ee8814c12829d1d80132fcf4a4baebb9350b89cc59922e2581fef`；18 模式 PASS、crate 0；**未实机**。
+
 ## 2026-12-21 19:55 · 传送时游泳状态保护 + 烹饪锅火焰保护（TPSWIMGUARD / COOKPOTGUARD，§81）
 - 用户反馈：游泳状态传送队友遁地卡游泳；烹饪时食材拿在手、站在锅前不能烹饪（疑新 bug）；火球仍看不到；手持物品问题未修。
 - `tpbuddy.inc`：`tp_local_anim_ok` 只允许 `revive_ground_anim`（站立/行走/战斗等）；游泳/攀爬/下落/滑翔时拒绝传送到队友（位置写入不重置 Swim* 动作，会被拉入地下并卡住）。

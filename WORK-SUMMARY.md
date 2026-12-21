@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 20:11 · 队友传送离开残留抽搐躯体清理（AVPUPDROP，最新）
+- 用户 19:56 截图：队友传送离开后原处留下残留抽搐躯体。`avatar_frame` 删除 avatar 的四个分支新增 `avatar_puppets_release(c)`，同帧释放 armor/gear/held/quiver/nock/glidefx/pouch puppets；原因假设为分散清理帧提前返回或 `!local_in_world()` 时 `pup_drop` 只 forget 不 despawn。exe `7e7b12bc3d4ee8814c12829d1d80132fcf4a4baebb9350b89cc59922e2581fef`；18 模式 PASS、crate 0；未实机。
+
 ## 2026-12-21 19:55 · 游泳传送保护 + 烹饪锅火焰保护（最新）
 - TPSWIMGUARD（§81.2）：`tp_local_anim_ok` 收窄为 `revive_ground_anim`；游泳/攀爬/下落/滑翔时传送队友被拒绝（地点写入不重置动作，会遁地卡游泳）。上岸后可传。未实机。
 - COOKPOTGUARD（§81.3）：`fire_match` 不把 hash=0 木柴火事件匹配到 `Item_CookSet*`；`fire_pending_frame` 忽略远端对烹饪锅的 out 事件（只记日志），不再熄灭本机锅；显式 map-hash 的 lit 仍可点亮。未实机。

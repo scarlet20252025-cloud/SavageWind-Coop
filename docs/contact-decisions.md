@@ -816,6 +816,12 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 目的：防止远端锅火/雨天/重载/烹饪序列的 out 状态把玩家正站在旁边准备烹饪的锅熄灭（玩家手持食材在锅前却无法烹饪的可能路径之一，尚未证实就是本次理由；锅火同步本身在 2026-11-19 已有，本次修补其匹配与 out 语义，不是新增降级）。
 - 未改：锅火焰点燃仍走同一化学点燃调用；未动烹饪菜单/事件代码。
 
+### 81.5 AVPUPDROP（20:11，队友传送离开后残留抽搐躯体）
+- 用户 19:56 截图：队友（player 0）传送离开后，原处留下由头发/护甲/弓等 puppet 组成的抽搐残躯。本机日志：`avatar hidden ... partner not in world (loading/menu)` → `avatar_inputs_reset` → `avatar despawn 72ec3a4f38 -> 1`。
+- 原因假设（代码事实）：avatar 本体 despawn 后，各子系统的 puppet 清理分散在后续帧（armor_frame/gear_frame/...），任一关键帧提前返回、或清理时 `pup_drop` 因 `!local_in_world()` 只 forget 不 despawn，都会留下仍生存的 NPC puppet；它们保留 dummy AI/布娃娃/布片，看起来抽搐。
+- 修改 `runtime/coop/avatar.inc`：新增 `avatar_puppets_release(c)`（`pup_need("")` 释放 armor_pup[3]/gear_pup[7]/held_pup[5]/quiver_pup/nock_pup/glidefx_pup/pouch[2]），在 `avatar_frame` 的 loading/dead 删除、`avatar gone`、`!show` despawn、look 变化 despawn 四个分支中调用，确保 avatar 本体删除同帧清掉全部 puppet。真正 stage load 时 `pup_drop` 仍只 forget（世界会删 actor）。
+- 构建 exit 0，exe `7e7b12bc3d4ee8814c12829d1d80132fcf4a4baebb9350b89cc59922e2581fef`（0.6.9.6 / 128）；18 模式全 PASS；crate 0；**未实机**。
+
 ### 81.4 验证与产物
 - 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`。
 - 18 网络模式（含 `multi-farhost`）全部 PASS；crate 0；已有 firewood/drops/net-budget 断言仍在。
