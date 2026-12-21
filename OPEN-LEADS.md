@@ -284,6 +284,14 @@
 - **其它已实现未实机项**：TPSWIMGUARD（游泳传送保护）、COOKPOTGUARD（烹饪锅不被远端 out 熄灭）、AVPUPDROP（队友传送后残躯 puppet 清理）、LYNELDORMANT（客人旧存档死亡标记不再杀房主活体人马）、ACQRETRY（guest grant 满队列重试）、STORYMATRIX（先校验长度再消费矩阵）、PLAYERROD、OBJBODYRELINK、MINIFLOORLOG（只读诊断）。
 - **纪律**：用户 22:51 明确批评“不可以这样主观推断修复”；此后物理/同步改动必须先拿到日志证据/失败复现，再改行为；不确证时只加只读诊断，并在仓库记录。
 
+## LEAD-30 · 上游 v0.7.0 合并 / Savage Wind 0.7.2-beta.1 要求 / HLE_REBOOT（2026-12-22 01:51）
+- **状态**：合并+离线验证完成（merge `feac30e`，docs `31a94cb`，§86）；**未安装、未实机**。
+- 上游 `1306fb2`（v0.7.0，0.7.2-beta.1 基座，#152 ENEMYEVENT、#154 可破坏物原生删除/滚石 calm、#155 RELOADGUARD Game Over/GSM、#156 Korok 去重）；8 文件 17 处冲突已解，fork 本地增强保留；新测试只加桩不改断言。
+- **HLE_REBOOT（LEAD-16 崩溃根因修复，待实机）**：4 次 `FATAL no function at … lr=7001096d10`（垃圾值 "fres"/"Root"）均在 menu 退出 co-op→reboot 后；hle_alloc 堆重置而静态 HLE 缓存未清 → 旧地址被新 boot bmod 节点占用 → 旧缓存写入覆盖节点 vptr；`coop_reset` 现清零这些缓存及全部跨帧静态 HLE 缓存（avl/rip/wfx/chemfx/boltfx/champ/stasisfx/magbeam/fik/hitsnd/stalpart/tp_warp/door_*/gf_buf/ew_mem/wade_hs/wade_sh/road_talk_mem）。
+- **游戏/模组**：本机 Savage Wind 仍 **0.7.1-beta.1**（swgame.dll.id=82b4531e…；updater.log 00:19 推迟更新）；0.7.0 Co-op 要求 **0.7.2-beta.1**（gamelib 2d9ceb7fd82e381e），本机无 0.7.2 文件；Linkle 308 文件全为 12-10，无新版（overlay 22:54 重建来自 OVERLAY_VERSION）。**未安装 0.7.0 到 0.7.1 目录**；先把 Savage Wind 升到 0.7.2-beta.1 并启动一次重建 swgame.dll，再安装。
+- exe `93282e5af1df289b096abd0335b2d1333bb4c8e4a62668aa8cce5770f691e5bf`（0.7.0/128）；18 模式 `NET_ALL_OK=1`、crate 0、13 独立测试 PASS。
+- **未解决崩溃**：12-21 23:39 地图传送加载期 `access violation: read at 0x8`（swgame.dll+a576dbc，CameraEv 线索；保全 crash-20261221-2339）。
+
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`
