@@ -931,6 +931,14 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **回归**：`tests/test_coop_share_idempotency.c` 新增 `test_a9_world_pend_origin_isolation`：A/B 同 flag → 2 条目且 `pending_by_origin[A]` 仍指 A 条目、`world_pend_cur`（origin A）正确；同 origin 刷新不新增条目。`PASS test_a9_world_pend_origin_isolation`；其余测试全 PASS。
 - **验证**：构建 exit 0，exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`（0.7.0/128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机；未安装（游戏仍 0.7.1-beta.1，需先升 0.7.2-beta.1）。
 
+## 89 主机 SmallKey 在部分 grant 被拒时仍发送（SMALLKEY2）+ 游戏已升级到 0.7.2-beta.1（2026-12-22 02:46）
+
+- **缺陷（AUDIT-SYNC2 #2）**：`gate.inc acq_send` 原来 `if (acq.keys > 0 && ok)`。host 的 `coop_net_send_grant` 只在**所有** link 都排入时才返回 true；只要一个 guest 的 grant backlog(512) 满，全局 `ok=false`，SmallKey 的 `EV_ITEM` 对**所有** guest 都不发；而 `recon_repair` 的 journal 只有 `acq.items`，不含小钥匙 → 小钥匙丢失（神庙/神兽 KeyLockedShutter 打不开）。guest 侧已有 ACQRETRY 会在成功重试后补发 keys，无需改。
+- **修复**：`bool keys_ok = true; if (acq.keys > 0 && (ok || coop_net_is_host())) { ... keys_ok = coop_net_send_event(EV_ITEM,&k,...); }`；日志失败后缀改为 `ok && keys_ok`。host 在部分 link 拒绝 grant 时仍广播小钥匙给能接收的 link（guest 失败仍只靠 ACQRETRY 成功后发一次，不重复）。Note: host 的 `coop_net_send_event` 对每个可接收 link 推入 EVENT_QUEUE，返回任一成功；对 backlog 满的那个 link 仍可能收不到，但不再拖累其他正常 guest，且比原来“全部不发”严格改善。
+- **回归**：`test_coop_share_idempotency.c` 新增 `test_a10_smallkey_sent_by_host_despite_refused_grant`（host + send_grant 全失败、keys=3 → EV_ITEM SmallKey x3 仍发出、host 不走 acq_retry）；A8 仍验证 guest 失败时 0 事件、重试成功后才发 key。PASS。
+- **游戏已升级**：用户 02:22–02:23 完成 Savage Wind **0.7.2-beta.1**（`sw-manifest.txt` version 0.7.2-beta.1，`SW Update.log`: installed 0.7.2-beta.1 over 0.7.1-beta.1，02:23）；`extracted/swgame.dll` 02:35 重建，`swgame.dll.id` = `2d9ceb7fd82e381e`（与 Co-op 0.7.0 期望一致）。运行中仅有根目录 0.7.2 游戏进程 PID 34500（02:23 启动，非 Co-op 进程），Co-op 进程不在运行；可安全把 0.7.0 包安装到 Co-op 目录。
+- **验证**：构建 exit 0，exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`（0.7.0/protocol 128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

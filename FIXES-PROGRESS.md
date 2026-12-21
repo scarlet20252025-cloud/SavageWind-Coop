@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 02:46 · 主机 SmallKey 部分 grant 被拒仍发送（SMALLKEY2，§89）；游戏已升级 0.7.2-beta.1
+- host 的 acq_send 在部分 link grant 被拒时仍广播 SmallKey 给可接收 link（原来全局 ok 使所有 guest 都丢钥匙）；guest 仍走 ACQRETRY。新增 test_a10 PASS；18 模式+crate+13 独立测试 PASS；exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`；游戏已升级到 0.7.2-beta.1（swgame.dll.id 2d9ceb7fd82e381e，02:35 重建），可安装 0.7.0。
+
 ## 2026-12-22 02:18 · world_pend 多 sender 同 flag 丢物品修复（WORLDPEND_ORIGIN，§88）
 - `world_pend_add_ex` 按 origin 隔离：B 的同 flag 不再覆盖/解绑 A 的 pending 条目与 EV_ITEM 流（原会丢 A 的物品）。新增回归 test_a9 PASS；18 模式+crate+13 独立测试 PASS；exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`；未实机。
 

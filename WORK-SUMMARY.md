@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 02:46 · SMALLKEY2 + 游戏升级到 0.7.2-beta.1（最新）
+- 修复 host 在部分链路 grant backlog 满时 SmallKey 全局不发（audit-sync2 #2）：host 仍广播 key，guest 失败仍由 ACQRETRY 成功后补发；新增 test_a10 PASS；18 模式+crate+13 独立测试 PASS；exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`。
+- 游戏升级完成：sw-manifest 0.7.2-beta.1、SW Update.log 02:23 installed、extracted/swgame.dll 02:35 重建、swgame.dll.id=2d9ceb7fd82e381e；Co-op 未在运行（仅根目录 0.7.2 游戏 PID 34500），下一步安装 Co-op 0.7.0 到 Co-op 目录。
+
 ## 2026-12-22 02:18 · WORLDPEND_ORIGIN（最新）
 - 修复 world_pend 去重不含 origin 导致 3–4 人同 flag 时后一 sender 覆盖前一 sender 条目、其物品丢失（§88）；新增 a9 回归 PASS；18 模式+crate+13 独立测试 PASS；exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`；未实机、未安装（游戏仍 0.7.1）。
 

@@ -220,13 +220,16 @@ static void acq_send(void) {
         snprintf(list + strlen(list), sizeof list - strlen(list), " %s x%d", acq.items[i].name, acq.items[i].count);
     if (acq.rupees > 0)  // (FOUNDRUPEES) the wallet chunks already ride in the grant above (coop_grant_wallet)
         snprintf(list + strlen(list), sizeof list - strlen(list), " rupees x%d", (int)acq.rupees);
-    if (acq.keys > 0 && ok) {  // (SMALLKEY)
+    bool keys_ok = true;
+    if (acq.keys > 0 && (ok || coop_net_is_host())) {  // (SMALLKEY2) a host whose grant was refused for ONE link still
+        // sends the keys to the reachable links (the broadcast reaches every link that can take an event; a guest keeps
+        // its keys in acq_retry and sends them only when its own grant succeeds, so they are never sent twice).
         EvItem k = {acq.keys > 9 ? 9 : acq.keys, FOUND_KEY_NAME};
-        ok = coop_net_send_event(EV_ITEM, &k, sizeof k);
+        keys_ok = coop_net_send_event(EV_ITEM, &k, sizeof k);
         snprintf(list + strlen(list), sizeof list - strlen(list), " small keys x%d", (int)acq.keys);
     }
     LOG("[coop] share: %s at %.1f %.1f %.1f, items:%s%s\n", acq.w.flag, acq.w.pos[0], acq.w.pos[1], acq.w.pos[2],
-        list[0] ? list : " none", ok ? "" : " (no peer or at least one recipient saturated)");
+        list[0] ? list : " none", ok && keys_ok ? "" : " (no peer or at least one recipient saturated)");
     korok_found(acq.w.flag, acq.w.hashid, acq.w.pos);
 }
 

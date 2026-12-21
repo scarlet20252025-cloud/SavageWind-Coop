@@ -270,7 +270,8 @@ static uint32_t local_area(char *out, size_t cap) {
 }
 
 bool coop_net_on(void) { return true; }
-bool coop_net_is_host(void) { return false; }
+static bool fake_is_host;  // (SMALLKEY2) test can simulate the host side
+bool coop_net_is_host(void) { return fake_is_host; }
 void coop_net_set_hour(float h) { (void)h; }
 bool coop_net_remote_hour(float *h, double *age) { (void)h, (void)age; return false; }
 int coop_net_partner_id(void) { return 0; }
@@ -978,6 +979,38 @@ static void test_a9_world_pend_origin_isolation(void) {
     printf("PASS test_a9_world_pend_origin_isolation\n");
 }
 
+static void test_a10_smallkey_sent_by_host_despite_refused_grant(void) {
+    Cpu c = {0};
+    (void)c;
+    memset(&acq, 0, sizeof acq);
+    acq.open = true;
+    acq.w.hashid = 4343;
+    snprintf(acq.w.flag, sizeof acq.w.flag, "Key_Test_Flag");
+    acq.n = 1;
+    snprintf(acq.items[0].name, sizeof acq.items[0].name, "Obj_Test");
+    acq.items[0].count = 1;
+    acq.keys = 3;
+    acq_retry_n = 0;
+    sent_ev_n = 0;
+    fake_now_ns = 1000000000000ull;
+    fake_grant_fail = 1;
+    fake_is_host = 1;
+    acq_send();
+    fake_is_host = 0;
+    fake_grant_fail = 0;
+    // (SMALLKEY2) the host's partial grant refusal must not swallow the small keys for the reachable links
+    int key = 0;
+    for (int i = 0; i < sent_ev_n; i++) {
+        if (sent_ev[i].type != COOP_EV_ITEM || sent_ev[i].len != (int)sizeof(EvItem)) continue;
+        EvItem it;
+        memcpy(&it, sent_ev[i].data, sizeof it);
+        if (!strcmp(it.name, FOUND_KEY_NAME)) key += it.count;
+    }
+    assert(key == 3);
+    assert(acq_retry_n == 0);  // the host side does not use the guest retry
+    printf("PASS test_a10_smallkey_sent_by_host_despite_refused_grant\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
@@ -988,6 +1021,7 @@ int main(void) {
     test_a7_save_busy_defers_gate_writes();
     test_a8_acq_retry_after_grant_failure();
     test_a9_world_pend_origin_isolation();
+    test_a10_smallkey_sent_by_host_despite_refused_grant();
     printf("PASS all share idempotency tests\n");
     return 0;
 }
