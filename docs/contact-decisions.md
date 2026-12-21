@@ -888,6 +888,25 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 解释尚未区分：(a) 抓取时对象尚未被同步表收录，随后被普通移动认领覆盖；(b) `mgr+0x318` 指针类型与表内 `actor/rb/body` 都不相等。倾向 (b) 但**未下结论**；不改行为，先读代码确认指针语义/必要时做只读指针比对。
 - 力之试炼 Guardian Mini 卡地底：用户补充为“机器人坐电梯上来时因物理同步有概率被卡住抽搐、可能卡底下，退出神龛重进恢复”。MINIFLOOR 推断补丁（80b754c）已回退（f7de58f/2fc0c89）；仅保留只读 `minipos` 诊断（20054b5）与最新 exe `303f2655…`。归档见 OPEN-LEADS LEAD-26/27/28/29。全部未实机，不宣称修复。
 
+## 86 合入上游 v0.7.0（1306fb2）+ 跨重启 HLE 指针重置（HLE_REBOOT，2026-12-22 01:51）
+
+### 86.1 上游 v0.7.0 范围
+- 上游 `d78be19..1306fb2`，tag v0.7.0，应用版本 **0.7.0 / protocol 128**，要求 **Savage Wind 0.7.2-beta.1**（gamelib **2d9ceb7fd82e381e** / compat d1e240a454f570cd；0.7.0 不启动于 0.7.1，0.6.9.x 不启动于 0.7.2；不需重提 swgame.dll，0.7.2 首启会在玩家 PC 重建并做逐文件 CRC 校验）；366 文件 +60870/-5225。
+- 4 个 coop PR：**#152 ENEMYEVENT**（局部事件/真暂停释放 ENEMY_SKIP_AI、忙的 owner 让出所有权，`COOP_ENEMY_BUSY`/`yield_busy`/`guest_busy`/`busy_take`）；**#154**（可破坏物原生删除 brk_despawn/fb_quiet + 神龛滚石/石球 hazard 快速清场 `OBJ_HAZARD_SETTLE_NS`/`OBJ_FRESH_CLAIM_S`、`obj_is_socket_ball`、ro_move_ns）；**#155 RELOADGUARD**（Game Over `Demo006_0` / GSM state5 且 scene!=0 时 arm，防 revive 误触）；**#156**（预收集 Korok 不重复演/不重复给种子）；merge 提交补 STALRESET 中继与 enemy_elem。
+- 上游 0.7.2 基座修复 SWMMPlus RSTB/模组加载崩溃（`rstb_pack_floor`）、mod manager 启动崩溃等；新增 4 个单测 enemyevent/korok_dedup/objects/reload。
+- 冲突 8 文件 17 处：`runtime/coop/objects.inc` 6、`enemies.inc` 4、`coop_net.c` 2、`build_coop.sh`/`enemies_frame.inc`/`gate.inc`/`reload.inc`/`i18n/tr.inc` 各 1。解决原则：保留上游新机制，同时保留 fork 本地增强——ENEMY4P/ENEMYPICK/owner_vote、LYNELSTABLE/LYNELHOLD/HANDFAIL、GANDAMAGE、GUARDIANPICK opt-in、beam_guardian_busy、DEADSAVE；OBJBODYRELINK、PHYS4P、REJOINRECON、MAGPROX/MAGHOLD2、STASISCLAIM/theirs_strong、VAHWATER2 PulleyLift、HELD2；NETSAVE2 send_light、pack_local/pack_relayed cap/ENEMYRESERVE/FARSHARE/merge_damage；测试中为 fork 辅助函数补桩（`test_coop_enemy_event.c` 增加 dist3/beam_guardian_busy/gdt_set_bool/coop_net_enemy_* 桩、fixture 补 unit/unit_id；`test_coop_objects.c` 引入 sync_policy.h 并补 coop_net_my_id/coop_net_object_sample/impact_at 桩）。断言未改。
+- 语义修正：`reload_guard_frame` 的 `return;` 改 `return false;`；`enemies_frame` 调用 `enemy_owner(c,e,now,local_busy)` 并对 owner 变化保留 `strike_end`/`motion.stamp` 清理；`build_coop.sh` 保留动态读取 `COOP_VERSION`，EXPECTED_GAMELIB_ID 随上游更新为 2d9ceb7f…；objects `fb_forget(hash)`：通过 `brk_frame` 自然删除后同步清 far-break watch 项（避免同帧 farbrk 先跑导致多留一帧）。
+- 本地实测状态核对（game-mod-update 扫描）：本机 Savage Wind 仍是 **0.7.1-beta.1**（`sw-manifest.txt`、extracted/swgame.dll 12-10、swgame.dll.id 82b4531e…）；`Co-op\local\updater.log` 00:19 显示 `user postponed update to v0.7.0`；Linkle 模组 308 文件（397 MB）全部 12-10、与 12-15 备份 md5 相同，**没有新模组版本**；overlay 是 12-21 22:54 由我们的 OVERLAY_VERSION 触发重建，非模组更新。**因此 Co-op 0.7.0 已构建但未安装到 0.7.1 游戏目录**（安装后会因 gamelib.id 不匹配无法启动）；须用户先用 Savage Wind Configuration/SW Update 升到 **0.7.2-beta.1** 并正常启动一次生成新的 `extracted/swgame.dll`（核对 id=2d9ceb7f…），再安装本包。
+
+### 86.2 崩溃修复：跨重启 HLE 指针重置（HLE_REBOOT）
+- 取证（4 次 `FATAL: no function at … (lr=7001096d10)`，12-18 23:57、12-21 22:49、12-22 00:18、00:40；垃圾值 f800000070010965 / 1bc320073657266（低4字节 "fres"）/ 746f6f52（"Root"））：崩溃点 lr=`FUN_7101096ce8`+0x28（aim.inc:157 每帧遍历 avatar actor+0x4d8 的 bone-modifier 节点虚函数），x0 节点位于 HLE 堆；x8 从节点 vptr 读出 → 节点首 8 字节被模型/骨名数据覆盖。四次崩溃前都有 `menu: leaving co-op, the game starts again` → `[reboot]`；hle_alloc 为只增 bump，RT_ON_RESET 时 hle_next 回到 HLE_HEAP，但 `coop_reset()` 没有清零 `hair_tex_mem`、`ears.mem`、`wbind.mem` 以及（非 RESETCLEAN 时）`dye_load_mem/dye_str_mem` 等静态 HLE 缓存：`if (!ptr) hle_alloc()` 不再分配，旧 boot 地址被新 boot 的 bmod 节点等复用；`hair_tex_bind`（avatar.inc:3031）向 hair_tex_mem 写 archive ctor/tpath（"fres"）或 `ears`/`dye` 写旧地址，正好覆盖节点 vptr。符合 AGENTS "Reset per-boot state with RT_ON_RESET; do not retain guest pointers across reboots"。
+- 修复（commands.inc `RT_ON_RESET(coop_reset)` 等）：无条件清零 `hair_tex_mem=0; ears.mem=0 (+acc/actor/id/shown); wbinds[] 全清 + wb_slot=0; dye_str_mem=dye_load_mem=0;`；并审计全部 hle_alloc 缓存，清零其余跨 reboot 悬挂的静态缓存：`avl`（含 sw_was_anim=-1）、`rip`、`wfx`、`chemfx`、`boltfx`、`champ`、`stasisfx`、`magbeam`、`fik`（avatarfx.inc/roadnpc.inc 中把局部 static 的 `wade_hs/wade_sh/road_talk_mem/dye_args_mem` 提升为文件级以便 reset）。局部临时或已有专属 reset 的指针未动。**证据强度：强（机制与全部崩溃前事件链、垃圾内容吻合），但未实机验证崩溃消失**；若仍崩，下一步按 crash-forensics 建议给 hle_alloc 记录分配区间并比较 x0 与 hair_tex_mem 重叠。
+
+### 86.3 验证
+- 完整构建 exit 0（0.7.0 / protocol 128）；exe SHA-256 `93282e5af1df289b096abd0335b2d1333bb4c8e4a62668aa8cce5770f691e5bf`；日志 build-20261222-v070a/v070b.log。
+- 18 网络模式（含 multi-farhost）`NET_ALL_OK=1`；crate 0；**13 个独立测试全部 PASS**：beast、downed、downed_die、enemy_event、guardian、korok_dedup、multi、objects、orbcatch、reload、share_idempotency、shrine_korok、yiga_reload。
+- 未实机；未安装（原因见 86.1）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

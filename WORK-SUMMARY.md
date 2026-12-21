@@ -1,5 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 01:51 · 合入上游 v0.7.0 + HLE_REBOOT（最新）
+- 上游 v0.7.0（`1306fb2`，v0.7.2-beta.1 基座，#152 ENEMYEVENT/#154 可破坏物与滚石/#155 RELOADGUARD/#156 Korok）：8 文件 17 处冲突已解，保留 fork 本地修复；13 个独立测试全 PASS（含新增 enemy_event/korok_dedup/objects/reload，fork 适配只加桩不改断言）。
+- HLE_REBOOT：定位并修复伙伴 avatar 护甲 puppet 反复 `FATAL no function at … lr=7001096d10`（"fres"/"Root"）：菜单退出 co-op→reboot 后 hle_alloc 堆复用，但 `hair_tex_mem/ears.mem/wbind.mem/dye_*` 等静态 HLE 缓存未在 coop_reset 清零，旧指针写入覆盖新 bmod 节点 vptr；现已清零全部跨 boot 静态 HLE 缓存。未实机。
+- exe `93282e5af1df289b096abd0335b2d1333bb4c8e4a62668aa8cce5770f691e5bf`（0.7.0/protocol 128）；build exit 0、18 网络模式+crate PASS。
+- 本机游戏仍是 **0.7.1-beta.1**（updater.log 00:19 用户推迟更新 Co-op 0.7.0）；游戏 0.7.2-beta.1 未落盘；Linkle 模组 308 文件全部 12-10、无新版；overlay 22:54 重建是 OVERLAY_VERSION 变化。0.7.0 需 0.7.2-beta.1（gamelib 2d9ceb7f…），未装到 0.7.1 目录。
+
 ## 2026-12-21 23:21 · 未解决难题统计（最新）
 - 当前 exe `303f2655dbffffff3e0e0d689aa6b738332decc427a5d349e247bf482d30671e`（0.6.9.6/128）。
 - 归档到 OPEN-LEADS：LEAD-26 磁力持有从未匹配（6 次抓取全“not in shared table”，0 次 held by our Magnesis）；LEAD-27 力之试炼 Guardian Mini 坐电梯上来时物理同步卡住抽搐/卡地底（猜测补丁已回退，只留 minipos 只读诊断；需双端日志再修）；LEAD-28 神龛石球反复 claim 1（OBJBODYRELINK 待实机确认）；LEAD-24 手持材料残留未解；LEAD-23 火球 PLAYERROD 已实现未实机。详见 docs/contact-decisions.md §85 与 HANDOVER 顶部。

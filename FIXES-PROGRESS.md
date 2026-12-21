@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 01:51 · 合入上游 v0.7.0（0.7.2-beta.1 基座）+ HLE_REBOOT 崩溃修复（§86）
+- 上游 `1306fb2`（tag v0.7.0）：#152 ENEMYEVENT、#154 可破坏物原生删除/滚石 calm、#155 RELOADGUARD Game Over/GSM、#156 Korok 去重、STALRESET 中继；要求 Savage Wind 0.7.2-beta.1（gamelib 2d9ceb7fd82e381e），应用 0.7.0/protocol 128；8 文件 17 处冲突已解，保留 fork 本地增强（ENEMY4P/AGGRO、LYNELSTABLE/HOLD/HANDFAIL、GANDAMAGE、GUARDIANPICK opt-in、DEADSAVE、OBJBODYRELINK、MAG*/STASISCLAIM、NETSAVE2/FARSHARE 等）；测试适配补桩不改断言。
+- **HLE_REBOOT**（崩溃根因修复，待实机验证）：4 次 `no function at … lr=7001096d10` 崩溃均发生于 menu 退出 co-op → reboot 后；崩溃点 aim.inc:157 遍历 bmod 节点虚函数，节点 vptr 被 "fres"/"Root" 等模型数据覆盖。原因：hle_alloc bump 在 RT_ON_RESET 重置，但 `hair_tex_mem`/`ears.mem`/`wbind.mem`/`dye_*` 等静态缓存指针未清，旧 boot 地址被新 boot 复用 → 旧缓存写入覆盖节点。`coop_reset` 现清零全部跨帧静态 HLE 缓存（含 avl/rip/wfx/chemfx/boltfx/champ/stasisfx/magbeam/fik/hitsnd/stalpart/tp_warp/door_*/gf_buf/ew_mem/wade_hs/wade_sh/road_talk_mem 等）。
+- 构建 exit 0，exe `93282e5af1df289b096abd0335b2d1333bb4c8e4a62668aa8cce5770f691e5bf`（0.7.0/128）；18 模式+crate+13 独立测试 PASS；**本机游戏仍是 0.7.1-beta.1（00:19 用户推迟更新），Linkle 模组未更新（全为 12-10 文件）——Co-op 0.7.0 未安装，须先把 Savage Wind 升到 0.7.2-beta.1 并启动一次重建 swgame.dll 后再装**。
+
 ## 2026-12-21 23:21 · 未解决难题归档（OPEN-LEADS LEAD-26–29，§85）
 - 磁力：上一局日志 6/6 抓取 `shared object: not in the shared table`、`held by our Magnesis` 0 次 ⇒ 持有归属/发送优先级逻辑从未触发；未改行为，待确认 +0x318 指针语义（LEAD-26）。
 - 力之试炼 Guardian Mini 卡地底/抽搐：用户说明为电梯上来时物理同步卡住；MINIFLOOR 猜测已回退（f7de58f/2fc0c89），仅保留只读 `minipos` 诊断（20054b5）；当前 exe `303f2655…`；未实机（LEAD-27）。
