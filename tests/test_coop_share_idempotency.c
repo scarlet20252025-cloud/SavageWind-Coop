@@ -1011,6 +1011,21 @@ static void test_a10_smallkey_sent_by_host_despite_refused_grant(void) {
     printf("PASS test_a10_smallkey_sent_by_host_despite_refused_grant\n");
 }
 
+static void test_a11_room_reset_clears_pending_acq_and_baselines(void) {
+    memset(&acq, 0, sizeof acq);
+    acq.open = true;
+    snprintf(acq.w.flag, sizeof acq.w.flag, "OldRoom_Flag");
+    acq.n = 1;
+    snprintf(acq.items[0].name, sizeof acq.items[0].name, "Obj_OldRoom");
+    acq.items[0].count = 2;
+    acq.keys = 1;
+    flag_n = 7; pouch_prev_n = 5; rupee_prev = 100; rupee_buf_ns = 123; keys_prev = 2;
+    progress_room_reset();
+    assert(!acq.open && acq.n == 0 && acq.keys == 0 && acq.w.flag[0] == 0);
+    assert(flag_n == 0 && pouch_prev_n == -1 && rupee_prev == -1 && rupee_buf_ns == 0 && keys_prev == -1);
+    printf("PASS test_a11_room_reset_clears_pending_acq_and_baselines\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
@@ -1022,6 +1037,7 @@ int main(void) {
     test_a8_acq_retry_after_grant_failure();
     test_a9_world_pend_origin_isolation();
     test_a10_smallkey_sent_by_host_despite_refused_grant();
+    test_a11_room_reset_clears_pending_acq_and_baselines();
     printf("PASS all share idempotency tests\n");
     return 0;
 }

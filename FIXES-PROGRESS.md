@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 02:51 · ROOMACQ：换房清 acq 与基线（§90）
+- progress_room_reset 现在清空待发送 acq 及 flag/pouch/rupee/key 基线；防旧房间的延迟进展被发到新房间。新增 test_a11 PASS；18 模式+crate+13 独立测试 PASS；exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`；未实机。
+
 ## 2026-12-22 02:46 · 主机 SmallKey 部分 grant 被拒仍发送（SMALLKEY2，§89）；游戏已升级 0.7.2-beta.1
 - host 的 acq_send 在部分 link grant 被拒时仍广播 SmallKey 给可接收 link（原来全局 ok 使所有 guest 都丢钥匙）；guest 仍走 ACQRETRY。新增 test_a10 PASS；18 模式+crate+13 独立测试 PASS；exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`；游戏已升级到 0.7.2-beta.1（swgame.dll.id 2d9ceb7fd82e381e，02:35 重建），可安装 0.7.0。
 

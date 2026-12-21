@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 02:51 · ROOMACQ（最新）
+- 修复 progress_room_reset 未清 acq 与基线（audit-sync2 #4）：换会话/换房后旧房间 pending acq 可能被补满并发入新房间；现已清零并在下一帧重建基线。新增 test_a11 PASS；18 模式+crate+13 独立测试 PASS；exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`；未实机。
+
 ## 2026-12-22 02:46 · SMALLKEY2 + 游戏升级到 0.7.2-beta.1（最新）
 - 修复 host 在部分链路 grant backlog 满时 SmallKey 全局不发（audit-sync2 #2）：host 仍广播 key，guest 失败仍由 ACQRETRY 成功后补发；新增 test_a10 PASS；18 模式+crate+13 独立测试 PASS；exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`。
 - 游戏升级完成：sw-manifest 0.7.2-beta.1、SW Update.log 02:23 installed、extracted/swgame.dll 02:35 重建、swgame.dll.id=2d9ceb7fd82e381e；Co-op 未在运行（仅根目录 0.7.2 游戏 PID 34500），下一步安装 Co-op 0.7.0 到 Co-op 目录。

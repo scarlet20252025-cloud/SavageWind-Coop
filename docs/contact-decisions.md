@@ -939,6 +939,13 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **游戏已升级**：用户 02:22–02:23 完成 Savage Wind **0.7.2-beta.1**（`sw-manifest.txt` version 0.7.2-beta.1，`SW Update.log`: installed 0.7.2-beta.1 over 0.7.1-beta.1，02:23）；`extracted/swgame.dll` 02:35 重建，`swgame.dll.id` = `2d9ceb7fd82e381e`（与 Co-op 0.7.0 期望一致）。运行中仅有根目录 0.7.2 游戏进程 PID 34500（02:23 启动，非 Co-op 进程），Co-op 进程不在运行；可安全把 0.7.0 包安装到 Co-op 目录。
 - **验证**：构建 exit 0，exe `611e1987a1066af597311b77be4b7171597e6549cd55b716b1253d2a0487f43a`（0.7.0/protocol 128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机。
 
+## 90 换房/换会话时清掉旧房间的待发送 acq 与基线（ROOMACQ，2026-12-22 02:51）
+
+- **缺陷（AUDIT-SYNC2 #4，代码事实）**：`gate.inc progress_room_reset()` 在 session 变化时清了许多状态，但未清 `acq`（最多几秒内由 pouch/wallet 增量产生的待发送 flag/items/keys/rupees）及 `flag_n/pouch_prev_n/rupee_prev/rupee_buf_ns/keys_prev` 基线；若重连/换房后 `placed && here == area_was`，`world_frame` 不会调 `world_reset()`，旧 `acq` 可能被后续帧补满并在新房间被 `acq_send()` 发出去（带旧 area）。这是条件性路径，之前未在实机日志中抓到，但清理是明确的正确性要求。
+- **修复**：`progress_room_reset()` 加 `memset(&acq,0,sizeof acq); flag_n = 0, pouch_prev_n = -1, rupee_prev = -1, rupee_buf_ns = 0, keys_prev = -1;`（与 `world_reset()` 语义一致，下一帧重新建基线，不把旧值当新获得）。
+- **回归**：`tests/test_coop_share_idempotency.c` 新增 `test_a11_room_reset_clears_pending_acq_and_baselines`（待发 acq 与各基线经 progress_room_reset 全清）；PASS。注：`stand_pending` 是 `wallet_frame` 内 static，未纳入本轮清理（仍残留小边界）。
+- **验证**：构建 exit 0，exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`（0.7.0/128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -2041,6 +2041,11 @@ static void progress_room_reset(void) {
     memset(flight_in,0,sizeof flight_in);
     for (int i=0; i<enemy_count; ++i) enemies[i].strike = (StrikeTrack){0};
     acq_retry_n = 0;  // (ACQRETRY) grants of the old room must not be sent into the new one
+    // (ROOMACQ, 2026-12-22) A pending acquisition in `acq` (from a pouch/wallet delta seen up to a few seconds before the
+    // room changed) and the flag/pouch/wallet/key baselines belong to the old room: drop them so the first world frame of
+    // the new room re-baselines instead of flushing old flags/items/rupees into it.
+    memset(&acq, 0, sizeof acq);
+    flag_n = 0, pouch_prev_n = -1, rupee_prev = -1, rupee_buf_ns = 0, keys_prev = -1;
     reward_reset();
     orbcatch_reset();  // (ORBCATCH) no pending orb catch-up from another room/save may leak into the next
     session_beast_loc = 0;  // (#114) the map-marker restore bits belong to this room's session only
