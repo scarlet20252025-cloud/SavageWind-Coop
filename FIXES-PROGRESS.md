@@ -1,5 +1,9 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 21:27 · 玩家法杖火球/冰/雷弹队友端同步（PLAYERROD，§82）
+- 用户反复反馈陨石杖火球队友看不到；原因是玩家法杖弹丸为无模型 Bullet，旧代码完全没有发现/发送/显示。
+- 实现：`shots.inc` 每2帧扫描并跟踪本地 `FireRodLv*/IceRodLv*/ThunderRodLv*` actor（rod_shots[8]），估算速度，`rod_views` 复用 `CoopShotView` 三个槽位；`coop_net.h` 增加 `COOP_SHOTV_FIREBALL/ICEBALL/THUNDERBALL`；`build_overlay.py` 新增 `Dm_CoopW_FireBall`（Wizzrobe 冰球模型 + Wizzrobe_WeatherFireBall 效果集）、`Dm_CoopW_IceBall`（+Lizalfos_IceBall）、`Dm_CoopW_ThunderBall`（DgnObj_ElectricBallGenerator_B 模型 + ElectricBall），`OVERLAY_VERSION` → `2026-12-21-rodview`（启动重建一次 overlay）；接收端走现有 shots_view 直线插值 puppet，无伤害/AI。`SAVAGEWIND_COOP_RODVIEW=0` 可关。
+- 验证：完整构建 exit 0，exe `794bb95399a82b2660fa048802eac901dd178b3062803b39d6416c1128843ea2`（0.6.9.6/128）；18 网络模式全 PASS（contact 新增新 kind 校验）；crate 0；临时 overlay 构建 exit 0 且三个 puppet 含模型/elink。**未实机**（外观/效果/三槽冲突待验）。
 ## 2026-12-21 20:27 · 客人 grant 满队列重试 + story 矩阵校验顺序（ACQRETRY / STORYMATRIX，§81.7）
 - ACQRETRY：audit-sync2 确认 guest 的 `coop_net_send_grant` 失败后奖励永久丢失 → 新增 `acq_retry[4]` 快照与 `acq_retry_frame()`（500ms 重试，含 wallet 碎片与 small keys），`world_frame` 调用、`progress_room_reset` 清空；已收到 link 依接收端幂等跳过。
 - STORYMATRIX：`story_ev` 先校验 `sizeof(EvStory)` 再 `story_take_matrix`，畸形包不再清掉该 origin 相机矩阵。

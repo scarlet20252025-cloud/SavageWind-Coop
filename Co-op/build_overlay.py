@@ -62,7 +62,7 @@ GAME = r'C:\Savage Wind\extracted\romfs'
 # (2026-11-21) x2 still crashed the same way 3 times in the 11-20 evening play (avatar/armor/horse puppet created right
 # after a shrine load: AS node allocation from the actor's heap returned null): x3, and the horse puppets get it too.
 HEAP_SCALE = float(os.environ.get('COOP_HEAP_SCALE', '3'))
-OVERLAY_VERSION = '2026-12-21-lookrstb'  # written to coop_overlay_version.txt; play_coop.ps1 expects the same text
+OVERLAY_VERSION = '2026-12-21-rodview'  # written to coop_overlay_version.txt; play_coop.ps1 expects the same text
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'local', 'overlay')
 
 
@@ -4241,9 +4241,22 @@ def main():
         ('Dm_CoopW_OctRockSnow', ('Enemy_Octarock', 'Octarock_RockSnow')),
         ('Dm_CoopW_RockWeapon', ('Obj_Rock_Weapon', 'Rock_Weapon')),
         ('Dm_CoopW_GiantRock', ('Enemy_Giant', 'Enemy_Giant_Stone')),
+        # (PLAYERROD, 2026-12-21) the partner's Fire/Ice/Thunder Rod shots: these bullet actors have no model of their
+        # own (only an effect set), so the other game shows a physics-free puppet with a real ball model plus the real
+        # effect set (the same shot-view slots as the enemy rocks, protocol 52 layout unchanged).
+        ('Dm_CoopW_FireBall', ('Enemy_Wizzrobe', 'Wizzrobe_IceBall')),
+        ('Dm_CoopW_IceBall', ('Enemy_Wizzrobe', 'Wizzrobe_IceBall')),
+        ('Dm_CoopW_ThunderBall', ('DgnObj_ElectricBallGenerator_B', 'DgnObj_ElectricBallGenerator_B_01')),
     ]
     for p_name, p_model in carried_props:
         variants.append((p_name, p_model, False, 'model', 'NPC', p_name.replace('Dm_', '')))
+    # (PLAYERROD, 2026-12-21) real effect sets for the rod-ball puppets (Effect/<name>.sesetlist from the romfs):
+    # the fireball uses the Wizzrobe weather fireball effect (its own fiery model is a multi-file archive we do not
+    # carry; the ice-ball orb with fire particles reads as a burning ball), the ice ball Lizalfos_IceBall, the thunder
+    # ball the ElectricBall effect.
+    PUPPET_ELINK['Dm_CoopW_FireBall'] = 'Wizzrobe_WeatherFireBall'
+    PUPPET_ELINK['Dm_CoopW_IceBall'] = 'Lizalfos_IceBall'
+    PUPPET_ELINK['Dm_CoopW_ThunderBall'] = 'ElectricBall'
     info = oead.byml.from_binary(oead.yaz0.decompress(open(game_file('Actor', 'ActorInfo.product.sbyml'), 'rb').read()))
     rows = [(int(h), a) for h, a in zip(info['Hashes'], info['Actors'])]
     byname = {a['name']: a for _, a in rows}
@@ -4482,9 +4495,11 @@ def main():
             if wr is not None and 'slink' in wr:
                 e['slink'] = wr['slink']
         if name in PUPPET_ELINK:  # (2026-11-16) and its effect set (ActorInfo elink)
-            wr = byname.get('Weapon_' + name[9:])
+            wr = byname.get('Weapon_' + name[9:]) if name.startswith('Dm_CoopW_') else None
             if wr is not None and 'elink' in wr:
                 e['elink'] = wr['elink']
+            elif wr is None and name in ('Dm_CoopW_FireBall', 'Dm_CoopW_IceBall', 'Dm_CoopW_ThunderBall'):
+                e['elink'] = PUPPET_ELINK[name]  # (PLAYERROD) effect set named directly
         # Without a traverseDist the game deletes the avatar once it is ~60 m from the local player (seen 2026-11-07:
         # recreated every 3 s at 65 m). Enemies use 150, NPCs 200-500; 99999 is the game's own "never" value.
         e['traverseDist'] = oead.F32(99999.0)

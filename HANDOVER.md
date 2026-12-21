@@ -3,8 +3,9 @@
 ## 2026-12-21 11:04 · 当前最新状态（先读本节）
 
 - **分支/版本**：`codex/coop-contact`；已合入 upstream v0.6.9.6（`d78be19`，tag v0.6.9.6），应用 **0.6.9.6 / protocol 128**；fork 修复包含 WOODFIX/HELD2/HELDMATCH/WILDORIGIN/STORYOLDEST/SAVEGUARD-2/FARARROW-HEAD/GUARDBUSY。
-- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`**（0.6.9.6 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-v696`）；**运行中的进程 33124 仍为 22:09 启动的旧构建，需完整退出重开才生效。**
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`794bb95399a82b2660fa048802eac901dd178b3062803b39d6416c1128843ea2`**（0.6.9.6 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-v696`）；**运行中的进程 33124 仍为 22:09 启动的旧构建，需完整退出重开才生效。**
 - **本轮（§79/§80）**：GUARDBUSY — `beam_guardian_aiming` 收窄为 pre-shot 瞄准/grace，`beam_guardian_busy` 包含 550 ms recovery 供 owner/target/GUARDLOCK 使用；`test_coop_guardian` 全 PASS（LEAD-13 关闭）。`beams_frame` 无条件调用 `beam_copies_quiet`，修复伙伴离开（rav_n==0）后冻结 GuardianBeamCannon 不解冻。上游 v0.6.9.6 — #146 仅换甲外观（无 Pack）RSTB/加载崩溃修复（build_overlay.py）与伙伴端装甲 puppets（`partner_look()`）；OVERLAY_VERSION `2026-12-21-lookrstb`。
+- **21:27 追加（§82）**：PLAYERROD — 玩家法杖火球/冰/雷弹队友端同步（`shots.inc` 跟踪+`CoopShotView` 新 kind+`build_overlay.py` 三个球体 puppet；`OVERLAY_VERSION` → `2026-12-21-rodview`，下次启动重建一次 overlay）。未实机。
 - **20:27 追加（§81.7）**：ACQRETRY（客人 grant 失败 500ms 重试队列，防满队列丢奖励）与 STORYMATRIX（`story_ev` 先校验长度再取相机矩阵）。未实机。
 - **20:21 追加（§81.6）**：LYNELDORMANT：客人存档把某地图敌人记为已死，但对方 fresh 且 `COOP_ENEMY_LOADED` 时，不再广播该死亡（避免杀掉房主活 Lynel），并清掉本机过期死亡 flag；无对方加载时原逻辑。未实机。
 - **20:11 追加（§81.5）**：AVPUPDROP：`avatar_frame` 删除 avatar 的各分支调用 `avatar_puppets_release`，同帧清掉 armor/gear/held/quiver/nock/glidefx/pouch puppets（队友传送离开后残留抽搐躯体）。未实机。

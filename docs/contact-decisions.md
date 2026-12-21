@@ -838,6 +838,23 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **未实机**：游泳时传送被拒绝后的 UX、烹饪锅在联机下不再被远端熄灭后能否恢复烹饪。
 - **未修**：LEAD-23 玩家法杖火球/冰/雷弹队友端不可见；LEAD-24 手持食材材料在队友端留在原处/保持持物姿势（需接收端日志与同 SHA 构建确认）；烹饪失败是否由锅火导致待用户确认。
 
+## 82 玩家法杖火球/冰/雷弹同步（PLAYERROD，2026-12-21 21:27）
+
+### 82.1 问题与证据
+- 用户多次反馈“陨石杖火球队友看不到”“为什么一直不修”。代码核查：旧 `shots.inc` 只跟踪敌方弹丸（`FoeShot`），`arrows.inc` 只管弓箭；玩家法杖弹丸（`FireRodLv1Fire` / `FireRodLv2Fire` / `FireRodLv2FireChild`，以及 IceRodLv*/ThunderRodLv*）在本机游戏是 `Bullet` profile 无模型 actor（ActorInfo: bfres/mainModel = None，仅有 elink/slink），队友端没有 actor、没有事件、没有 puppet，必然看不到。
+
+### 82.2 实现（协议 128 / `CoopShotView` 28B 布局不变，只扩展 kind 枚举）
+- **发送**（`runtime/coop/shots.inc`，标签 PLAYERROD）：每 2 帧 `walk_actors` 找 `FireRodLv*`/`IceRodLv*`/`ThunderRodLv*` actor（出生在本地 Link 8m 内）；跟踪表 `rod_shots[8]`，每帧读 ACTOR_MTX 位置算速度，>3 m/s 标为飞行（>150 m/s 视为复用/传送清零）；5s 后强制丢弃；`rod_frame()` 在 `shots_frame` 开头调用（即使敌方弹丸缺席也运行）；`rod_views()` 把正在飞的球放进 `CoopShotView` 槽位（最多 3，优先于敌方石弹）。环境开关 `SAVAGEWIND_COOP_RODVIEW=0` 关。
+- **枚举**（`runtime/coop_net.h`）：`COOP_SHOTV_FIREBALL / ICEBALL / THUNDERBALL` 加入现有 kind 字节；`coop_shot_view_ok` 自动校验新 kind；`shots.inc` 的 `shot_view_pup` 指向新 puppet。无协议号变化，旧版本不识别会忽略（同 fork 要求）。
+- **外观 puppet**（`Co-op/build_overlay.py`）：`carried_props` 新增 `Dm_CoopW_FireBall`（模型 `Enemy_Wizzrobe/Wizzrobe_IceBall` + 效果集 `Wizzrobe_WeatherFireBall`）、`Dm_CoopW_IceBall`（同球体模型 + `Lizalfos_IceBall`）、`Dm_CoopW_ThunderBall`（模型 `DgnObj_ElectricBallGenerator_B_01` + `ElectricBall`）；`PUPPET_ELINK` 使 ElinkUser 与 ActorInfo.elink 都写入；仅 `Dm_CoopW_*`（非武器）直接使用该名称。每种球为独立 NPC puppet（无 AI/物理/伤害）。`OVERLAY_VERSION` 提升为 `2026-12-21-rodview`，玩家启动时 launcher 会按新版本**重建一次 overlay**（443 look 文件等约数分钟），随后缓存。
+- **接收**：复用 `shots_view`：按 kind 创建 puppet，沿 `pos + vel*age` 移动（非八爪石弹不用推进步进），不造成任何伤害/AI；玩家位置/世界/区域校验沿用；`SAVAGEWIND_COOP_SHOTVIEW=0` 仍可全关。
+
+### 82.3 已知限制与未验证
+- **未实机**：队友端是否真正显示火球/冰球/雷球外观、Elink 效果是否自动播放、3 个槽位是否够用（陨石杖一次 3 发会占满，敌方石弹在不显示槽位的那几帧被让位）、火球外观（用 Wizzrobe 冰球模型 + 火球效果集；原生 Wizzrobe 火球模型是多文件 bfres，overlay 不支持；如果实机外观不理想再换模型/加特效）。
+- 发射者在本地仍用原生弹丸与伤害，接收端 puppet 无伤害、无 AI，不改变现有战斗逻辑；开炮/命中/元素反应仍未同步（仅视觉）。
+- `OVERLAY_VERSION` 变更导致下次启动重建 overlay，属预期；如果用户未重启使用旧 overlay，会记录 `[coop] shots: no Dm_CoopW_FireBall in the overlay (old overlay)` 并且看不到。
+- 未新增针对 `rod_frame` 的运行时单测（无游戏环境）；新增 `test_coop_net.c` 对 `COOP_SHOTV_FIREBALL` 通过校验/送达与非法 kind 拒绝的断言；构建 exit 0；18 模式、crate、overlay 测试构建均通过。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

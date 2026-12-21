@@ -1806,6 +1806,13 @@ int main(int argc, char **argv) {
     { CoopShotView rv[COOP_SHOT_VIEWS]; double age; assert(coop_net_remote_shot_views(rv,&age) &&
       rv[2].kind==COOP_SHOTV_OCT_ROCK && rv[2].vel[0]==-55.5f && rv[2].pos[2]==1450.25f && rv[0].kind==COOP_SHOTV_NONE); }
     p.shots[2]=(CoopShotView){0};
+    // (PLAYERROD, 2026-12-21) the rod-ball kinds (fire/ice/thunder) pass validation and ride the same shot-view slots
+    p.seq++; p.shots[2].kind=COOP_SHOTV_FIREBALL; p.shots[2].pos[0]=12.5f; p.shots[2].pos[1]=3.5f; p.shots[2].pos[2]=-7.25f;
+    p.shots[2].vel[0]=0; p.shots[2].vel[1]=1.5f; p.shots[2].vel[2]=-42.0f; deliver(sender,&target,&p,0); assert(count()==8);
+    { CoopShotView rv[COOP_SHOT_VIEWS]; double age; assert(coop_net_remote_shot_views(rv,&age) &&
+      rv[2].kind==COOP_SHOTV_FIREBALL && rv[2].vel[2]==-42.0f && rv[2].pos[2]==-7.25f); }
+    p.seq++; p.shots[2].kind=COOP_SHOTV_KINDS; deliver(sender,&target,&p,0); assert(count()==8);
+    p.shots[2]=(CoopShotView){0};
     // (protocol 53) the join code: a datagram without its tag, with another code's tag, or with a changed byte is dropped
     { uint32_t rej=code_rejected; p.seq++;
       assert((sendto)(sender,(char *)&p,sizeof p,0,(struct sockaddr *)&target,sizeof target)>0); Sleep(100);

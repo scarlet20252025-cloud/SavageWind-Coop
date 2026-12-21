@@ -1113,7 +1113,8 @@ bool coop_bomb_ok(const CoopBomb *b);                        // (the receiver's 
 // (protocol 52) Enemy shots flying in the sender's game (runtime/coop/shots.inc: shots of enemies it runs): the other
 // game, whose copy of the enemy shoots nothing, shows a model of each where it is (moved on by its velocity).
 #define COOP_SHOT_VIEWS 3
-enum { COOP_SHOTV_NONE, COOP_SHOTV_OCT_ROCK, COOP_SHOTV_OCT_SNOW, COOP_SHOTV_ROCK, COOP_SHOTV_GIANT_ROCK, COOP_SHOTV_KINDS };
+enum { COOP_SHOTV_NONE, COOP_SHOTV_OCT_ROCK, COOP_SHOTV_OCT_SNOW, COOP_SHOTV_ROCK, COOP_SHOTV_GIANT_ROCK,
+       COOP_SHOTV_FIREBALL, COOP_SHOTV_ICEBALL, COOP_SHOTV_THUNDERBALL, COOP_SHOTV_KINDS };  // (PLAYERROD: last three)
 typedef struct {
     uint8_t kind, pad[3];  // COOP_SHOTV_*; pad 0 (an empty slot: all 0)
     float pos[3];          // the shot actor's matrix translation; finite, |x| <= 100000

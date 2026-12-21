@@ -73,7 +73,8 @@ static int shot_view_kind(const char *nm) {
 // The overlay puppet for each (build_overlay.py carried_props: the shot's own model, physics-free, moved by writing
 // its matrix).
 static const char *const shot_view_pup[COOP_SHOTV_KINDS] = {"", "Dm_CoopW_OctRock", "Dm_CoopW_OctRockSnow",
-                                                             "Dm_CoopW_RockWeapon", "Dm_CoopW_GiantRock"};
+                                                             "Dm_CoopW_RockWeapon", "Dm_CoopW_GiantRock",
+                                                             "Dm_CoopW_FireBall", "Dm_CoopW_IceBall", "Dm_CoopW_ThunderBall"};
 
 static bool fshot_alive(const struct FoeShot *s) {
     return in_guest(s->actor) && in_guest(s->unit) && LD32(s->unit + UNIT_ID) == s->id &&
@@ -213,17 +214,95 @@ static void shot_hit_send(struct FoeShot *s, const struct ShotTarget *t, const f
     s->hit = true;
 }
 
-static void shots_frame(Cpu *c) {
+// ---- (PLAYERROD, 2026-12-21) The local player's Fire/Ice/Thunder Rod shots (Meteor Rod and the like) are Bullet actors
+// with no model of their own (ActorInfo: FireRodLv1Fire / FireRodLv2Fire / FireRodLv2FireChild, IceRodLv1Ice / ...,
+// ThunderRodLv1Thunder / ...; only an effect set). The partner's game never had them, so their shots were invisible.
+// Track the actor while it flies and send it in the same shot-view list as enemy shots (protocol 52 layout unchanged:
+// new kinds in the existing kind byte). The other game shows a physics-free puppet with a real ball model and the real
+// effect set, moved along pos + vel * age: no damage, no AI, no protocol bump. SAVAGEWIND_COOP_RODVIEW=0: off.
+#define ROD_MAX 8
+#define ROD_NEAR_M 8.0f
+struct RodShot { uint64_t actor, unit; uint32_t id; uint8_t kind; bool flew; float prev[3], vel[3]; uint64_t last_ns, born_ns; };
+static struct RodShot rod_shots[ROD_MAX];
+static int rodview_c = -1;
+static bool rodview_on(void) { return env_on("SAVAGEWIND_COOP_RODVIEW", &rodview_c); }
+static uint8_t rod_shot_kind(const char *n) {
+    if (!strncmp(n, "FireRodLv", 9)) return COOP_SHOTV_FIREBALL;
+    if (!strncmp(n, "IceRodLv", 8)) return COOP_SHOTV_ICEBALL;
+    if (!strncmp(n, "ThunderRodLv", 12)) return COOP_SHOTV_THUNDERBALL;
+    return COOP_SHOTV_NONE;
+}
+static bool rod_name(const char *n) { return rod_shot_kind(n) != COOP_SHOTV_NONE; }
+static bool rod_alive(const struct RodShot *s) {
+    return in_guest(s->actor) && in_guest(s->unit) && LD32(s->unit + UNIT_ID) == s->id &&
+           LD64(s->unit + UNIT_ACTOR) == s->actor && LD8(s->actor + PROC_STATE) != 3;
+}
+struct RodScan { float me[3]; };
+static void rod_scan_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     (void)c;
-    if (!foe_shots_on()) return;
+    const struct RodScan *rs = ctx;
+    uint8_t kind = rod_shot_kind(name);
+    if (!kind) return;
+    for (int i = 0; i < ROD_MAX; i++) if (rod_shots[i].actor == a) return;
+    const float *m = (const float *)(uintptr_t)(a + ACTOR_MTX);
+    float p[3] = {m[3], m[7], m[11]};
+    if (dist3(p, rs->me) > ROD_NEAR_M) return;  // a rod shot starts in the player's hands; ignore far (foreign/old) ones
+    int k = -1;
+    for (int i = 0; i < ROD_MAX; i++) if (!rod_shots[i].actor || !rod_alive(&rod_shots[i])) { k = i; break; }
+    if (k < 0) return;
     uint64_t now = plat_now_ns();
-    struct ShotTarget tg[COOP_MAX_PLAYERS];
-    int nt = local_in_world() && player_info_ptr() ? shot_targets(tg) : 0;
-    if (!nt) {
-        memset(fshots, 0, sizeof fshots);
-        coop_net_set_shot_views(NULL, 0);
-        return;
+    memset(&rod_shots[k], 0, sizeof rod_shots[k]);
+    rod_shots[k].actor = a, rod_shots[k].unit = LD64(a + PROC_UNIT), rod_shots[k].id = LD32(a + PROC_ID);
+    rod_shots[k].kind = kind, rod_shots[k].prev[0] = p[0], rod_shots[k].prev[1] = p[1], rod_shots[k].prev[2] = p[2];
+    rod_shots[k].last_ns = rod_shots[k].born_ns = now;
+}
+static void rod_frame(Cpu *c, uint64_t now) {
+    if (!rodview_on() || !local_in_world() || !player_info_ptr()) { memset(rod_shots, 0, sizeof rod_shots); return; }
+    static unsigned scan_tick;
+    if (!(scan_tick++ % 2)) {
+        struct RodScan rs;
+        memcpy(rs.me, (const void *)(uintptr_t)(player_info_ptr() + 0x88), 12);
+        walk_actors(c, rod_name, rod_scan_seen, &rs);
     }
+    for (int i = 0; i < ROD_MAX; i++) {
+        struct RodShot *s = &rod_shots[i];
+        if (!s->actor) continue;
+        if (!rod_alive(s) || now < s->born_ns || now - s->born_ns > 5000000000ull) { memset(s, 0, sizeof *s); continue; }
+        const float *m = (const float *)(uintptr_t)(s->actor + ACTOR_MTX);
+        float p[3] = {m[3], m[7], m[11]};
+        double dt = now > s->last_ns ? (now - s->last_ns) / 1e9 : 0;
+        if (dt >= 0.001) {
+            float v[3];
+            for (int k = 0; k < 3; k++) v[k] = (float)((p[k] - s->prev[k]) / dt);
+            float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (!isfinite(sp) || sp > SHOT_JUMP_MPS) v[0] = v[1] = v[2] = 0;  // (reused/teleported actor, not flight)
+            for (int k = 0; k < 3; k++) s->vel[k] = v[k];
+            if (sp > SHOT_FLY_MPS && sp <= SHOT_JUMP_MPS) s->flew = true;
+            memcpy(s->prev, p, 12);
+        }
+        s->last_ns = now;
+    }
+}
+static void rod_views(CoopShotView sv[COOP_SHOT_VIEWS]) {
+    if (!rodview_on()) return;
+    for (int i = 0; i < ROD_MAX; i++) {
+        struct RodShot *s = &rod_shots[i];
+        if (!s->actor || !s->flew) continue;
+        int n;
+        for (n = 0; n < COOP_SHOT_VIEWS && sv[n].kind; n++) {}
+        if (n == COOP_SHOT_VIEWS) break;
+        sv[n].kind = s->kind;
+        memcpy(sv[n].pos, s->prev, 12), memcpy(sv[n].vel, s->vel, 12);
+    }
+}
+
+static void shots_frame(Cpu *c) {
+    uint64_t now = plat_now_ns();
+    rod_frame(c, now);  // (PLAYERROD) our own rod shots are collected even when enemy shots are off or no target is near
+    struct ShotTarget tg[COOP_MAX_PLAYERS];
+    int nt = foe_shots_on() && local_in_world() && player_info_ptr() ? shot_targets(tg) : 0;
+    if (!nt) memset(fshots, 0, sizeof fshots);
+    else {
     bool trace = shottrace_until_ns && now < shottrace_until_ns;
     float me[3];
     drop_me(me);
@@ -311,8 +390,10 @@ static void shots_frame(Cpu *c) {
         if (through >= 0) shot_hit_send(s, &tg[through], p, through_d, v, "through the body");
         if (!s->flew && !near && now - s->born_ns > SHOT_IDLE_NS) fshot_retire(s);  // (far away and resting: let go)
     }
+    }  // (nt: enemy shots processed)
     // (protocol 52) the shots flying now go to the other game, which shows them (shots_view)
     CoopShotView sv[COOP_SHOT_VIEWS] = {0};
+    rod_views(sv);  // (PLAYERROD) our rod balls first (Meteor Rod can fire three at once); enemy rocks take the rest
     // Reserve continuing flights before assigning the remaining wire slots.
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < FSHOT_MAX; i++) {
         struct FoeShot *s = &fshots[i];

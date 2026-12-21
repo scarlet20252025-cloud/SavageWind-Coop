@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 21:27 · 玩家法杖火球/冰/雷弹队友端可见（PLAYERROD，最新）
+- 根因：法杖弹丸是无模型 Bullet（FireRodLv* 等），旧代码只同步敌方弹丸与弓箭，队友端没有任何显示。
+- 实现（§82）：`shots.inc` 新增 `rod_frame`/`rod_views` 跟踪本地法杖弹丸并按现有 `CoopShotView` 槽位发送；`coop_net.h` 新增三种 shot-view kind；`build_overlay.py` 生成三个无 AI/物理的球体 puppet（带 elink 效果集：Wizzrobe_WeatherFireBall / Lizalfos_IceBall / ElectricBall）；`OVERLAY_VERSION=2026-12-21-rodview`，下次启动会重建一次 overlay（约数分钟）；接收端用现有 shots_view 沿 `pos+vel*age` 显示，无伤害。`SAVAGEWIND_COOP_RODVIEW=0` 关闭。
+- exe `794bb95399a82b2660fa048802eac901dd178b3062803b39d6416c1128843ea2`；构建 exit 0，18 模式（contact 含新 kind 断言）全 PASS、crate 0、overlay 测试构建通过；**未实机**：显示/效果/外观仍待验证；火球队用了 Wizzrobe 冰球模型 + 火球效果（原生火球模型是多文件 bfres，overlay 不支持）。
 ## 2026-12-21 20:27 · ACQRETRY（客人满队列 grant 重试）+ STORYMATRIX（策略最新）
 - ACQRETRY（§81.7）：`gate.inc` 新增 `acq_retry` 快照与 `acq_retry_frame()`，guest 的 grant 发送失败后每 500ms 重试，成功后补发 small keys；`progress_room_reset` 清空队列。修补 audit-sync2 确认的“3–4 人房 guest→host grant 积压满时奖励永久丢失”。
 - STORYMATRIX：`story_ev` 先校验长度再取相机矩阵，畸形包不再清矩阵。
