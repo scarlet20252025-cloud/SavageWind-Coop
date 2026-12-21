@@ -2416,7 +2416,14 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
             for (int k = 0; k < 4; k++) memcpy((void *)(uintptr_t)(body + pos_at[k]), e->shown, 12);
             enemy_put_mtx(e->actor, e->shown, e->rot);
         } else {
-            memcpy((void *)(uintptr_t)(body + 0x1a0), e->shown, 12);
+            // (MINIFLOOR, 2026-12-21, user report: the Test of Strength Guardian Mini keeps getting stuck under the
+            // floor) The body keeps four copies of its position (+0x1a0, +0x1b0, +0x1c0, +0x250; see the snap path
+            // above: without them the copy "still jumped back toward its old spot now and then"). A follower had AI
+            // off and only +0x1a0 was kept current; when a hand-over gave it AI again, the game could read a stale
+            // copy from where the Guardian was still folded into the floor and snap it back there (under the floor).
+            // Keep all four consistent on every follow frame so the takeover starts from the shown spot.
+            static const uint32_t pos_at[] = {0x1a0, 0x1b0, 0x1c0, 0x250};
+            for (int k = 0; k < 4; k++) memcpy((void *)(uintptr_t)(body + pos_at[k]), e->shown, 12);
         }
         memcpy((void *)(uintptr_t)(body + 0x1d0), e->rot, 16);
         memcpy((void *)(uintptr_t)(body + 0x1e0), e->rot, 16);
