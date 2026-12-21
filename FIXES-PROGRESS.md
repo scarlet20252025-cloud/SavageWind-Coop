@@ -1,9 +1,5 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
-## 2026-12-21 22:11 · 力之试炼守护者卡地底（MINIFLOOR，§84）
-- 用户：力之试炼的怪老是卡地底。日志（旧进程，Dungeon074，Enemy_Guardian_Mini_Junior_Wipe 4225218943）：guest 跟随与接管交替；无坐标日志。
-- 修复：`enemy_follow` 常规分支把 body 的四个位置副本（0x1a0/0x1b0/0x1c0/0x250）都写为 `e->shown`，避免接管恢复 AI 时游戏读取旧地底位置快照。exe `e5aa31dd8313c742ae05d3d0363dc834fc0df9d0842c5a68db37e82d4e789fde`；构建 exit 0、18 模式+crate PASS；**未实机、未证实为唯一根因**。
-
 ## 2026-12-21 21:41 · 神龛石球物理同步抖动（OBJBODYRELINK，§83）
 - 用户：球的物理同步又出现严重问题。日志：Dungeon031 内 StoneBall/IronBall 反复 `claim 1`（984826922 重复 70+ 次）、`socket ... one physics landing (claim 1)` 重复、`2 shared objects known (+2)` 重复 → 对象表被清空重填。
 - 根因：`obj_alive` 要求 rb+0x78==body；活 actor 的刚体被游戏替换后，`objects_frame` 把整条 Obj 删除并由 `obj_found` 以 owner=0/gen=0 重新加入，owner/rest/matched 丢失 → 双方只能反复 claim 1，物理跟随反复重置。

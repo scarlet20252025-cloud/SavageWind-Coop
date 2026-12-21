@@ -3,9 +3,8 @@
 ## 2026-12-21 11:04 · 当前最新状态（先读本节）
 
 - **分支/版本**：`codex/coop-contact`；已合入 upstream v0.6.9.6（`d78be19`，tag v0.6.9.6），应用 **0.6.9.6 / protocol 128**；fork 修复包含 WOODFIX/HELD2/HELDMATCH/WILDORIGIN/STORYOLDEST/SAVEGUARD-2/FARARROW-HEAD/GUARDBUSY。
-- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`e5aa31dd8313c742ae05d3d0363dc834fc0df9d0842c5a68db37e82d4e789fde`**（0.6.9.6 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-v696`）；**运行中的进程 33124 仍为 22:09 启动的旧构建，需完整退出重开才生效。**
+- **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`**（0.6.9.6 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-v696`）；**运行中的进程 33124 仍为 22:09 启动的旧构建，需完整退出重开才生效。**
 - **本轮（§79/§80）**：GUARDBUSY — `beam_guardian_aiming` 收窄为 pre-shot 瞄准/grace，`beam_guardian_busy` 包含 550 ms recovery 供 owner/target/GUARDLOCK 使用；`test_coop_guardian` 全 PASS（LEAD-13 关闭）。`beams_frame` 无条件调用 `beam_copies_quiet`，修复伙伴离开（rav_n==0）后冻结 GuardianBeamCannon 不解冻。上游 v0.6.9.6 — #146 仅换甲外观（无 Pack）RSTB/加载崩溃修复（build_overlay.py）与伙伴端装甲 puppets（`partner_look()`）；OVERLAY_VERSION `2026-12-21-lookrstb`。
-- **22:11 追加（§84）**：MINIFLOOR — 力之试炼守护者卡地底：`enemy_follow` 常规分支同步写 body 的四份位置副本（0x1a0/0x1b0/0x1c0/0x250），防接管恢复 AI 时读旧地底位置。未实机、未证实唯一根因。
 - **21:41 追加（§83）**：OBJBODYRELINK — 神龛石球表被清空重填导致反复 claim 1/抖动：`objects.inc` 新增 `obj_body_relink`，活 actor 换刚体时保留 Obj 条目的 owner/gen/opid。未实机。
 - **21:27 追加（§82）**：PLAYERROD — 玩家法杖火球/冰/雷弹队友端同步（`shots.inc` 跟踪+`CoopShotView` 新 kind+`build_overlay.py` 三个球体 puppet；`OVERLAY_VERSION` → `2026-12-21-rodview`，下次启动重建一次 overlay）。未实机。
 - **20:27 追加（§81.7）**：ACQRETRY（客人 grant 失败 500ms 重试队列，防满队列丢奖励）与 STORYMATRIX（`story_ev` 先校验长度再取相机矩阵）。未实机。
