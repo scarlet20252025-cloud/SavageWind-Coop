@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 03:02 · 手持材料浮空只读诊断 HELDDIAG（§91）
+- 代码审查：伙伴端浮空物最可能是 `Dm_CoopW_Item` puppet 在 `pup_drop` 时 `pup_alive=0` 或 `!local_in_world` 只 forget 不 despawn 而冻结；Item_ 不进 objects、本地动画未被覆盖。新增 LOOK_LOG 下 `held item puppet … dropped (...)` 诊断；未改行为。exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`；18 模式+crate+13 独立测试 PASS。
+
 ## 2026-12-22 02:51 · ROOMACQ：换房清 acq 与基线（§90）
 - progress_room_reset 现在清空待发送 acq 及 flag/pouch/rupee/key 基线；防旧房间的延迟进展被发到新房间。新增 test_a11 PASS；18 模式+crate+13 独立测试 PASS；exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`；未实机。
 

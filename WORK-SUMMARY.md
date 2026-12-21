@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 03:02 · HELDDIAG（最新）
+- 手持材料浮空只读审查：伙伴端 `Dm_CoopW_Item` puppet 可能因 `pup_drop` 条件不满足只 forget 不 despawn 冻结在原地；本地动画/objects 未见写路径。已加 LOOK_LOG 诊断日志（held item puppet dropped … alive/in world/area），未改行为；exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`，18 模式+crate+13 独立测试 PASS。
+
 ## 2026-12-22 02:51 · ROOMACQ（最新）
 - 修复 progress_room_reset 未清 acq 与基线（audit-sync2 #4）：换会话/换房后旧房间 pending acq 可能被补满并发入新房间；现已清零并在下一帧重建基线。新增 test_a11 PASS；18 模式+crate+13 独立测试 PASS；exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`；未实机。
 

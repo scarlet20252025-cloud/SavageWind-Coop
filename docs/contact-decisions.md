@@ -946,6 +946,16 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **回归**：`tests/test_coop_share_idempotency.c` 新增 `test_a11_room_reset_clears_pending_acq_and_baselines`（待发 acq 与各基线经 progress_room_reset 全清）；PASS。注：`stand_pending` 是 `wallet_frame` 内 static，未纳入本轮清理（仍残留小边界）。
 - **验证**：构建 exit 0，exe `c501704cb9650c1c367e2cabead1133c04b95f148a4f8379a7bd87bfc8a1f94e`（0.7.0/128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机。
 
+## 91 手持材料“留在原地浮空”只读诊断（HELDDIAG，2026-12-22 03:02）
+
+- 只读代码审查（held-items-audit）结论：
+  - 伙伴端看到的浮空材料是 `Dm_CoopW_Item_*` puppet 被冻结残留，不是 co-op 改了本地动画或把真实食材固定住：`held_items_frame` 每帧只写 `ACTOR_MTX/MTX2`，无物理；持有者走远后 `held[]` 清空 → `want` 为空 → `pup_need(...,"")` → `pup_drop`。而 `pup_drop`（avatar.inc:1839–1860）只有 `pup_alive(p) && (local_in_world() || (PUPDEL && 同 area))` 才 `despawn_now`；否则 `forget_actor` 只忘不删 → actor 冻在最后矩阵位置（最可能“原地浮空”机制）。旧 0.6.9.6 无 HELDMATCH 删除逻辑；现版本虽在 `gear_world` 失败时删，仍受此两条件限制。
+  - `Item_*` 不走 objects 同步（`obj_name` 不收录），`drops.inc` 对仍手持物只等待/`on_us` 不发（已有 carried/holding 兜底）；`COOP_ANIM_UPPER_CARRY`/`CarryBox` 只写伙伴 avatar，不改本地 Link 动画；名称前缀/长度不会导致浮空（只影响 24–31 字符显示）。
+  - 次可能：`drops.inc` 把背包 Hold 材料误判为掉落，伙伴端生成真实 `Item_*` 副本且走远后不发 GONE；以“残留能否被拾取”区分（不能=puppet，能=真实副本）。
+  - 若持有者本机屏幕也真留原地：当前代码找不到写路径，需确认是否观察端/双开性能或游戏自身，并用 `SAVAGEWIND_COOP_HELDITEMS=0`、`SAVAGEWIND_COOP_DROPS=0` 对照。
+- 本轮只加**只读日志** `HELDDIAG`（avatar.inc held_items_frame 丢弃 puppet 时；需 `SAVAGEWIND_COOP_LOOK_LOG=1`）：打印被丢弃 puppet 名、box 名/`ok`、`pup_alive`、`local_in_world`、puppet area 与当前 area、show；用于实机确认是否 `alive=0` 或 `!in_world`（只忘不删）。未改删除/同步行为。
+- 验证：构建 exit 0，exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机；已安装到 Co-op 并刷新交付。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

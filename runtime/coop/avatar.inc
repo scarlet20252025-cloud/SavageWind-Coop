@@ -2379,7 +2379,19 @@ static void held_items_frame(Cpu *c, const CoopState *rs, bool show) {
         for (int i = 0; i < COOP_HELD_ITEMS; i++)
             if (want[i][0] && held_pup[j].actor && !strcmp(held_pup[j].name, want[i])) kept[j] = true;
     for (int j = 0; j < COOP_HELD_ITEMS; j++)
-        if (held_pup[j].actor && !kept[j]) pup_need(c, &held_pup[j], "");
+        if (held_pup[j].actor && !kept[j]) {
+            // (HELDDIAG, 2026-12-22, read only) when a holder walks away and held[] empties, the puppet is dropped via
+            // pup_drop: if it is not alive or we are not in the world, pup_drop only forgets it and the puppet stays
+            // visible at its last matrix (frozen). Log the state so a real session shows which case happens.
+            if (coop_look_log()) {
+                char ha[96];
+                uint32_t hhere = local_area(ha, sizeof ha);
+                LOG("[coop] look: held item puppet %s dropped (box %s / ok %d, alive %d, in world %d, area %u/%u, shown %d)\n",
+                    held_pup[j].name, box ? box->name : "-", (int)ok, (int)pup_alive(&held_pup[j]), (int)local_in_world(),
+                    held_pup[j].area, hhere, (int)show);
+            }
+            pup_need(c, &held_pup[j], "");
+        }
     float bm[12];
     bool have_bm = false;
     bool used[COOP_HELD_ITEMS] = {0};
