@@ -203,6 +203,7 @@ static void session_flag_record(const char *flag, uint32_t hashid, uint32_t area
 
 static void korok_found(const char *flag, uint32_t hid, const float me[3]);  // (korok.inc, KOROKSTAND)
 static void recon_repair(const EvWorld *w, const uint64_t *missed);
+static void acq_retry_store(const EvWorld *w, const EvItem *items, int n, int keys, uint64_t now);
 static void acq_send(void) {
     if (!acq.open) return;
     acq.open = false;
@@ -213,6 +214,7 @@ static void acq_send(void) {
     uint64_t missed[COOP_MAX_PLAYERS];
     bool ok = coop_net_send_grant(&acq.w, acq.items, acq.n, missed);
     if (!ok && coop_net_is_host()) recon_repair(&acq.w, missed);
+    if (!ok && !coop_net_is_host()) acq_retry_store(&acq.w, acq.items, acq.n, acq.keys, plat_now_ns());
     char list[256] = "";
     for (int i = 0; i < acq.n; i++)
         snprintf(list + strlen(list), sizeof list - strlen(list), " %s x%d", acq.items[i].name, acq.items[i].count);
@@ -226,6 +228,46 @@ static void acq_send(void) {
     LOG("[coop] share: %s at %.1f %.1f %.1f, items:%s%s\n", acq.w.flag, acq.w.pos[0], acq.w.pos[1], acq.w.pos[2],
         list[0] ? list : " none", ok ? "" : " (no peer or at least one recipient saturated)");
     korok_found(acq.w.flag, acq.w.hashid, acq.w.pos);
+}
+
+
+// (ACQRETRY, 2026-12-21) A guest's grant can be refused when the host link's grant backlog (512 events) is full
+// (coop_net_send_grant returns false, missed[0]=peer_session). acq_send cleared acq.open and only the host did a
+// recon_repair, and the world flag baseline had already moved past the flag: the chest/quest/shrine clear and its
+// items were lost forever. Keep a small snapshot of the refused grant (wallet chunks already expanded) and retry it
+// every 500 ms; retries are harmless for links that already got it (the receiver's flag idempotency skips items for a
+// flag already set). Small keys are sent once the grant finally goes through, as before.
+#define ACQ_RETRY_MAX 4
+static struct AcqRetry { EvWorld w; EvItem items[ACQ_ITEMS]; int n, keys; uint64_t at_ns; } acq_retry[ACQ_RETRY_MAX];
+static int acq_retry_n;
+static void acq_retry_store(const EvWorld *w, const EvItem *items, int n, int keys, uint64_t now) {
+    if (acq_retry_n == ACQ_RETRY_MAX) {  // drop the oldest retry (rare: several backlogs in a row)
+        int old = 0;
+        for (int i = 1; i < acq_retry_n; i++) if (acq_retry[i].at_ns < acq_retry[old].at_ns) old = i;
+        acq_retry[old] = acq_retry[ACQ_RETRY_MAX - 1];
+        acq_retry_n = ACQ_RETRY_MAX - 1;
+    }
+    struct AcqRetry *r = &acq_retry[acq_retry_n++];
+    r->w = *w, memcpy(r->items, items, sizeof(EvItem) * (size_t)n), r->n = n, r->keys = keys, r->at_ns = now;
+}
+static void acq_retry_frame(void) {
+    uint64_t now = plat_now_ns();
+    for (int i = 0; i < acq_retry_n; ) {
+        if (now - acq_retry[i].at_ns < 500000000ull) { i++; continue; }
+        uint64_t missed[COOP_MAX_PLAYERS];
+        if (!coop_net_send_grant(&acq_retry[i].w, acq_retry[i].items, acq_retry[i].n, missed)) {
+            acq_retry[i].at_ns = now;
+            i++;
+            continue;
+        }
+        if (acq_retry[i].keys > 0) {
+            EvItem k = {acq_retry[i].keys > 9 ? 9 : acq_retry[i].keys, FOUND_KEY_NAME};
+            coop_net_send_event(EV_ITEM, &k, sizeof k);
+        }
+        LOG("[coop] share: retried %s at %.1f %.1f %.1f, items x%d%s\n", acq_retry[i].w.flag, acq_retry[i].w.pos[0],
+            acq_retry[i].w.pos[1], acq_retry[i].w.pos[2], acq_retry[i].n, acq_retry[i].keys ? " +small keys" : "");
+        acq_retry[i] = acq_retry[--acq_retry_n];
+    }
 }
 
 static void world_reset(void) {
@@ -1988,6 +2030,7 @@ static void progress_room_reset(void) {
     memset(fardead_hash, 0, sizeof fardead_hash), fardead_n = 0;
     memset(flight_in,0,sizeof flight_in);
     for (int i=0; i<enemy_count; ++i) enemies[i].strike = (StrikeTrack){0};
+    acq_retry_n = 0;  // (ACQRETRY) grants of the old room must not be sent into the new one
     reward_reset();
     orbcatch_reset();  // (ORBCATCH) no pending orb catch-up from another room/save may leak into the next
     session_beast_loc = 0;  // (#114) the map-marker restore bits belong to this room's session only
@@ -2070,6 +2113,7 @@ static void world_frame(Cpu *c) {
             else if (type == COOP_EV_PING) ping_ev(c, data, len, origin);
         return;
     }
+    acq_retry_frame();  // (ACQRETRY) refused guest grants go out as soon as the host's backlog has room
     // Peer events first (they wait in the queue while we are loading).
     uint64_t now = plat_now_ns();
     bool placed = last_local.placed_since_ns && now - last_local.placed_since_ns > 3000000000ull;

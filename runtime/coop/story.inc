@@ -384,8 +384,10 @@ static void story_reset_room(void) {
     story_mine.at = 0;
 }
 static void story_ev(const uint8_t *data, int len) {
-    StoryMatrix matrix = story_take_matrix(world_ev_origin);
+    // (STORYMATRIX, 2026-12-21) Validate the length before taking the camera-request matrix: a malformed / old-version
+    // packet used to clear the matrix of its origin, so the following valid cutscene lost the partner's camera.
     if (len != (int)sizeof(EvStory)) return;
+    StoryMatrix matrix = story_take_matrix(world_ev_origin);
     EvStory e;
     memcpy(&e, data, sizeof e);
     e.flow[sizeof e.flow - 1] = e.entry[sizeof e.entry - 1] = 0;

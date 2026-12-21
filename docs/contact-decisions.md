@@ -827,6 +827,11 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 修改 `runtime/coop/enemies.inc` 的 DEADSAVE 块：客人（`!coop_net_is_host()`）在 `coop_net_remote_enemy_flags(hash,&flags,&age)` 显示对方 fresh 且带 `COOP_ENEMY_LOADED` 时，**不再广播本机存档的死**，改为 `gdt_set_bool(c, dsflag, false)` 清掉本机过期死亡 flag 并记日志 `dead in our save but loaded by the other player: not shared, our flag cleared`；没有对方加载时才仍按原逻辑 `enemy_death_share`。目的：房主当前加载/活着的敌人优先于客人旧存档的死亡状态，不再让客人杀掉房主的活敌人；清 flag 后客人下次加载/当前会话可由房主的 LOADED 状态重新驱动（与日志里 `got up again ... follows the other side` 同一路径）。新增 `gdt_set_bool` 前置声明。
 - 构建 exit 0，exe `0a2e2477631a74fdb150af8caf0e1bb441ae41185f08de71bb27af81c2487278`（0.6.9.6/128）；18 模式全 PASS、crate 0；**未实机**（客人是否立刻看见 Lynel 仍待验证；若本地 dormant actor 不自动复活，需进一步在会话中清除/重建该地图副本）。
 
+### 81.7 ACQRETRY + STORYMATRIX（20:27，审计确认的奖励丢失/矩阵误清）
+- **ACQRETRY**（`runtime/coop/gate.inc`）：audit-sync2 确认 — guest 的 grant 在 host 侧 grant backlog（512）满时 `coop_net_send_grant` 返回 false；`acq_send` 已清 `acq.open`，只有 host 走 `recon_repair`，且世界 flag 基线已越过该 flag → guest 的宝箱/任务/神庙奖励永久丢失。新增 `acq_retry[4]` 快照（含已展开的钱包碎片与 small keys 数），guest 失败时保存；`world_frame` 每帧 `acq_retry_frame()` 每 500ms 重试，成功后补发 `EV_ITEM SmallKey` 并移除；`progress_room_reset` 清空队列；重试对已收到该 grant 的 link 依靠接收端 flag 幂等跳过 items。未新增协议字段。
+- **STORYMATRIX**（`runtime/coop/story.inc`）：`story_ev` 原先在 `len == sizeof(EvStory)` 校验之前调用 `story_take_matrix`，畸形/旧版本包会清掉该 origin 的相机矩阵，后续正常过场丢失镜头同步；改为先校验长度再取矩阵。
+- 构建 exit 0，exe `8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`（0.6.9.6 / 128）；18 模式全 PASS、crate 0；**未实机**。未针对 ACQRETRY 新增定向单测（队列满重试场景只有代码级审查）；small keys 仍仅在 grant 成功后发送。
+
 ### 81.4 验证与产物
 - 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`。
 - 18 网络模式（含 `multi-farhost`）全部 PASS；crate 0；已有 firewood/drops/net-budget 断言仍在。

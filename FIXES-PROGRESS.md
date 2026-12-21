@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 20:27 · 客人 grant 满队列重试 + story 矩阵校验顺序（ACQRETRY / STORYMATRIX，§81.7）
+- ACQRETRY：audit-sync2 确认 guest 的 `coop_net_send_grant` 失败后奖励永久丢失 → 新增 `acq_retry[4]` 快照与 `acq_retry_frame()`（500ms 重试，含 wallet 碎片与 small keys），`world_frame` 调用、`progress_room_reset` 清空；已收到 link 依接收端幂等跳过。
+- STORYMATRIX：`story_ev` 先校验 `sizeof(EvStory)` 再 `story_take_matrix`，畸形包不再清掉该 origin 相机矩阵。
+- 构建 exit 0，exe `8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`；18 模式 PASS、crate 0；未实机；未新增定向单测。
+
 ## 2026-12-21 20:21 · 客人本机存档死亡 flag 不再杀房主活体人马（LYNELDORMANT，§81.6）
 - 用户：又看不到人马，只有房主看得到。日志：guest 存档 `MainField_Enemy_Lynel_Senior_1288562591=1` 使本地副本 dormant（life 1 无 body），DEADSAVE 反复把该死亡广播给房主、杀掉房主活 Lynel。修改 `enemies.inc`：客人发现对方 fresh 且 `COOP_ENEMY_LOADED` 时不再 `enemy_death_share`，改调 `gdt_set_bool(c,dsflag,false)` 清本机过期死亡 flag 并记日志；无对方加载保持原逻辑。构建 exit 0，exe `0a2e2477631a74fdb150af8caf0e1bb441ae41185f08de71bb27af81c2487278`；18 模式 PASS、crate 0；**未实机**。
 

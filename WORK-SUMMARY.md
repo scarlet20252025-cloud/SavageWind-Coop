@@ -1,5 +1,10 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 20:27 · ACQRETRY（客人满队列 grant 重试）+ STORYMATRIX（策略最新）
+- ACQRETRY（§81.7）：`gate.inc` 新增 `acq_retry` 快照与 `acq_retry_frame()`，guest 的 grant 发送失败后每 500ms 重试，成功后补发 small keys；`progress_room_reset` 清空队列。修补 audit-sync2 确认的“3–4 人房 guest→host grant 积压满时奖励永久丢失”。
+- STORYMATRIX：`story_ev` 先校验长度再取相机矩阵，畸形包不再清矩阵。
+- exe `8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`；18 模式 PASS、crate 0；未实机；无定向单测。
+
 ## 2026-12-21 20:21 · 客人存档陈旧死亡 flag 不再杀房主活体人马（LYNELDORMANT，最新）
 - 用户 20:14：又看不到人马，只有房主看得到。日志：guest 的 `MainField_Enemy_Lynel_Senior_1288562591=1` 令本地地图副本 dormant（life 1 无 body），且 DEADSAVE 反复向房主广播死亡把房主活着的 Lynel 杀掉；reload 后曾短暂 `got up again: life 4000 follows the other side` 又 gone/attach 再广播。
 - 修改 `enemies.inc` DEADSAVE：客人侧若 `coop_net_remote_enemy_flags` fresh 且 `COOP_ENEMY_LOADED`，不 `enemy_death_share`，改为 `gdt_set_bool(c, dsflag, false)` 清掉本机过期死亡 flag 并记日志；否则保持原行为。
