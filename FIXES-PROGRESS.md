@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 02:18 · world_pend 多 sender 同 flag 丢物品修复（WORLDPEND_ORIGIN，§88）
+- `world_pend_add_ex` 按 origin 隔离：B 的同 flag 不再覆盖/解绑 A 的 pending 条目与 EV_ITEM 流（原会丢 A 的物品）。新增回归 test_a9 PASS；18 模式+crate+13 独立测试 PASS；exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`；未实机。
+
 ## 2026-12-22 02:13 · 传送加载 0x8 崩溃取证；磁力组件指针诊断 MAGDIAG2（§87）
 - 23:39 地图传送加载 read 0x8：栈全在游戏 fast-travel 场景加载（guest 0x7000f765cc+0x1bc），x6/x7 含 CameraEventMovePos；加载窗口 co-op 仅 AVPUPDROP 删 puppet 紧邻（同版本成功 2 次），假设游戏 0.7.1 自身 bug，待 0.7.2 复测；未改代码。
 - LEAD-26：反汇编证实 mgr+0x318 是磁力组件 this（[this+8]=所属 actor，actor+0x190=physics instance），非 actor/rb/body → 旧匹配永失败。新增只读日志 `magnesis: component … owner actor … physics instance … (shared object: …)`；确认后再改匹配。exe `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`；18 模式+crate+13 独立测试 PASS。

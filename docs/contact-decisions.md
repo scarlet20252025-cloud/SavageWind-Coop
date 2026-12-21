@@ -924,6 +924,13 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 ### 87.3 验证
 - 构建 exit 0，exe SHA-256 `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`（0.7.0/protocol 128）；18 网络模式 `NET_ALL_OK=1`、crate 0、13 独立测试 PASS；未实机；未安装（游戏仍 0.7.1-beta.1，须先升 0.7.2-beta.1）。
 
+## 88 多发送者同 flag 的 world_pend 分源（WORLDPEND_ORIGIN，2026-12-22 02:18）
+
+- **缺陷（AUDIT-SYNC2 #3，代码路径确定）**：`gate.inc world_pend_add_ex` 去重键只有 `(hashid, area, flag)`、不含发送 origin；3–4 人房中 A、B 两 sender 先后发来同一 flag（如两边都触发的箱/任务/进度），接收者 C 当时不在范围：B 的 EV_WORLD 命中 A 的条目 → 覆盖并 `pending_remove(k,k)` 清掉 `pending_by_origin[A]`，只重绑 B。A 的 EV_ITEM 随后到达时 `world_pend_cur` 为 -1 → 落入 `reward_route()->taken == false` 分支直接丢弃 → **A 的物品永久丢失**。
+- **修复**：`world_pend[]` 增加 `origin` 字段（`world_ev_origin` 的 0..3 / 本地 COOP_MAX_PLAYERS 归一）；查找/刷新只匹配同一 origin，不同 sender 的同一 flag 各占一个 pending 条目、各自的 EV_ITEM 绑定到各自的 `pending_by_origin[origin]`；同 origin 重复收到仍只刷新自身条目。`pending_remove(k,k)` 与淘汰/5min TTL 逻辑不变。
+- **回归**：`tests/test_coop_share_idempotency.c` 新增 `test_a9_world_pend_origin_isolation`：A/B 同 flag → 2 条目且 `pending_by_origin[A]` 仍指 A 条目、`world_pend_cur`（origin A）正确；同 origin 刷新不新增条目。`PASS test_a9_world_pend_origin_isolation`；其余测试全 PASS。
+- **验证**：构建 exit 0，exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`（0.7.0/128）；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机；未安装（游戏仍 0.7.1-beta.1，需先升 0.7.2-beta.1）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

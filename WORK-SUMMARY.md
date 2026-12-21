@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 02:18 · WORLDPEND_ORIGIN（最新）
+- 修复 world_pend 去重不含 origin 导致 3–4 人同 flag 时后一 sender 覆盖前一 sender 条目、其物品丢失（§88）；新增 a9 回归 PASS；18 模式+crate+13 独立测试 PASS；exe `bb590f7dc45a4ae6de33ec2795286ec86c96c37e2f5b61c9df251249f1c2ce00`；未实机、未安装（游戏仍 0.7.1）。
+
 ## 2026-12-22 02:13 · 传送加载 0x8 取证 + MAGDIAG2（最新）
 - 23:39 地图传送加载崩溃（guest 0x7000f765cc+0x1bc 读 0x8，CameraEventMovePos）：栈全在游戏事件/场景加载，加载窗口 co-op 只有 AVPUPDROP 删 puppet（同构建同路径成功 2 次）→ 疑游戏 0.7.1 自身间歇 bug；待升 0.7.2-beta.1 后复测与开关对照，本轮未改代码。
 - 磁力：LEAD-26 反汇编证实 mgr+0x318 为磁力组件 this（[this+8]=actor，+0x190=physics instance），所以旧 MAGHOLD2 永不匹配；本轮只加只读 `MAGDIAG2` 日志打印 component/owner actor/physics instance，待实机确认后加 owner==o->actor 匹配。exe `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`；18 模式+crate+13 独立测试 PASS。

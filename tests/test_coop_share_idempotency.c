@@ -951,6 +951,33 @@ static void test_a8_acq_retry_after_grant_failure(void) {
     printf("PASS test_a8_acq_retry_after_grant_failure\n");
 }
 
+static void test_a9_world_pend_origin_isolation(void) {
+    reward_reset();
+    world_pend_n = 0;
+    memset(world_pend, 0, sizeof world_pend);
+    EvWorld w = {0};
+    w.hashid = 1234u; w.area = 0x55u;
+    snprintf(w.flag, sizeof w.flag, "TBox_Test_1");
+    world_ev_origin = 1;
+    assert(world_pend_add_ex(&w, 1000000ull, false));
+    int k1 = pending_by_origin[1];
+    assert(k1 >= 0 && world_pend_n == 1);
+    // (WORLDPEND_ORIGIN) same flag from another sender: its own pending entry, never steals origin 1's item stream
+    world_ev_origin = 2;
+    assert(world_pend_add_ex(&w, 2000000ull, false));
+    assert(world_pend_n == 2 && pending_by_origin[1] == k1 && pending_by_origin[2] != k1);
+    world_ev_origin = 1;
+    assert(world_pend_cur == k1);
+    // the same origin sharing the flag again still refreshes its own entry
+    world_ev_origin = 2;
+    int k2 = pending_by_origin[2];
+    assert(world_pend_add_ex(&w, 3000000ull, false) && world_pend_n == 2 && pending_by_origin[2] == k2);
+    reward_reset();
+    world_pend_n = 0;
+    world_ev_origin = -1;
+    printf("PASS test_a9_world_pend_origin_isolation\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
@@ -960,6 +987,7 @@ int main(void) {
     test_a6_room_reset_clears_orbcatch();
     test_a7_save_busy_defers_gate_writes();
     test_a8_acq_retry_after_grant_failure();
+    test_a9_world_pend_origin_isolation();
     printf("PASS all share idempotency tests\n");
     return 0;
 }

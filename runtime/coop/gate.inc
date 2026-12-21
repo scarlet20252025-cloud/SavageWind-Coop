@@ -1000,15 +1000,21 @@ static struct {
     uint64_t at_ns, last_ns;
     bool force;             // (RECON) a journal replay: applies once the world is loaded, in any area / distance
     uint8_t tries;          // (RECON) force replay attempts rejected so far (e.g. a quest minigame runs here)
+    uint8_t origin;         // (WORLDPEND_ORIGIN, 2026-12-22) which sender's item stream owns this pending flag
 } world_pend[WORLDPEND_MAX];
 static int world_pend_n;
 #include "pending_routes.inc"
 static bool world_pend_replay;
 static bool world_force_apply;   // (RECON) applying a journal replay: bypass the area / distance rule
 static bool world_pend_add_ex(const EvWorld *w, uint64_t now, bool force) {
+    // (WORLDPEND_ORIGIN) Two senders may share the same flag within a second (3-4 players). Their EV_ITEM streams are
+    // independent (reward_routes[origin]): an entry must only refresh the pending entry of the same origin, otherwise
+    // the second sender's EV_WORLD unbinds the first one's item stream and the first sender's items are lost.
+    int origin = (unsigned)world_ev_origin < COOP_MAX_PLAYERS ? world_ev_origin : COOP_MAX_PLAYERS;
     int k = -1;
     for (int i = 0; i < world_pend_n; i++)
-        if (world_pend[i].w.hashid == w->hashid && world_pend[i].w.area == w->area && !strcmp(world_pend[i].w.flag, w->flag)) {
+        if (world_pend[i].origin == origin && world_pend[i].w.hashid == w->hashid &&
+            world_pend[i].w.area == w->area && !strcmp(world_pend[i].w.flag, w->flag)) {
             k = i;
             break;
         }
@@ -1027,7 +1033,7 @@ static bool world_pend_add_ex(const EvWorld *w, uint64_t now, bool force) {
             k = world_pend_n++;
         }
         memset(&world_pend[k], 0, sizeof world_pend[k]);
-        world_pend[k].w = *w, world_pend[k].at_ns = now, world_pend[k].force = force;
+        world_pend[k].w = *w, world_pend[k].at_ns = now, world_pend[k].force = force, world_pend[k].origin = (uint8_t)origin;
     }
     pending_remove(k, k);  // overwrite or refresh invalidates the previous owner's item stream
     world_pend[k].tries = 0;
