@@ -767,6 +767,25 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - exe SHA-256：`41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`。
 - **未实机**：无 actor 的远距队友在屏幕内出现头顶箭头；`looks.inc` 不在网络测试 TU 内，只有 helper 断言与代码审查。
 
+## 79 Guardian 瞄准/恢复锁拆分与炮塔解冻（GUARDBUSY，2026-12-21 02:52 / 11:00）
+
+### 79.1 LEAD-13：`test_coop_guardian.c:304` 契约差异的解决
+- 原因：上游测试 `test_owner_aim_grace` 在 `beam_shot_send()` 后立即断言 `!beam_guardian_aiming(hash)`（shot 释放 pre-shot aim grace）；本 fork 的 `beam_shot_send()` 还把 `foe->beam_launch_ns = now` 用于 550 ms 的 recovery 锁，而 `beam_guardian_aiming()` 把 recovery（`beam_launch_ns` / `beam_end_ns`）也并入了返回 true，导致测试失败（LEAD-13）。
+- 决定：不删除 550 ms recovery 保护，也不改测试断言，而是拆语义：
+  - `beams.inc: beam_guardian_aiming(hash)` 只表示“瞄准中”：活跃 aiming laser（本机 runner 或流式 lview）及 pre-shot `aim_grace`；shot 后立即为 false（满足上游测试）。
+  - 新增 `beams.inc: beam_guardian_busy(hash)` = `beam_guardian_aiming(hash)` 或 `beam_recovery(beam_launch_ns/beam_end_ns, now)`（550 ms 发射后/瞄准结束恢复锁）。
+  - `enemies.inc` 中需要防止换主/改目标的四处改用 busy：`guardian_pick` 入口 `if (beam_guardian_busy(...)) return;`、LOSTAIM 的 `gaiming`、host `GUARDLOCK` 的 `firing`、`gpick` 调试日志。
+- 结果：`test_coop_guardian.c` 全部断言保持原样并通过（`test_owner_aim_grace`、`test_follower_aim_grace` 等）。
+
+### 79.2 同时发现并修复：partner 离开后冻结的 GuardianBeamCannon 不解冻
+- fork 在 `beams_frame` 中写的是 `if (rav_n) beam_copies_quiet(c, me, now);`（git 历史显示该条件来自上游 0.6.8 前版本，当前 upstream 为无条件调用）。`beam_copies_quiet` 在 `!beam_copies_near(me)` 时会 `copysrc_thaw` 所有冻结炮塔并清表；但 `rav_n == 0`（伙伴离开/断线）时该函数根本不调用，处于 `ENEMY_SKIP_AI` 的 GuardianBeamCannon 不会被解冻，直到另一个远程玩家出现。上游测试 `test_turret_thaw_on_rav0_and_leave_world` 直接暴露了它。
+- 修复：改为无条件 `beam_copies_quiet(c, me, now);`（与当前 upstream 一致）；随后测试通过。
+
+### 79.3 验证
+- 完整构建 exit 0（0.6.9.5 / protocol 128，merge v0.6.9.6 前）；exe `c22bfea583f7f5439535a8945c7cf794ad1b0331aa0530504184044843f8940d`（将被 0.6.9.6 合并构建取代）。
+- 18 网络模式 `NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch **guardian** 均 EXIT=0；`test_coop_guardian` 输出 `PASS all Guardian sync tests`。LEAD-13 关闭。
+- **未实机**：Guardian 炮塔解冻、aim/busy 拆分后的实机目标/换主行为。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

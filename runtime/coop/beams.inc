@@ -663,18 +663,27 @@ static struct { uint64_t actor, unit, action, next_find_ns; uint32_t id; bool is
 static uint64_t copysrc_scan_ns;
 static int beam_copy_kills, beam_copy_dels;
 // (issue #34) True while this Guardian has an active targeting laser (either owned here or streamed from its owner) or
-// is within its brief post-aim pre-shot wind-up, so enemy_owner() does not flip ownership mid-charge and abort the shot.
+// is within its brief post-aim pre-shot wind-up. (GUARDBUSY, 2026-12-21) This is the pre-shot aim lock only; the
+// post-shot / post-aim recovery lock (beam_launch_ns / beam_end_ns, 550 ms) is a separate predicate below. Folding
+// recovery into "aiming" kept the upstream Guardian aim-grace test failing after a shot; callers that must not change
+// owner/target during recovery use beam_guardian_busy().
 static bool beam_guardian_aiming(uint32_t hash) {
     if (!hash) return false;
     uint64_t now = plat_now_ns();
-    struct Enemy *runner = beam_enemy_by_hash(hash);
-    if (runner && (beam_recovery(runner->beam_launch_ns, now) ||
-        beam_recovery(runner->beam_end_ns, now))) return true;
     for (int i = 0; i < BEAM_LASERS; i++)
         if (aimsrc[i].actor && aimsrc[i].hash == hash && aimsrc[i].on && aimsrc_ok(&aimsrc[i])) return true;
     for (int i = 0; i < BEAM_LASERS; i++)
         if (lview[i].hash == hash && lview[i].last_ns && now - lview[i].last_ns < BEAM_AIM_TIMEOUT_NS) return true;
     return beam_aim_grace_active(hash, now);
+}
+// (GUARDBUSY, 2026-12-21) Aiming or in the 550 ms post-shot / post-aim recovery: enemy_owner()/guardian_pick must not
+// flip ownership or change target in this window, and the host GUARDLOCK treats it as firing.
+static bool beam_guardian_busy(uint32_t hash) {
+    if (!hash) return false;
+    uint64_t now = plat_now_ns();
+    struct Enemy *runner = beam_enemy_by_hash(hash);
+    if (runner && (beam_recovery(runner->beam_launch_ns, now) || beam_recovery(runner->beam_end_ns, now))) return true;
+    return beam_guardian_aiming(hash);
 }
 static void copysrc_thaw(int i) {
     if (copysrc[i].ai_frozen && copysrc[i].actor && beam_live(copysrc[i].actor, copysrc[i].unit, copysrc[i].id))
@@ -949,7 +958,10 @@ static void beams_frame(Cpu *c) {
     drop_me(me);
     // (upstream v0.6.8 + our replica frame) both: replica bookkeeping, then the copies' quiet update
     beam_replica_frame(c, now);
-    if (rav_n) beam_copies_quiet(c, me, now);
+    // (GUARDBUSY, 2026-12-21) call unconditionally like upstream: when the partner leaves (rav_n == 0) a following
+    // Guardian's frozen GuardianBeamCannon must still be thawed and its copysrc entry dropped here; guarding this
+    // with `if (rav_n)` left the turret frozen until another partner appeared.
+    beam_copies_quiet(c, me, now);
     if (beamlaser_on()) beam_lasers_view(c, now);
     if (!rav_n) return;  // (nobody else here: nothing to send)
     char text[96];

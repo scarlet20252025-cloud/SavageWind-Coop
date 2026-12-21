@@ -104,8 +104,8 @@
   - 上游后续版本同步（当前 `upstream/main` v0.6.8 `2a406ab`，定期 `git fetch upstream` 对比合并）。
 - **下一步**：逐项审查并补纯函数/网络测试；实机日志用 `python tools/analyze_coop_log.py` 汇总。
 
-## LEAD-13 · v0.6.9 合并后的语义/测试差异（2026-12-18）
-- **状态**：待验证/待讨论（中高）
+## LEAD-13 · v0.6.9 合并后的语义/测试差异（2026-12-18；2026-12-21 GUARDBUSY 已解决：aim/busy 拆分，test_coop_guardian 全 PASS）
+- **状态**：2026-12-21 已解决（§79 GUARDBUSY：`beam_guardian_aiming` 仅 pre-shot 瞄准，550 ms recovery 由 `beam_guardian_busy` 承担；`test_coop_guardian` 全部通过，实机仍待验）
 - **已做**：合入上游 v0.6.9 `a37f491`（protocol 128），解决 gate.inc/coop_net.c 冲突；17 网络模式 + crate + 上游 downed 两测试通过；构建/安装完成（exe `66d8df4f…`）。
 - **新问题**：
   1. `test_coop_guardian.c` 断言 `beam_shot_send` 后 `!beam_guardian_aiming(1001u)` 失败：本分支 `beam_shot_send` 设置 `foe->beam_launch_ns=now`（保持 550ms beam recovery 锁，源自本地 48bc95a），上游测试期望 shot 立即释放 pre-shot grace lock。需决定：保留本地防 owner 换手语义并更新测试，或按上游改回；实机验证 Guardian 炮弹飞行中 owner 是否被换手。（2026-12-20 并入 v0.6.9.4 后上游 CI 仍运行该测试，line 304 依旧失败，见 §71.4 / LEAD-20。）

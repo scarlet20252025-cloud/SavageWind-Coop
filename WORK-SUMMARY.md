@@ -1,6 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
 
+## 2026-12-21 11:00 · GUARDBUSY：Guardian 瞄准/恢复锁拆分 + 炮塔解冻（最新）
+- LEAD-13 解决：`test_coop_guardian.c:304` 失败因 `beam_guardian_aiming` 把 550 ms shot/end recovery 也当瞄准。拆分：`beam_guardian_aiming` 只含瞄准（lview/aimsrc/aim_grace），shot 后立即 false；新增 `beam_guardian_busy` = aiming || recovery；`enemies.inc` 的 guardian_pick 锁、LOSTAIM gaiming、GUARDLOCK firing、gpick 日志改用 busy。测试断言未改。
+- 新修：`beams_frame` 的 `if (rav_n) beam_copies_quiet(...)` 在伙伴离开时跳过解冻，冻结的 GuardianBeamCannon (`ENEMY_SKIP_AI`) 一直不解冻；改为无条件调用。
+- 验证：18 模式 `NET_ALL_OK=1`、crate 0、9 个独立测试全 EXIT=0，`test_coop_guardian` 输出 `PASS all Guardian sync tests`；exe `c22bfea583f7f5439535a8945c7cf794ad1b0331aa0530504184044843f8940d`（0.6.9.5）；未实机。
+
 ## 2026-12-21 02:41 · FARARROW-HEAD：远距无 actor 队友头顶箭头（最新）
 - LEAD-22 残余：`SAVAGEWIND_COOP_ARROWONSCREEN=0` 且 `coop_arrow_head=1` 时，屏幕内 ≤15 m 的 `far_av` 队友（远距 fallback，`actor=0`）既无 edge arrow，又因 `in_tag_frustum_ok` 要求 `ra->actor` 而无头顶箭头。修复：新增 `arrow_head_frustum` 不要求 actor，替换头顶箭头的视锥判定（仍限 `LOOKS_TAG_FAR`、z≥0.3、|x|/|y|≤1.2）；屏幕外/遮挡仍走 edge 分支。
 - 测试：`PASS arrows: overhead arrow frustum accepts far entries without an actor`；构建 exit 0；18 模式 `NET_ALL_OK=1`、crate 0、8 独立测试 EXIT=0；exe `41cef75e3fb8492f17df48196b8ed19b7598dd82f5c1277d20e0abed3d5e45e8`；未实机。

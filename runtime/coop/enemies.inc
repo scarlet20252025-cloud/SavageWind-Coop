@@ -827,7 +827,8 @@ static bool erag_on(void);  // (ENEMYRAG: enemyrag.inc)
 static bool eragdie_on(void);  // (ERAGDIE: enemyrag.inc)
 static bool erag_sending(uint32_t hash);  // (ENEMYRAG: enemyrag.inc)
 #include "beam_watch.inc"
-static bool beam_guardian_aiming(uint32_t hash);  // (issue #34: beams.inc)
+static bool beam_guardian_aiming(uint32_t hash);  // (issue #34: beams.inc) pre-shot aim lock only
+static bool beam_guardian_busy(uint32_t hash);    // (GUARDBUSY: beams.inc) aim or post-shot recovery lock
 static int gdt_get_bool(const char *name);
 static void enemy_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     (void)ctx;
@@ -3253,7 +3254,7 @@ static void guardian_pick(Cpu *c, struct Enemy *e, uint64_t now) {
         float t18c4 = 0.0f;
         if (in_guest(e->actor + 0x18c8)) memcpy(&t18c4, (const void *)(uintptr_t)(e->actor + 0x18c4), 4);
         LOG("[coop] gpick %u: aiming %d st %u l5 %llx b48 %u/%u t18c4 %.1f rav_n %d partner %d fresh %d inworld %d area %d/%08x-%08x tgt_ns %.1f s ago, player %.1f m, target %llx\n",
-            e->hash, beam_guardian_aiming(e->hash), LD32(e->actor + 0x14d8), (unsigned long long)l5,
+            e->hash, beam_guardian_busy(e->hash), LD32(e->actor + 0x14d8), (unsigned long long)l5,
             in_guest(l5) ? LD8(l5 + 0x48) : 0, in_guest(l5) ? LD8(l5 + 0x49) : 0, t18c4,
             rav_n, rav_n ? rav[0].partner : -1, rav_n ? rav[0].fresh : -1,
             rav_n ? !!(rav[0].rs.flags & COOP_FLAG_IN_WORLD) : -1, rav_n ? rav[0].rs.area == enemy_area : -1,
@@ -3276,7 +3277,7 @@ static void guardian_pick(Cpu *c, struct Enemy *e, uint64_t now) {
             }
         }
     }
-    if (beam_guardian_aiming(e->hash)) return;  // (its lock-on runs: never touched)
+    if (beam_guardian_busy(e->hash)) return;  // (its lock-on runs or the shot's recovery: never touched)
     const struct RemoteAv *cand = NULL;
     float dp = 1e9f;
     for (int t = 0; t < rav_n; t++) {
@@ -3362,7 +3363,7 @@ static void enemy_target_frame(Cpu *c, struct Enemy *e, uint64_t now) {
         // avatar for LOSTAIM_AVOID_NS. If the other player is the nearer one, LOSTSWAP moves it to their game.
         // SAVAGEWIND_COOP_LOSTAIM=0: off.
         static int lostaim_c = -1;
-        bool gaiming = !strncmp(e->name, "Enemy_Guardian", 14) && beam_guardian_aiming(e->hash);  // (GUARDIANPICK: aiming = it sees it)
+        bool gaiming = !strncmp(e->name, "Enemy_Guardian", 14) && beam_guardian_busy(e->hash);  // (GUARDIANPICK/GUARDBUSY: aiming or shot recovery)
         if (e->tgt_partner && alert_as(as) && !gaiming && env_on("SAVAGEWIND_COOP_LOSTAIM", &lostaim_c)) {
             if (!e->tgt_lost_ns) e->tgt_lost_ns = now;
             else if (now - e->tgt_lost_ns > LOSTAIM_NS) {
@@ -3818,7 +3819,7 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now) {
         if (!e->guest_runs) player_as_name(c, e->actor, as, sizeof as);
         else if (!coop_net_enemy_runner(e->owner_pid, e->hash, e->owner_ns, &age_s, as, sizeof as) ||
                  age_s > 0.45) as[0] = 0;
-        firing = beam_firing(as) || beam_guardian_aiming(e->hash);
+        firing = beam_firing(as) || beam_guardian_busy(e->hash);
     }
     // The distance vote runs before the combat locks. Keep a healthy
     // runner through collapse and assembly, including guest-to-guest votes.
