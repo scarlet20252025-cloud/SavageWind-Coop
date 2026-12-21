@@ -830,7 +830,7 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 ### 81.7 ACQRETRY + STORYMATRIX（20:27，审计确认的奖励丢失/矩阵误清）
 - **ACQRETRY**（`runtime/coop/gate.inc`）：audit-sync2 确认 — guest 的 grant 在 host 侧 grant backlog（512）满时 `coop_net_send_grant` 返回 false；`acq_send` 已清 `acq.open`，只有 host 走 `recon_repair`，且世界 flag 基线已越过该 flag → guest 的宝箱/任务/神庙奖励永久丢失。新增 `acq_retry[4]` 快照（含已展开的钱包碎片与 small keys 数），guest 失败时保存；`world_frame` 每帧 `acq_retry_frame()` 每 500ms 重试，成功后补发 `EV_ITEM SmallKey` 并移除；`progress_room_reset` 清空队列；重试对已收到该 grant 的 link 依靠接收端 flag 幂等跳过 items。未新增协议字段。
 - **STORYMATRIX**（`runtime/coop/story.inc`）：`story_ev` 原先在 `len == sizeof(EvStory)` 校验之前调用 `story_take_matrix`，畸形/旧版本包会清掉该 origin 的相机矩阵，后续正常过场丢失镜头同步；改为先校验长度再取矩阵。
-- 构建 exit 0，exe `8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`（0.6.9.6 / 128）；18 模式全 PASS、crate 0；**未实机**。未针对 ACQRETRY 新增定向单测（队列满重试场景只有代码级审查）；small keys 仍仅在 grant 成功后发送。
+- 构建 exit 0，exe `8e224c885e60e460f78ebc974b2e2696f2f01b9cab1ce282f714dfe7397227ca`（0.6.9.6 / 128）；18 模式全 PASS、crate 0；9 个独立测试全部 EXIT=0（含 guardian）。随后在 `tests/test_coop_share_idempotency.c` 新增 A8 `test_a8_acq_retry_after_grant_failure`：stub 让 grant 失败一次 → 断言 acq 保存重试（含 keys=2）、500ms 前不重试、仍失败保留、成功后 EV_WORLD 恰一次且补发 SmallKey x2；该独立测试通过。**未实机**。
 
 ### 81.4 验证与产物
 - 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`。

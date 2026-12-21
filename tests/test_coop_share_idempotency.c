@@ -443,8 +443,10 @@ static void guest_call(Cpu *c, uint64_t fn) {
 static bool reload_guard(void) { return false; }
 uint64_t coop_net_player_session(int pid) { (void)pid; return 0; }
 int coop_net_my_id(void) { return 0; }
+static int fake_grant_fail;  // (ACQRETRY) test: fail coop_net_send_grant until cleared
 bool coop_net_send_grant(const EvWorld *w, const EvItem *items, int n, uint64_t *missed) {
     if (missed) missed[0] = 0;
+    if (fake_grant_fail) { if (missed) missed[0] = 1; return false; }
     // Fork's acq_send sends the world flag through the grant API; record it like the upstream test expects.
     if (w) coop_net_send_event(COOP_EV_WORLD, w, (int)sizeof *w);
     for (int i = 0; i < n; i++) coop_net_send_event(COOP_EV_ITEM, &items[i], (int)sizeof items[i]);
@@ -903,6 +905,51 @@ static void test_a7_save_busy_defers_gate_writes(void) {
     printf("PASS test_a7_save_busy_defers_gate_writes\n");
 }
 
+// (ACQRETRY, 2026-12-21) A refused guest grant is kept and retried; the small keys go out only once it succeeds.
+static void test_a8_acq_retry_after_grant_failure(void) {
+    Cpu c = {0};
+    (void)c;
+    memset(&acq, 0, sizeof acq);
+    acq.open = true;
+    acq.w.hashid = 4242;
+    snprintf(acq.w.flag, sizeof acq.w.flag, "Retry_Test_Flag");
+    acq.n = 1;
+    snprintf(acq.items[0].name, sizeof acq.items[0].name, "Obj_Test");
+    acq.items[0].count = 1;
+    acq.keys = 2;
+    acq_retry_n = 0;
+    sent_ev_n = 0;
+    fake_now_ns = 1000000000000ull;
+    fake_grant_fail = 1;
+    acq_send();
+    assert(!acq.open);              // the open acquisition was flushed
+    assert(acq_retry_n == 1);       // and kept for retry
+    assert(acq_retry[0].keys == 2);
+    assert(sent_ev_n == 0);         // nothing reached the network while it was refused
+    fake_now_ns += 100000000ull;    // less than the 500 ms retry interval
+    acq_retry_frame();
+    assert(acq_retry_n == 1 && sent_ev_n == 0);
+    fake_now_ns += 500000000ull;    // retry while still refused
+    acq_retry_frame();
+    assert(acq_retry_n == 1 && sent_ev_n == 0);
+    fake_grant_fail = 0;
+    fake_now_ns += 500000000ull;
+    acq_retry_frame();
+    assert(acq_retry_n == 0);
+    int world = 0, key = 0;
+    for (int i = 0; i < sent_ev_n; i++) {
+        if (sent_ev[i].type == COOP_EV_WORLD) world++;
+        if (sent_ev[i].type == COOP_EV_ITEM) {
+            EvItem it;
+            memcpy(&it, sent_ev[i].data, sizeof it);
+            if (!strcmp(it.name, "SmallKey")) key += it.count;
+        }
+    }
+    assert(world == 1);             // the grant was delivered exactly once
+    assert(key == 2);               // small keys followed the successful grant
+    printf("PASS test_a8_acq_retry_after_grant_failure\n");
+}
+
 int main(void) {
     test_a1_generic_flag_idempotency();
     test_a2_menu_share_event_dedup();
@@ -911,6 +958,7 @@ int main(void) {
     test_a5_acq_send_rupees_once();
     test_a6_room_reset_clears_orbcatch();
     test_a7_save_busy_defers_gate_writes();
+    test_a8_acq_retry_after_grant_failure();
     printf("PASS all share idempotency tests\n");
     return 0;
 }
