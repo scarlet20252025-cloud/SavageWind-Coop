@@ -1,6 +1,11 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
 
+## 2026-12-21 11:04 · 合入上游 v0.6.9.6（#146 仅换甲外观 RSTB/加载崩溃修复 + 伙伴装甲 puppet，协议 128）（§80）
+- 合并 `upstream/main` `d78be19`（tag v0.6.9.6，单提交 5 文件 +36/-14，无冲突）：`build_overlay.py patch_look_rstb` 在 look 没有 Pack 目录时不再跳过松散装甲模型遍历，修复装备其护甲时 RSTB 大小不匹配崩溃（c0000005 write at 0x8）；OVERLAY_VERSION → `2026-12-21-lookrstb`；`avatar_puppet` 用 `partner_look()` 为 avatar.look==0 的仅换甲外观选择 `Dm_CoopM*` 装甲 puppet（否则 Dm_CoopA_ 回退）。VERSION/CHANGELOG/HOWTO 升 0.6.9.6。
+- 合并前已提交 GUARDBUSY（§79）：`beam_guardian_aiming` 仅 pre-shot 瞄准、`beam_guardian_busy` 含 550 ms recovery，`test_coop_guardian` 全 PASS；`beams_frame` 无条件调用 `beam_copies_quiet` 修复伙伴离开后冻结炮塔不解冻。
+- 验证：构建 exit 0（0.6.9.6/128）；18 模式 `NET_ALL_OK=1`；crate 0；9 个独立测试（含 guardian）EXIT=0；exe `4339af42bcc3bcb37efdb6baf7d94793a224d2affd1abd4e8f154d78a96c62c2`；**未实机**（仅换甲外观装备不崩、伙伴装甲 puppet 显示）。
+
 ## 2026-12-21 11:00 · GUARDBUSY：解决 LEAD-13 Guardian 测试契约 + 炮塔 rav_n==0 不解冻（§79，仅离线验证）
 - LEAD-13：`beams.inc` 把 `beam_guardian_aiming` 收窄为 pre-shot 瞄准/ grace（shot 后即 false，符合上游断言）；新增 `beam_guardian_busy`（aiming 或 550 ms launch/end recovery）；`enemies.inc` 四处 owner/target/GUARDLOCK 判断改用 busy，保留 recovery 保护。
 - 新发现：`beams_frame` 的 `if (rav_n) beam_copies_quiet(...)` 导致伙伴离开（rav_n==0）时已 `ENEMY_SKIP_AI` 的 GuardianBeamCannon 永不解冻；改为无条件调用（与当前 upstream 一致）。

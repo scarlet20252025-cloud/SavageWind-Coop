@@ -786,6 +786,20 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 18 网络模式 `NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch **guardian** 均 EXIT=0；`test_coop_guardian` 输出 `PASS all Guardian sync tests`。LEAD-13 关闭。
 - **未实机**：Guardian 炮塔解冻、aim/busy 拆分后的实机目标/换主行为。
 
+## 80 合入上游 v0.6.9.6：仅换甲外观的加载崩溃修复与伙伴装甲 puppet（d78be19，2026-12-21 11:04）
+
+### 80.1 上游范围与机制（读取完整 diff）
+- 上游 `f3823dd..d78be19`，tag `v0.6.9.6`，单提交；应用版本 0.6.9.6，protocol 128；5 文件 `+36/-14`：`Co-op/CHANGELOG.md`、`Co-op/COOP-HOWTO.md`、`Co-op/VERSION`、`Co-op/build_overlay.py`、`runtime/coop/avatar.inc`。本 fork 无冲突自动合并（`--no-ff --no-commit` 后仅这 5 个上游文件改动）。
+- **修复（#146，仅换甲模型的外观）**：`build_overlay.py::patch_look_rstb` 原先对某个 look 子目录若没有 `Pack/` 就 `continue`，跳过下方对松散模型（loose armor models）的遍历，这些模型保留原 RSTB 大小 → 装备该护甲时资源查找崩溃（`c0000005 write at 0x8`）。现在即使没有 Pack 目录也继续遍历松散模型并增长对应 RSTB 项；`OVERLAY_VERSION` 更新为 `2026-12-21-lookrstb`（启动时触发 overlay 重建）。
+- **改动（#146，伙伴端装甲 puppet）**：`avatar_puppet`（`armor_puppet`）在 `avatar.look == 0`（例如仅改装甲模型的外观没有 `_M` 人物模型，avatar 保持 Link 的 figure）时用 `partner_look()` 选择 `Dm_CoopM[_]/Dm_CoopM<A..>_<armor>` 副本，存在则用，否则回退 `Dm_CoopA_<armor>`。上游注明“尚未在真实联机中看到渲染：最小测试 overlay 中游戏拒绝创建该装甲件”。
+- 经验：资源大小表（RSTB）与模组文件走查路径必须覆盖“仅有松散模型、没有 Pack 目录”的结构；跳过目录会让后续依赖该表大小的加载崩溃。`Co-op/VERSION` 与 CHANGELOG/HOWTO 均升到 0.6.9.6；与 0.6.9–0.6.9.6 同协议 128（但本 fork 事件 56–64 等要求全员同 fork SHA）。
+- 与 fork 关系：`armor_puppet` 的 fork 改动区域未被触碰，自动合并保留；`Co-op/build_overlay.py` 的补丁应用到 fork 的 overlay 重建步骤。
+
+### 80.2 验证
+- 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `4339af42bcc3bcb37efdb6baf7d94793a224d2affd1abd4e8f154d78a96c62c2`。
+- 18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch/guardian 全部 EXIT=0（`test_coop_guardian` 在 GUARDBUSY 拆分后全 PASS，LEAD-13 关闭）。
+- **未实机**：仅换甲外观（无 Pack 目录的护甲模组）装备不崩、伙伴端显示其装甲模型；ARMOR 合并后的 `partner_look()` puppet 选择；`OVERLAY_VERSION` 变更后首次启动的 overlay 重建。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

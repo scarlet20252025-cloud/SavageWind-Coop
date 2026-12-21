@@ -1,6 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
 
+## 2026-12-21 11:04 · 合入上游 v0.6.9.6（#146）+ GUARDBUSY（最新）
+- 上游 v0.6.9.6（`d78be19`，5 文件无冲突）：仅换甲模型的外观（无 Pack 目录的护甲模组）原先在 `patch_look_rstb` 被 `continue` 跳过，松散装甲模型 RSTB 大小不更新 → 装备即 c0000005 write at 0x8；现无 Pack 也走松散模型遍历，OVERLAY_VERSION→`2026-12-21-lookrstb`。伙伴端 `armor_puppet` 对 avatar.look==0 的仅换甲外观用 `partner_look()` 选 `Dm_CoopM*` 装甲 puppet（否则回退 Dm_CoopA_）。VERSION/CHANGELOG/HOWTO 升 0.6.9.6、协议 128。
+- GUARDBUSY（§79）：`beam_guardian_aiming` 只表示 pre-shot 瞄准/grace，`beam_guardian_busy` = aiming || 550 ms shot/end recovery；`enemies.inc` guardian_pick/LOSTAIM/GUARDLOCK 用 busy；`beams_frame` 无条件调 `beam_copies_quiet` 修复伙伴离开（rav_n==0）后冻结 GuardianBeamCannon 不解冻。`test_coop_guardian` 全部通过（LEAD-13 关闭）。
+- 验证：构建 exit 0（0.6.9.6/128）；18 模式 `NET_ALL_OK=1`、crate 0、9 独立测试 EXIT=0；exe `4339af42bcc3bcb37efdb6baf7d94793a224d2affd1abd4e8f154d78a96c62c2`；未实机。
+
 ## 2026-12-21 11:00 · GUARDBUSY：Guardian 瞄准/恢复锁拆分 + 炮塔解冻（最新）
 - LEAD-13 解决：`test_coop_guardian.c:304` 失败因 `beam_guardian_aiming` 把 550 ms shot/end recovery 也当瞄准。拆分：`beam_guardian_aiming` 只含瞄准（lview/aimsrc/aim_grace），shot 后立即 false；新增 `beam_guardian_busy` = aiming || recovery；`enemies.inc` 的 guardian_pick 锁、LOSTAIM gaiming、GUARDLOCK firing、gpick 日志改用 busy。测试断言未改。
 - 新修：`beams_frame` 的 `if (rav_n) beam_copies_quiet(...)` 在伙伴离开时跳过解冻，冻结的 GuardianBeamCannon (`ENEMY_SKIP_AI`) 一直不解冻；改为无条件调用。
