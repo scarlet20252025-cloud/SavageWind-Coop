@@ -23,7 +23,7 @@
 > **由 AI 辅助编写（Vibe-coded with AI）。** 几乎所有代码、对游戏运作方式的研究、测试和这些文档都是在我的指导下由 AI 编程助手（主要是 Anthropic 的 Claude，以及 OpenAI 的 Codex 和 Google 的 Gemini 的协助）编写的，并由我和我的朋友在线实际游玩测试。我是一名程序员，但我自己只粗略审阅了代码：大部分检查由那些 AI 工具和实际游玩完成。如果你不想使用 AI 制作的软件，现在你知道了。
 
 > [!NOTE]
-> **中文说明**：本文件是 [README.md](README.md) 的中文翻译。本仓库（`scarlet20252025-cloud/SavageWind-Coop`）是在上游 0.6.6 基础上的 fork，额外包含一批联机同步/稳定性修复与 RECON 状态纠错机制；相关记录见 [HANDOVER.md](HANDOVER.md)、[WORK-SUMMARY.md](WORK-SUMMARY.md)、[COOP-UNDERSTANDING.md](COOP-UNDERSTANDING.md)、[VERIFICATION.md](VERIFICATION.md)、[FIXES-PROGRESS.md](FIXES-PROGRESS.md)。
+> **中文说明**：本文件是 [README.md](README.md) 的中文翻译。本仓库（`scarlet20252025-cloud/SavageWind-Coop`）是上游 SavageWind-Coop 的 fork，当前已合入上游 v0.7.0（commit 1306fb2，基于 Savage Wind 0.7.2-beta.1），并额外包含一批联机同步/稳定性修复与 RECON 状态纠错机制；相关记录见 [HANDOVER.md](HANDOVER.md)、[WORK-SUMMARY.md](WORK-SUMMARY.md)、[COOP-UNDERSTANDING.md](COOP-UNDERSTANDING.md)、[VERIFICATION.md](VERIFICATION.md)、[FIXES-PROGRESS.md](FIXES-PROGRESS.md)。
 
 ## 功能特性
 
@@ -51,7 +51,7 @@
 
 ## 快速开始
 
-**你需要：** 一台 Windows PC，装有 [Savage Wind](https://github.com/Revivedx/SavageWindRecomp) **0.7.1-beta.1**，并且已经能正常启动和游玩。
+**你需要：** 一台 Windows PC，装有 [Savage Wind](https://github.com/Revivedx/SavageWindRecomp) **0.7.2-beta.1**（Co-op 0.7.0 要求；0.7.1-beta.1 只适用于旧的 0.6.9.x），并且已经能正常启动和游玩。
 
 1. 从[最新发布](https://github.com/Jaumjvrs/SavageWind-Coop/releases/latest)下载 **`SavageWind-Coop.zip`**。一起玩的所有人需要使用相同版本。
 2. 解压后把里面的 **`Co-op`** 文件夹放进你的 Savage Wind 目录，与 `savagewind.exe` 同级。
