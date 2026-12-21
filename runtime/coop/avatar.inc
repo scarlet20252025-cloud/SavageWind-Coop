@@ -2716,6 +2716,7 @@ static bool puppet_dye_tex_on(void) {
 #define A_DYE_HEAP_ALLOC   0x7000e8c250ull  // (size, heap, align)
 #define A_DYE_HOLDER_CTOR  0x7001319828ull
 #define A_DYE_RES_CACHE    0x70015584c8ull  // (resource handle) -> texture cache or 0
+static uint64_t dye_args_mem;  // guest arg block for A_DYE_HOLDER_INIT (HLE_REBOOT: reset in coop_reset)
 static uint64_t puppet_dye_holder(Cpu *c, uint64_t actor) {
     uint64_t holder = LD64(actor + 0x658);
     // (2026-12-04 twilight) An armor without the ArmorDye tag (Twilight, Armor_210) has a holder that was constructed
@@ -2750,11 +2751,10 @@ static uint64_t puppet_dye_holder(Cpu *c, uint64_t actor) {
         if (!in_guest(holder)) return 0;
         dye_call(c, A_DYE_HOLDER_CTOR, holder, 0, 0);
     }
-    static uint64_t args;
-    if (!args) args = (uint64_t)(uintptr_t)hle_alloc(0x20);
-    if (!args) return 0;
-    ST64(args, 16); ST64(args + 8, heap); ST64(args + 0x10, cache);
-    bool ok = dye_call(c, A_DYE_HOLDER_INIT, holder, args, 0) != 0;
+    if (!dye_args_mem) dye_args_mem = (uint64_t)(uintptr_t)hle_alloc(0x20);
+    if (!dye_args_mem) return 0;
+    ST64(dye_args_mem, 16); ST64(dye_args_mem + 8, heap); ST64(dye_args_mem + 0x10, cache);
+    bool ok = dye_call(c, A_DYE_HOLDER_INIT, holder, dye_args_mem, 0) != 0;
     if (coop_look_log())
         LOG("[coop] looks: puppet dye holder %llx cache %llx %s\n", (unsigned long long)holder,
             (unsigned long long)cache, ok ? "ready" : "failed");

@@ -385,6 +385,7 @@ static bool questbusy_hold(const char *flag);  // (QUESTBUSY: below)
 static bool korok_share_hold(Cpu *c, const EvWorld *w);
 static void korok_hold_reset(void);
 static bool korok_hold_item(const EvItem *it);
+static void korok_note_shared(uint32_t hash);  // (korok.inc: #31 flag turned 0->1 by partner share this session)
 static bool chest_is_ours_now(uint64_t a, uint32_t hid);  // (CHESTMINE, below)
 static bool shared_inv_on(void);
 static bool sharedinv_handles_name(const char *name);

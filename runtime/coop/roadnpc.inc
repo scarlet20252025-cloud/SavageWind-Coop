@@ -206,19 +206,19 @@ static const char *road_talk_get(uint64_t actor) {  // NULL: not the string we e
     if (LD64(st + 8) != st + 0x14 || cap < 0x20 || cap > 0x200) return NULL;
     return (const char *)(uintptr_t)(st + 0x14);
 }
+static uint64_t road_talk_mem;  // guest scratch: a SafeString {vtable, text}, the text at +0x10 (HLE_REBOOT: reset in coop_reset)
 static void road_talk_set(Cpu *c, struct Road *r) {
-    static uint64_t mem;  // guest scratch: a SafeString {vtable, text}, the text at +0x10
     if (!r->talk[0] || !road_talk_on() || road_animal(r->name) || !road_alive(r)) return;
     const char *cur = road_talk_get(r->actor);
     if (cur && (!strcmp(cur, r->talk) || (r->adopted && cur[0]))) return;  // (an adopted one has its own)
-    if (!mem) mem = (uint64_t)(uintptr_t)hle_alloc(0x40);
-    if (cur && mem) {
-        ST64(mem, LD64(A_SAFESTRING_VT_SLOT) + 0x10);
-        ST64(mem + 8, mem + 0x10);
-        memcpy((void *)(uintptr_t)(mem + 0x10), r->talk, sizeof r->talk);
+    if (!road_talk_mem) road_talk_mem = (uint64_t)(uintptr_t)hle_alloc(0x40);
+    if (cur && road_talk_mem) {
+        ST64(road_talk_mem, LD64(A_SAFESTRING_VT_SLOT) + 0x10);
+        ST64(road_talk_mem + 8, road_talk_mem + 0x10);
+        memcpy((void *)(uintptr_t)(road_talk_mem + 0x10), r->talk, sizeof r->talk);
         Cpu saved = *c;
         c->x[0] = r->actor + NPC_TALK_ENTRY;
-        c->x[1] = mem;
+        c->x[1] = road_talk_mem;
         guest_call(c, A_STR_ASSIGN);
         *c = saved;
     }

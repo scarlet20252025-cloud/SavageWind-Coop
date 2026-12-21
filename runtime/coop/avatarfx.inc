@@ -808,6 +808,11 @@ static uint64_t fx_place_live(Cpu *c, uint64_t a, uint64_t h, float up) {  // (u
     }
     return live;
 }
+// (HLE_REBOOT) splash effect handles: allocated once, file scope so coop_reset can drop them on a reboot.
+static uint64_t wade_hs[4];
+static unsigned wade_hi;
+static uint64_t wade_sh[4];
+static unsigned wade_shi;
 static void wadesplash_frame(Cpu *c, uint64_t a, bool swim) {
     static int on_c = -1;
     if (!env_on("SAVAGEWIND_COOP_WADESPLASH", &on_c) || !a || !fx_user(a)) return;
@@ -836,10 +841,8 @@ static void wadesplash_frame(Cpu *c, uint64_t a, bool swim) {
     }
     avl.af_w.vprev = v;
     if (!key) return;
-    static uint64_t hs[4];
-    static unsigned hi;
-    uint64_t h = hs[hi++ & 3];
-    if (!h) h = hs[(hi - 1) & 3] = (uint64_t)(uintptr_t)hle_alloc(0x20);
+    uint64_t h = wade_hs[wade_hi++ & 3];
+    if (!h) h = wade_hs[(wade_hi - 1) & 3] = (uint64_t)(uintptr_t)hle_alloc(0x20);
     if (!h) return;
     memset((void *)(uintptr_t)h, 0, 0x20);
     // (the user's play test 2026-12-17 15:55, video: our own Link landing back in the water makes a second splash with a
@@ -925,10 +928,8 @@ static void avatarfx_frame(Cpu *c, const CoopState *rs) {
         }
         // (fired with a handle, as the game's spin swirl: 'handle live' = the game made a splash effect, 'empty' = the
         // @Blank variant (checked against the speed in spl_small.sh). A small ring: a splash ends by itself.)
-        static uint64_t sh[4];
-        static unsigned shi;
-        uint64_t h = sh[shi++ & 3];
-        if (!h) h = sh[(shi - 1) & 3] = (uint64_t)(uintptr_t)hle_alloc(0x20);
+        uint64_t h = wade_sh[wade_shi++ & 3];
+        if (!h) h = wade_sh[(wade_shi - 1) & 3] = (uint64_t)(uintptr_t)hle_alloc(0x20);
         if (h) memset((void *)(uintptr_t)h, 0, 0x20);
         bool ok = xl_event_h(c, a, "ReactionWater_In", XL_EV_ELINK, h);
         uint64_t live = elink_live_effect(h);

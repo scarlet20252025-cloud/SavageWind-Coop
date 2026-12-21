@@ -1515,7 +1515,17 @@ RT_ON_RESET(coop_reset) {
     outfit_out = 0;
     create_mem = 0;
     bone_mem = 0;
-    if (clean_new) dye_str_mem = dye_load_mem = 0;
+    // (HLE_REBOOT) guest buffers cached across frames are dead after a reboot: drop them so the next boot allocates
+    // fresh ones (hle_alloc never frees and the reset heap reuses the same addresses).
+    hair_tex_mem = 0;
+    ears.mem = 0;
+    memset(ears.acc, 0, sizeof ears.acc);
+    memset(ears.actor, 0, sizeof ears.actor);
+    memset(ears.id, 0, sizeof ears.id);
+    ears.shown[0] = 0;
+    memset(wbinds, 0, sizeof wbinds);  // (wbind is wbinds[wb_slot]: mem + the old puppet actor / bind state)
+    wb_slot = 0;
+    dye_str_mem = dye_load_mem = 0;
     hurt_color_mem = 0;
     mat_uniform_mem = 0;
     looks_reset();
@@ -1587,7 +1597,31 @@ RT_ON_RESET(coop_reset) {
     memset(yigarep, 0, sizeof yigarep);
     yigarep_w = 0, yigarep_npc = 0, yigarep_inject = 0, yigarep_kill = 0;
     yigarep_give();
+    rguard_had_world = false;
+    memset(kor_shared, 0, sizeof kor_shared), kor_shared_w = 0;
     arrow_fly_reset();
     sharedinv_reset();
     rest_reset();
+    // (HLE_REBOOT) cached hle_alloc pointers that outlive a frame in other subsystems: all dead after a reboot.
+    memset(&avl, 0, sizeof avl);
+    avl.sw_was_anim = -1;
+    memset(&rip, 0, sizeof rip);
+    memset(&wfx, 0, sizeof wfx);
+    memset(&chemfx, 0, sizeof chemfx);
+    memset(&boltfx, 0, sizeof boltfx);
+    memset(&champ, 0, sizeof champ);
+    memset(&stasisfx, 0, sizeof stasisfx);
+    memset(&magbeam, 0, sizeof magbeam);
+    memset(&fik, 0, sizeof fik);
+    memset(kor_stand, 0, sizeof kor_stand);
+    hitsnd_mem = 0, hitspark_mem = 0;
+    stalpart_mem = 0;
+    tp_warp_mem = 0;
+    door_ai_mem = 0, door_native_mem = 0;
+    gf_buf = 0;
+    ew_mem = 0;
+    dye_args_mem = 0;
+    memset(wade_hs, 0, sizeof wade_hs), wade_hi = 0;
+    memset(wade_sh, 0, sizeof wade_sh), wade_shi = 0;
+    road_talk_mem = 0;
 }
