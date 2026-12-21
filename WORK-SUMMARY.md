@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 22:11 · 力之试炼守护者卡地底（MINIFLOOR，最新）
+- 用户 22:06：力之试炼的怪老是卡地底。日志（旧进程 3956，CDungeon/Dungeon074，Enemy_Guardian_Mini_Junior_Wipe 4225218943）可见 guest 跟随（AI off）与接管（AI on）多次交替，无位置日志。
+- 修改 `enemies.inc enemy_follow` 常规跟随分支：除 body+0x1a0 外，同时把 +0x1b0/+0x1c0/+0x250 三份位置副本写为 `e->shown`（原有注释指出不更新这些副本会跳回旧位置）；避免接管恢复 AI 时读回过时的地底位置。exe `e5aa31dd8313c742ae05d3d0363dc834fc0df9d0842c5a68db37e82d4e789fde`；构建 exit 0、18 模式+crate PASS；**未实机，基于代码/日志推断**。
+
 ## 2026-12-21 21:41 · 神龛石球对象反复 claim 1/抖动（OBJBODYRELINK，最新）
 - 用户 21:36：球的物理同步又出现严重问题。日志（旧进程 PID 3956，Dungeon031）：StoneBall `984826922` 重复 `is the other player's now (claim 1, player 2)` 70+ 次，多个 StoneBall/IronBall 在生成 1 反复被认领，`socket ... one physics landing (claim 1)` 重复，`2 shared objects known (+2)` 重复（对象表清空重填）。
 - 根因：`obj_alive` 要求 `rb+0x78==body`；活 actor 刚体被替换时旧对象条目被删除，`obj_found` 重新加入为 owner=0/gen=0，owner/rest/matched 丢失，双方反复 claim 1。

@@ -870,6 +870,14 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 
 ### 83.3 状态
 - 构建 exit 0，exe `82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`（0.6.9.6/128）；18 模式全 PASS、crate 0；**未实机**（用户当前进程仍未重启：PID 3956 为 19:25 启动的旧 exe 4339af42）。需重启到最新 exe；首次启动还会因 PLAYERROD 的 `OVERLAY_VERSION=2026-12-21-rodview` 重建一次 overlay（约 4 分钟）。
+## 84 力之试炼守护者（Guardian Mini）卡地底（MINIFLOOR，2026-12-21 22:11）
+
+- 用户 22:06 反馈“力之试炼的怪老是卡地底”，附神龛内截图；当场日志（旧进程 PID 3956，区域 `CDungeon/Dungeon074`，`Enemy_Guardian_Mini_Junior_Wipe 4225218943`）：guest 以跟随（AI off）接收主机姿态，经历 `follows the other side` → `this side runs it now (AI on)` → 再次 `follows the other side` 多次交接；日志无位置/卡地底直接证据（未打印坐标）。
+- `runtime/coop/enemies.inc enemy_follow`：有物理体的跟随副本每帧只写 `body+0x1a0 = e->shown`；同一函数已有注释指出 body 还有 `+0x1b0 / +0x1c0 / +0x250` 三份位置副本，不一起写会“跳回旧位置”。交接恢复 AI 后，游戏物理可能读取未更新的位置副本（守护者刚从地下折叠/出场的旧位置），把模型/碰撞体拽回地下卡住。
+- 修复 `MINIFLOOR`：在 `enemy_follow` 常规跟随分支把四个位置字段都写为 `e->shown`（与既有 yiga_snap 分支一致）；不改姿态/旋转、动画、协议。
+- 证据边界：基于代码注释与日志交接时序的合理修复，**未证实**是“卡地底”唯一/直接原因（无坐标日志）；未实机。
+- 构建 exit 0，exe `e5aa31dd8313c742ae05d3d0363dc834fc0df9d0842c5a68db37e82d4e789fde`（0.6.9.6/128）；18 模式 PASS、crate 0。用户仍在旧进程 PID 3956（19:25 启动），所有新修均未加载；需完全退出重开（首次因 PLAYERROD 重建 overlay 一次）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
