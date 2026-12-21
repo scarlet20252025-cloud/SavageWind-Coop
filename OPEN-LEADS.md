@@ -130,7 +130,7 @@
 - **代码入口**：`runtime/coop/runes.inc`（ice_frame together）、`runtime/coop/objects.inc`（obj_name skip、obj_is_shrine_hazard、adoption/send priority）。
 
 ## LEAD-16 · 退出 Vah Ruta 回主世界创建 avatar 时崩溃（`no function at f800000070010965`）
-- **状态**：待实机/待定位（高，2026-12-18 23:57 旧构建）
+- **状态**：**根因已定位并修复（HLE_REBOOT，2026-12-22，待实机验证）**。4 次同签名崩溃（12-18 23:57、12-21 22:49、12-22 00:18、00:40，垃圾值 f800000070010965 / 1bc320073657266("fres") / 746f6f52("Root")）均在菜单退出联机→reboot 后；hle_alloc 堆重置但 hair_tex_mem/ears.mem/wbind.mem/dye_* 等静态 HLE 缓存未清，旧地址被新 boot 的 bmod 节点占用、旧缓存写入覆盖节点 vptr（aim.inc:157 遍历节点虚函数时崩）。`coop_reset` 现无条件清零全部跨帧静态 HLE 缓存；见 §86.2。**未实机**；LEAD-30 亦记。
 - **现象/证据**：`exit.log` 23:57:48 退出码 `0xC0000409`；日志 56247 `FATAL: no function at f800000070010965 (lr=7001096d10 …)`，x8=`f800000070010965`；guest frames `7001524f1c 700151f66c 70015151ac 7000ef6454 7000f94638 7000eb08a8 7000eb0204 7002645d40 700264c4c4`。前 15 行：`local area MainField` → `spawn Dm_CoopLinkS`（player 0 的 avatar）→ `spawn Dm_CoopA_Armor_002_Head` → `look: … 3 texture(s) of Model/LnkV.Tex bound` → `bmod: 2369 allocated` → `look: avatar body hidden under "Dm_CoopA_Armor_002_Head"` → `looks: avatar of player 0 in colour 6 ...` → FATAL。日志保存在 `E:\肥鱼不乐园\botw-coop-research\collected-logs\crash-20261218-2357\savagewind.log`（未提交）。
 - **假设**：guest 间接调用目标被破坏（高 32 位 `f8000000`，低 32 `70010965`）；与 LEAD-01（HLE 分配/对象损坏）或 LEAD-06（读档/过场崩溃族）同域，或 avatar/looks 设置时对已释放/未完成对象取 vtable。**注意该崩溃发生在旧构建 `6d0156ab…`（21:54 进程）**，是否在新构建复现未知。
 - **下一步**：新构建复现后立即保存 `savagewind.log`/`exit.log`（`tools\collect_coop_logs.ps1`，先采集再重开）；按 `docs/contact-decisions.md §66` 对齐最后 20 行；可试 `SAVAGEWIND_COOP_HAIRTEX=0`、`SAVAGEWIND_COOP_BMODREUSE=1` A/B；用 capstone 对 `swgame.dll+0xc44f3a9 / +0xc4338fa / +0xab0b994`（host 帧）与 guest 0x7001096d10 定位调用来源。
@@ -249,7 +249,7 @@
 - **队友传送走后残留抽搐躯体（19:56 用户截图）**：队友（player 0，非 avatar 本体）传送离开后，原位置留下由头发/护甲/弓等 puppet 组成的抽搐残躯；本机日志 `avatar hidden ... partner not in world` → `avatar despawn 72ec3a4f38 -> 1`，需查 despawn 期间 `pup_drop` 在 `!local_in_world()` 时只 forget 不 despawn、以及 evcalm/tpbuddy 同帧时序；尚未修。
 
 ---
-## LEAD-26 · 磁力持有识别失效 / “各端各自控制自己的东西”（2026-12-21 22:59 日志实证；未改行为，待定位）
+## LEAD-26 · 磁力持有识别失效 / “各端各自控制自己的东西”（2026-12-21 22:59 日志实证；2026-12-22 反汇编定位：mgr+0x318 是磁力组件 this，非 actor/rb/body；只加 MAGDIAG2 诊断，待实机确认后改匹配，见 §85/§87.2）
 - **状态**：高优先级；有明确日志证据，尚未改代码。用户 22:53 补充：“磁力总是看到各自在控制格子的东西（偶发性）”。
 - **证据（`E:/Games/The Legend of Zelda Breath of the Wild v0.7.0/Co-op/play/savagewind.prev.log`，旧进程 3956 的 22:06–22:49 完整日志）**：
   - 用户 6 次磁力抓取（行 34377、80807、81195、90976、134134、134260）全部是：`[coop] magnesis: our rune holds <ptr> (shared object: not in the shared table)`；指针 `72f06d92e8`、`72ec843c18`、`72ec36ec18`、`72ed023df8`、`72eced9428`（两次）。
