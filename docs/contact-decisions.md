@@ -870,6 +870,14 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 
 ### 83.3 状态
 - 构建 exit 0，exe `82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`（0.6.9.6/128）；18 模式全 PASS、crate 0；**未实机**（用户当前进程仍未重启：PID 3956 为 19:25 启动的旧 exe 4339af42）。需重启到最新 exe；首次启动还会因 PLAYERROD 的 `OVERLAY_VERSION=2026-12-21-rodview` 重建一次 overlay（约 4 分钟）。
+## 84 力之试炼守护者卡地底（MINIFLOORLOG，仅诊断，2026-12-21 22:53）
+
+- 用户 22:06 反馈“力之试炼的怪老是卡地底”；22:53 补充：机器人坐电梯上来时，因为物理同步问题有概率被卡住、一直抽搐（可能卡到下面），退出神庙重进就正常；且磁力等物理同步仍有间歇性问题（各端看到各自在控制的东西）。
+- 依据纪律：先前基于 `enemy_follow` 只写 body+0x1a0 的推断补丁（MINIFLOOR，80b754c）属未经证实的猜测，已由 `2fc0c89`（文档）、`f7de58f`（代码）**回退**，不再包含在构建中。
+- 新增只读诊断（MINIFLOORLOG）：`enemies.inc enemy_follow` 对 `Enemy_Guardian_Mini*` 跟随副本每秒打印 `[coop] minipos: <name> <hash> follows, body <b> at x y z | copies (0x1b0) | (0x1c0) | (0x250) | shown ... | AS <as>`。目的：用房主+guest 双端日志判断卡住时物理 body 是否在地底、几份位置副本是否不一致，而不先改行为。
+- 待办：需重开进最新构建后复现时采集**全部端**日志（至少房主与卡住的一侧）；同时收集磁力事件（`magnesis:` / `held by our Magnesis` / `held by the other player's Magnesis` / `frozen by...`）以定位“各端各自控制”的归属分叉。未修改物理/同步行为，未实机验证；**下一步必须先有坐标/归属日志，再设计修复**。
+- 构建 exit 0，exe `303f2655dbffffff3e0e0d689aa6b738332decc427a5d349e247bf482d30671e`（0.6.9.6/128）；contact 与 crate 通过。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

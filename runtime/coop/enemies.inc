@@ -2535,6 +2535,28 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
         }
         enemy_body_slot(c, e, as);
     }
+    // (MINIFLOORLOG, 2026-12-21 22:52, read-only diagnostics - no behaviour change: the user reports the Test of
+    // Strength Guardian Mini is often stuck under the floor; we need actual positions before touching the pose code.
+    // Printed once a second while following, so a host + guest log pair shows whether the body itself is below the
+    // floor or only one of its stale position copies (+0x1b0/+0x1c0/+0x250) is.)
+    if (!strncmp(e->name, "Enemy_Guardian_Mini", 20)) {
+        static uint64_t said_ns;
+        uint64_t tn = plat_now_ns();
+        if (tn - said_ns >= 1000000000ull) {
+            said_ns = tn;
+            uint64_t mb = enemy_body_kept(e);
+            float c1[3] = {0}, c2[3] = {0}, c3[3] = {0};
+            if (in_guest(mb)) {
+                memcpy(c1, (const void *)(uintptr_t)(mb + 0x1b0), 12);
+                memcpy(c2, (const void *)(uintptr_t)(mb + 0x1c0), 12);
+                memcpy(c3, (const void *)(uintptr_t)(mb + 0x250), 12);
+            }
+            LOG("[coop] minipos: %s %u follows, body %llx at %.2f %.2f %.2f | copies %.2f %.2f %.2f | %.2f %.2f %.2f | %.2f %.2f %.2f | shown %.2f %.2f %.2f | AS %s\n",
+                e->name, e->hash, (unsigned long long)mb, e->shown[0], e->shown[1], e->shown[2],
+                c1[0], c1[1], c1[2], c2[0], c2[1], c2[2], c3[0], c3[1], c3[2],
+                e->shown[0], e->shown[1], e->shown[2], e->playing);
+        }
+    }
 }
 
 // (Read from the game's job threads: a stale answer only thaws or freezes one job run.)
