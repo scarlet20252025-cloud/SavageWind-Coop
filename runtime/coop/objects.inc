@@ -1037,6 +1037,34 @@ static void objtrace_line(const struct Obj *o, const CoopObject *ro, bool have_r
 }
 static bool col_near_avatar(const float p[3], float r);
 static int rails_fill(Cpu *c, CoopObject *out, int max);  // (coop/rails.inc)
+// (OBJBODYRELINK, 2026-12-21, live log 21:36: inside a shrine with several StoneBall/IronBall actors the object table was
+// emptied and re-filled every look: "2 shared objects known (+2)" repeated, every claim restarted at "claim 1" and the
+// balls changed hands/twitched. obj_alive also demands rb+0x78 == body; the game can replace the physics body under a
+// still-live actor (shrine ball state / socket changes). The entry was then dropped and re-found as a new object
+// (owner 0, gen 0), so the other side had to re-claim gen 1 over and over. If the actor/unit/id/state is still alive,
+// keep the entry, re-read its main rigid body and continue with owner/gen/history intact.)
+static bool obj_body_relink(Cpu *c, struct Obj *o, uint64_t now) {
+    (void)c;
+    uint64_t a = o->actor;
+    if (!in_guest(a) || !in_guest(o->unit) || LD32(o->unit + UNIT_ID) != o->unit_id ||
+        LD64(o->unit + UNIT_ACTOR) != a || LD8(a + PROC_STATE) == 3)
+        return false;
+    objects_fast_only = true;
+    uint64_t rb = actor_rb(a);
+    objects_fast_only = false;
+    uint64_t body = in_guest(rb) ? LD64(rb + 0x78) : 0;
+    if (!in_guest(rb) || !in_guest(body)) return false;
+    if (rb != o->rb || body != o->body) {
+        LOG("[coop] objects: %s %u rigid body changed under the actor (claim %u, owner %d): relinked\n", o->name, o->hash,
+            o->gen, o->owner);
+        o->rb = rb, o->body = body;
+        memcpy(o->rest, (void *)(uintptr_t)(body + 0x1a0), 12);
+        memcpy(o->last, o->rest, 12);
+        o->have_put = false, o->matched = false, o->changed_ns = now;
+    }
+    return true;
+}
+
 static void objects_frame(Cpu *c) {
     if (!objects_on()) return;
     uint64_t now = plat_now_ns();
@@ -1128,7 +1156,7 @@ static void objects_frame(Cpu *c) {
     static int rr;  // round-robin start among owned objects (more than fit in a packet)
     for (int i = 0; i < obj_n; i++) {
         struct Obj *o = &objs[i];
-        if (!obj_alive(o)) {
+        if (!obj_alive(o) && !obj_body_relink(c, o, now)) {
             // A breakable that vanished near one of us, seen alive just before (not while we were apart): broken
             // here. Not when the other player's break did it (kill_ns), not a copy parked for their carry, and not a
             // copy our following drove while our Link was away from it (our physics, not a break by our player).

@@ -1,5 +1,9 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 21:41 · 神龛石球物理同步抖动（OBJBODYRELINK，§83）
+- 用户：球的物理同步又出现严重问题。日志：Dungeon031 内 StoneBall/IronBall 反复 `claim 1`（984826922 重复 70+ 次）、`socket ... one physics landing (claim 1)` 重复、`2 shared objects known (+2)` 重复 → 对象表被清空重填。
+- 根因：`obj_alive` 要求 rb+0x78==body；活 actor 的刚体被游戏替换后，`objects_frame` 把整条 Obj 删除并由 `obj_found` 以 owner=0/gen=0 重新加入，owner/rest/matched 丢失 → 双方只能反复 claim 1，物理跟随反复重置。
+- 修复：`objects.inc` 新增 `obj_body_relink(c,o,now)`，`!obj_alive` 时 actor 仍活则 `actor_rb` 重读 rb/body 并保留 owner/gen/opid，只刷新 rest/last、清 have_put/matched。构建 exit 0，exe `82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`（0.6.9.6/128）；18 模式 PASS、crate 0；**未实机**。
 ## 2026-12-21 21:27 · 玩家法杖火球/冰/雷弹队友端同步（PLAYERROD，§82）
 - 用户反复反馈陨石杖火球队友看不到；原因是玩家法杖弹丸为无模型 Bullet，旧代码完全没有发现/发送/显示。
 - 实现：`shots.inc` 每2帧扫描并跟踪本地 `FireRodLv*/IceRodLv*/ThunderRodLv*` actor（rod_shots[8]），估算速度，`rod_views` 复用 `CoopShotView` 三个槽位；`coop_net.h` 增加 `COOP_SHOTV_FIREBALL/ICEBALL/THUNDERBALL`；`build_overlay.py` 新增 `Dm_CoopW_FireBall`（Wizzrobe 冰球模型 + Wizzrobe_WeatherFireBall 效果集）、`Dm_CoopW_IceBall`（+Lizalfos_IceBall）、`Dm_CoopW_ThunderBall`（DgnObj_ElectricBallGenerator_B 模型 + ElectricBall），`OVERLAY_VERSION` → `2026-12-21-rodview`（启动重建一次 overlay）；接收端走现有 shots_view 直线插值 puppet，无伤害/AI。`SAVAGEWIND_COOP_RODVIEW=0` 可关。

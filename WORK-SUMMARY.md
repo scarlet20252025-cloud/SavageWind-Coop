@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 21:41 · 神龛石球对象反复 claim 1/抖动（OBJBODYRELINK，最新）
+- 用户 21:36：球的物理同步又出现严重问题。日志（旧进程 PID 3956，Dungeon031）：StoneBall `984826922` 重复 `is the other player's now (claim 1, player 2)` 70+ 次，多个 StoneBall/IronBall 在生成 1 反复被认领，`socket ... one physics landing (claim 1)` 重复，`2 shared objects known (+2)` 重复（对象表清空重填）。
+- 根因：`obj_alive` 要求 `rb+0x78==body`；活 actor 刚体被替换时旧对象条目被删除，`obj_found` 重新加入为 owner=0/gen=0，owner/rest/matched 丢失，双方反复 claim 1。
+- 修复（§83）：`objects.inc` 新增 `obj_body_relink`：`!obj_alive` 但 actor/unit/id/PROC 仍活时重读 `actor_rb`/body 并保留 owner/gen/opid，重置 rest/last/have_put/matched。exe `82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`；构建 exit 0、18 模式+crate PASS；**未实机**（用户仍未重启，最新进程还是 19:25 PID 3956 旧 exe）。
 ## 2026-12-21 21:27 · 玩家法杖火球/冰/雷弹队友端可见（PLAYERROD，最新）
 - 根因：法杖弹丸是无模型 Bullet（FireRodLv* 等），旧代码只同步敌方弹丸与弓箭，队友端没有任何显示。
 - 实现（§82）：`shots.inc` 新增 `rod_frame`/`rod_views` 跟踪本地法杖弹丸并按现有 `CoopShotView` 槽位发送；`coop_net.h` 新增三种 shot-view kind；`build_overlay.py` 生成三个无 AI/物理的球体 puppet（带 elink 效果集：Wizzrobe_WeatherFireBall / Lizalfos_IceBall / ElectricBall）；`OVERLAY_VERSION=2026-12-21-rodview`，下次启动会重建一次 overlay（约数分钟）；接收端用现有 shots_view 沿 `pos+vel*age` 显示，无伤害。`SAVAGEWIND_COOP_RODVIEW=0` 关闭。

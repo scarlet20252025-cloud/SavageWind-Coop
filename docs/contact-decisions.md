@@ -855,6 +855,21 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - `OVERLAY_VERSION` 变更导致下次启动重建 overlay，属预期；如果用户未重启使用旧 overlay，会记录 `[coop] shots: no Dm_CoopW_FireBall in the overlay (old overlay)` 并且看不到。
 - 未新增针对 `rod_frame` 的运行时单测（无游戏环境）；新增 `test_coop_net.c` 对 `COOP_SHOTV_FIREBALL` 通过校验/送达与非法 kind 拒绝的断言；构建 exit 0；18 模式、crate、overlay 测试构建均通过。
 
+## 83 神龛内石球物理同步反复“claim 1”/抖动（OBJBODYRELINK，2026-12-21 21:41）
+
+### 83.1 用户反馈与日志证据
+- 用户 21:36：“球的物理同步又出现了严重问题”。本机日志（player 1 guest，仍在 PID 3956 的旧进程）在 `CDungeon/Dungeon031` 内 t≈7833–7921 连续出现：
+  - `StoneBall 984826922 is the other player's now (claim 1, player 2)` 在同一段日志重复 70+ 次；`StoneBall 1673394131 moved here: ours (claim 1)`、`StoneBall 1185546087 moved here: ours (claim 1)`、`IronBall 2461045263 is the other player's now (claim 1, player 0)` 等同样反复 claim 1；
+  - `socket: StoneBall 984826922 one physics landing (claim 1)` 反复触发；
+  - 稍早 t≈76500（进入神龛前/内）`objects: 2 shared objects known (+2)` 连续重复多次（`obj_n` 被清为 0 后重新发现）。
+- 根因（代码事实）：`obj_alive()` 除 actor/unit/id/PROC_STATE 外还要求 `LD64(o->rb+0x78) == o->body`；游戏在金库/神龛球的状态/插座切换时会替换活 actor 的主刚体，`objects_frame` 的 `!obj_alive` 分支就把整条 `Obj` 从表里删掉，下一轮 `obj_found` 又以新对象重新加入（owner=0, gen=0），于是双方只能不断重新 claim gen 1；owner/rest/matched 全丢 → 后续跟随/落地物理反复重置，表现为球抖动/异常换主。
+
+### 83.2 修复
+- `runtime/coop/objects.inc` 新增 `obj_body_relink(Cpu *c, struct Obj *o, uint64_t now)`：在 `!obj_alive(o)` 时若 actor/unit/unit_id/PROC_STATE 仍存活，则 `actor_rb(a)` 重读主刚体并 `LD64(rb+0x78)` 取 body；有效则只更新 `o->rb/o->body`，重置 `rest/last` 为新 body 位置、`have_put/matched=false`、`changed_ns=now`，**保留 owner/gen/opid 等历史**，并记日志 `rigid body changed under the actor (claim %u, owner %d): relinked`；只有 actor 本身已死或找不到有效刚体时才走原删除分支。
+- 未改协议、未改 `obj_alive` 本身（其它调用点仍要求刚体一致）；无定向单测（场景难以离线合成），构建+既有 18 模式/crate 通过。
+
+### 83.3 状态
+- 构建 exit 0，exe `82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`（0.6.9.6/128）；18 模式全 PASS、crate 0；**未实机**（用户当前进程仍未重启：PID 3956 为 19:25 启动的旧 exe 4339af42）。需重启到最新 exe；首次启动还会因 PLAYERROD 的 `OVERLAY_VERSION=2026-12-21-rodview` 重建一次 overlay（约 4 分钟）。
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
