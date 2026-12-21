@@ -878,6 +878,16 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 待办：需重开进最新构建后复现时采集**全部端**日志（至少房主与卡住的一侧）；同时收集磁力事件（`magnesis:` / `held by our Magnesis` / `held by the other player's Magnesis` / `frozen by...`）以定位“各端各自控制”的归属分叉。未修改物理/同步行为，未实机验证；**下一步必须先有坐标/归属日志，再设计修复**。
 - 构建 exit 0，exe `303f2655dbffffff3e0e0d689aa6b738332decc427a5d349e247bf482d30671e`（0.6.9.6/128）；contact 与 crate 通过。
 
+## 85 磁力持有日志实证与未决问题归档（MAGHOLDLOG，2026-12-21 23:21）
+
+- 用户 22:53 补充“磁力总是看到各自在控制格子的东西（偶发性）”。读取旧进程 `3956` 的完整上一局日志 `savagewind.prev.log`（15,048,090 B，22:06–22:49）：
+  - 6 次磁力抓取（34377、80807、81195、90976、134134、134260）全部为 `[coop] magnesis: our rune holds <ptr> (shared object: not in the shared table)`；整局无任何 `held by our Magnesis: ours (claim N)` 日志。
+  - 34377 抓取 `72f06d92e8` → 34391 `TBox_Field_Iron_NoReaction_Aoc 1244520185 moved here: ours (claim 1)` → 34395 释放 → 打开铁箱获得 `Armor_171_Head`：该对象由普通移动认领路径拿到所有者，未经磁力持有路径。
+  - 80807 抓取 `72ec843c18` 时正处力之试炼神龛：周边 StoneBall（3943900179、2378530785、984826922、2510214219、1673394131）反复 claim 1 / `is the other player's now`，并反复 `objects: 2 shared objects known (+2)`。
+  - `TBox_Field_Iron 1584660469` claim 1–10 在 player 0/2 间交替（31348–33684），疑似磁力搬运下归属来回抢。
+- 解释尚未区分：(a) 抓取时对象尚未被同步表收录，随后被普通移动认领覆盖；(b) `mgr+0x318` 指针类型与表内 `actor/rb/body` 都不相等。倾向 (b) 但**未下结论**；不改行为，先读代码确认指针语义/必要时做只读指针比对。
+- 力之试炼 Guardian Mini 卡地底：用户补充为“机器人坐电梯上来时因物理同步有概率被卡住抽搐、可能卡底下，退出神龛重进恢复”。MINIFLOOR 推断补丁（80b754c）已回退（f7de58f/2fc0c89）；仅保留只读 `minipos` 诊断（20054b5）与最新 exe `303f2655…`。归档见 OPEN-LEADS LEAD-26/27/28/29。全部未实机，不宣称修复。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

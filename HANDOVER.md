@@ -1,6 +1,18 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
-## 2026-12-21 11:04 · 当前最新状态（先读本节）
+## 2026-12-21 23:21 · 当前未解决难题统计（先读本节）
+
+- **当前 exe**：`303f2655dbffffff3e0e0d689aa6b738332decc427a5d349e247bf482d30671e`（0.6.9.6 / protocol 128；含 PLAYERROD、OBJBODYRELINK 等，不含已回退的 MINIFLOOR 猜测；含 MINIFLOORLOG 只读诊断）。
+- **未解决 / 待实证（详见 OPEN-LEADS LEAD-23–29、docs/contact-decisions.md §82–§85）**：
+  1. LEAD-26 磁力持有识别失效：用户 6 次抓取全为“not in the shared table”，`held by our Magnesis` 0 次；MAGHOLD2/MAGSEND 从未实际触发；需确认 `mgr+0x318` 指针类型或抓取时对象未入表。用户报告“各端各自控制各自的东西（偶发）”。
+  2. LEAD-27 力之试炼 Guardian Mini 卡地底/抽搐：发生在电梯/折叠出场阶段，退出神龛重进正常；MINIFLOOR 猜测已回退；仅加 `minipos` 只读日志。需房主+guest 双端日志后再改。
+  3. LEAD-28 神龛 StoneBall/IronBall 反复 claim 1 与对象表清空重填：旧日志实证；OBJBODYRELINK（0c8b905）已入最新构建，待日志确认 `relinked` 是否消除。
+  4. LEAD-24 手持食材材料走远后原地残留（两侧都出现）：HELD2/HELDMATCH 已加固但仍未解，需现场判定能否捡起+两侧 LOOK_LOG。
+  5. LEAD-23 法杖火球/冰/雷弹同步：PLAYERROD 已实现（OVERLAY_VERSION=`2026-12-21-rodview`，首次启动重建 overlay），未实机，元素效果未同步。
+  6. 其它已实现未实机：TPSWIMGUARD、COOKPOTGUARD、AVPUPDROP、LYNELDORMANT、ACQRETRY、STORYMATRIX、OBJBODYRELINK、NETSAVE2 等；LEAD-18/19/20/21/22 残余。
+- **纪律（用户 2026-12-21 22:51 批评后）**：禁止主观推断修复；先取证/只读诊断，能证伪再改行为；猜测补丁必须回退并记录；日志由助手直接读 `Co-op/play/savagewind.log` 与 `savagewind.prev.log`，不反复要求用户重启/发日志。
+
+## 2026-12-21 11:04 · 上一状态快照（已过期，以最新一节为准）
 
 - **分支/版本**：`codex/coop-contact`；已合入 upstream v0.6.9.6（`d78be19`，tag v0.6.9.6），应用 **0.6.9.6 / protocol 128**；fork 修复包含 WOODFIX/HELD2/HELDMATCH/WILDORIGIN/STORYOLDEST/SAVEGUARD-2/FARARROW-HEAD/GUARDBUSY。
 - **当前可运行构建**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 **`82fda26692c0bf494bad278871643dfdd6562864d6c8fae2b0e730b7cfa12198`**（0.6.9.6 / protocol 128）。已安装到本机 Co-op 目录（旧文件备份 `.prev-v696`）；**运行中的进程 33124 仍为 22:09 启动的旧构建，需完整退出重开才生效。**

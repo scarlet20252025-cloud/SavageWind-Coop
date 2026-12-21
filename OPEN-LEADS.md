@@ -226,7 +226,7 @@
 - **构建/测试**：完整构建 exit 0，exe `67bc3c08…`；18 网络模式 + crate + 8 独立测试 PASS；guardian 已知失败 line 304；**未实机**。
 - **2026-12-21 00:26 补充**：MENUDROP2 修复武器轮盘被误判为掉落（§74）；新 exe `92c6b526…`（同版本 0.6.9.5/128）；火球不可见记为 LEAD-23（未修）。
 
-## LEAD-23 · 玩家法杖火球/冰/雷弹在队友端不可见（2026-12-21 00:26，原因已定位，未修）
+## LEAD-23 · 玩家法杖火球/冰/雷弹在队友端不可见（2026-12-21 00:26；21:27 已实现 PLAYERROD，待实机）
 - **2026-12-21 21:27 更新（PLAYERROD，§82）**：已实现离线方案（法杖弹丸跟踪 + CoopShotView 新 kind + 三个 elink 球体 puppet；`SAVAGEWIND_COOP_RODVIEW=0` 关闭；`OVERLAY_VERSION` 提升会触发一次性 overlay 重建）。构建/18 模式/crate/overlay 构建通过；**未实机**，待重启新 exe `794bb95399a82b2660fa048802eac901dd178b3062803b39d6416c1128843ea2` 后验证外观与显示。
 - **状态**：高优先级体验缺口；原因已定位，尚无代码改动。
 - **证据**：`runtime/coop/shots.inc` 仅跟踪敌方弹丸 near enemy（`shot_foe`，5 m）并忽略靠近本端 Link 2 m 内的（`SHOT_OURS_M` "our own rod's shot"）；`shot_view_kind` 对 fire/ice/shock 返回 `COOP_SHOTV_NONE`（"effects with no model: not shown yet"）；`arrows.inc` 只管弓箭。玩家 `FireRodLv1Fire/FireRodLv2Fire/FireRodLv2FireChild` 为 ActorInfo Bullet，elink `FlameBallLv2`、slink `FlameBall`，无 bfres/mainModel。上游 issue #92 第 3 条同样报告 rods VFX 缺失。
@@ -249,6 +249,41 @@
 - **队友传送走后残留抽搐躯体（19:56 用户截图）**：队友（player 0，非 avatar 本体）传送离开后，原位置留下由头发/护甲/弓等 puppet 组成的抽搐残躯；本机日志 `avatar hidden ... partner not in world` → `avatar despawn 72ec3a4f38 -> 1`，需查 despawn 期间 `pup_drop` 在 `!local_in_world()` 时只 forget 不 despawn、以及 evcalm/tpbuddy 同帧时序；尚未修。
 
 ---
+## LEAD-26 · 磁力持有识别失效 / “各端各自控制自己的东西”（2026-12-21 22:59 日志实证；未改行为，待定位）
+- **状态**：高优先级；有明确日志证据，尚未改代码。用户 22:53 补充：“磁力总是看到各自在控制格子的东西（偶发性）”。
+- **证据（`E:/Games/The Legend of Zelda Breath of the Wild v0.7.0/Co-op/play/savagewind.prev.log`，旧进程 3956 的 22:06–22:49 完整日志）**：
+  - 用户 6 次磁力抓取（行 34377、80807、81195、90976、134134、134260）全部是：`[coop] magnesis: our rune holds <ptr> (shared object: not in the shared table)`；指针 `72f06d92e8`、`72ec843c18`、`72ec36ec18`、`72ed023df8`、`72eced9428`（两次）。
+  - 整局 `held by our Magnesis: ours (claim N)` 为 **0 次** ⇒ MAGHOLD2（磁力持有即认领 + gen 提升）与 MAGSEND（磁力对象最高发送优先级）实际从未触发。
+  - 案例 1（行 34377–34395）：抓取后约 2 s 出现 `TBox_Field_Iron_NoReaction_Aoc 1244520185 moved here: ours (claim 1)`（普通“移动认领”路径，不是磁力持有路径），随后松手并打开该铁箱获得 `Armor_171_Head`。说明箱子同步走了普通路径。
+  - 案例 2（行 80807，力之试炼神龛内）：抓取同样不在共享表；同时段周围对象为 StoneBall（3943900179、2378530785、984826922、2510214219、1673394131）反复 `is the other player's now (claim 1, player 0/2)`，并反复 `objects: 2 shared objects known (+2)`（对象表被清空重填）。
+  - 另一铁箱 `TBox_Field_Iron 1584660469`（行 31348–33684）claim 从 1 交替涨到 10（player 0 ↔ player 2），像是两端轮流用磁力搬同一个箱子导致归属来回抢。
+- **两种未区分的解释**：(a) 抓取那一帧对象尚未被 object sync 收录（刚入范围/扫描预算延迟/表被清空），进表后由普通移动认领接管，磁力逻辑没“赶上”；(b) `mb_site.mgr + 0x318` 读到的指针类型与表里的 `actor / rb / body` 都不相等，导致此后 `mag_holding` 永远为假。案例 1 上箱子随后已在表里却仍由 `moved here: ours` 认领，倾向 (b)，但未定论。
+- **下一步（先取证再改）**：读 `magbeam.inc` 与 `objects.inc` 确认 +0x318 指针语义（是否 Havok body / wrapper / unit），必要时在抓取后对邻近候选对象打印 actor/rb/body 指针比对；不要在未确认前改认领/优先级逻辑。当前构建 `303f2655…` 已含原 MAGDIAG 与 MAGHOLD2/MAGSEND 代码，下一次抓取日志可直接看。
+- **入口**：`runtime/coop/objects.inc:248`（`obj_magnesis_held`）、`:1141–1155`（MAGDIAG）、`:1289–1305`（`mag_holding`/MAGHOLD2）、`:1620+`（发送排序中的 `o->mag`）；`runtime/coop/magbeam.inc:43–50`（+0x318/+0x331 用法）；`runtime/coop_net.h`（`COOP_OBJ_*`）。
+- **相关提交**：9abcca4（MAGPROX/MAGHOLD2/MAGSEND/MAGDIAG，未实机生效证据）；0c8b905（OBJBODYRELINK）。
+
+## LEAD-27 · 力之试炼（Test of Strength）Guardian Mini 卡地底 / 抽搐（2026-12-21 22:06 反馈，22:53 补充；猜测已回退，仅只读诊断）
+- **状态**：高优先级体验问题；**未修**。用户 22:53 补充真实情况：“力之试炼的机器人坐电梯上来，但因为物理同步问题，有概率被卡住，所以一直抽搐。可能就卡到底下了，我们退出神庙重进就正常了。”——说明发生在敌人从电梯/折叠出场阶段，重进神龛重置状态后恢复。
+- **日志证据（旧进程 PID 3956，区域 `CDungeon/Dungeon074`，`Enemy_Guardian_Mini_Junior_Wipe 4225218943`；行 104900、105419、105662–105764、106122–106123、106380–106439）**：guest 以跟随（AI off）接收主机动画序列 `FoldWait → DemoFoldWait → Transform → Wait`；期间 `follows the other side (AI off…)` 与 `this side runs it now (AI on)` 多次交替；`106393 gone (own damage 0)` 与出神龛切回 MainField 重合，不是死亡；全日志没有怪物坐标/“卡地底”事件记录，`minipos` 当时不存在。
+- **过程纠正**：先前依据代码注释推断“跟随只写 body+0x1a0、其它位置副本滞留”的 MINIFLOOR 补丁（80b754c）**没有实证**，已由 f7de58f（代码）与 2fc0c89（文档）撤回；当前构建 `303f2655…` 不含该行为改动。
+- **保留的只读诊断（20054b5）**：`enemy_follow` 对 `Enemy_Guardian_Mini*` 跟随副本每秒打印 `[coop] minipos: <name> <hash> follows, body <b> at x y z | copies (0x1b0) | (0x1c0) | (0x250) | shown ... | AS <as>`；不改变物理。
+- **下一步**：等新构建 `303f2655…`（22:54:32 启动的 PID 20852 已加载；`savagewind.log` 直接读取）复现时，对照房主与 guest 两端日志：怪物是否自己（房主/运行侧）卡在地底、还是跟随侧；`minipos` 中 body 与三份副本/`shown` 是否低于地面；交接前后 AS 与位置；同时看 `relinked`。再决定修运行侧 AI/电梯物理还是跟随姿态，不预设结论。
+- **入口**：`runtime/coop/enemies.inc:2200`（`enemy_follow`，诊断插入在 :2538 前）、`runtime/coop/enemies_frame.inc:1817`（follow 调用与接管分支）、`enemy_relink`/`OBJBODYRELINK`。
+
+## LEAD-28 · 神龛内石球/铁球反复 claim 1 与对象表反复清空（旧构建日志；OBJBODYRELINK 后待实机确认）
+- **状态**：已有修复 `0c8b905`（OBJBODYRELINK：活 actor 的主刚体被游戏替换时保留对象条目 owner/gen，仅重连 rb/body）；已装入最新构建，待实机日志确认是否消除。
+- **证据（同上 prev.log，22:06–22:49）**：`StoneBall 984826922 is the other player's now (claim 1, player 2)` 70+ 次；`2378530785`/`1673394131`/`3943900179`/`2510214219` 同样反复 claim 1；`IronBall 2461045263 is the other player's now (claim 1, player 0)` 60+ 次；`socket: StoneBall 984826922 one physics landing (claim 1)` 反复；`objects: 2 shared objects known (+2)` 连续；全段 `rigid body changed` 0 次（旧构建无该逻辑）。
+- **判读**：旧构建里这些重复 claim 1 与对象表清空重填吻合 `obj_alive` 失败（rb+0x78 != body）→ 删除条目 → 重新发现（owner 0/gen 0）→ 双方都从 claim 1 重新抢；对象表重填也可能来自区域/过场重载。新构建若日志出现 `rigid body changed under the actor (claim N, owner M): relinked`，即证实刚体替换这一机制；若仍反复 claim 1 而无 relink，需再查是否有其它 `obj_alive` 失败原因（actor 重建/销毁瞬间、unit/id 改变）。
+- **入口**：`runtime/coop/objects.inc:333`（`obj_found`）、`:1060` 前 `obj_body_relink`、`:1131` 的 `!obj_alive` 处理。
+
+## LEAD-29 · 其它仍待实机确认的物理同步/体验问题（2026-12-21 晚用户反馈汇总）
+- **手持食材等材料走远后原地残留、角色保持手持动作（LEAD-24，两侧都能看到）**：已加固 HELD2/HELDMATCH（`avatar.inc held_items_frame`、`objects.inc obj_near_players` 去 120 m、`obj_player_pos` 回退），但用户 22:06 截图称仍未解决；需复现时判断残留物能否被队友捡起（能捡=变成真实掉落副本；不能=puppet 残留），并采集持有者与观察端两侧日志（`SAVAGEWIND_COOP_LOOK_LOG（注意不是 SAVEGEWIND）=1` 注意真实变量名 `SAVAGEWIND_COOP_LOOK_LOG`）。
+- **磁力/物体归属“偶发各端各自控制”（LEAD-26）**：见上，首要。
+- **力之试炼 Guardian Mini 卡地底（LEAD-27）**：见上，首要。
+- **法杖火球/冰/雷弹队友端可见（LEAD-23）**：21:27 已实现 PLAYERROD（`shots.inc` 本地 rod 弹丸追踪 + 新 `CoopShotView` kind + overlay 球体 puppet `Dm_CoopW_FireBall/IceBall/ThunderBall`，OVERLAY_VERSION=`2026-12-21-rodview`）；未实机，需确认外观/elink 特效显示以及 3 槽与敌方石弹冲突时的取舍；元素命中/反应仍不同步（只做视觉）。
+- **其它已实现未实机项**：TPSWIMGUARD（游泳传送保护）、COOKPOTGUARD（烹饪锅不被远端 out 熄灭）、AVPUPDROP（队友传送后残躯 puppet 清理）、LYNELDORMANT（客人旧存档死亡标记不再杀房主活体人马）、ACQRETRY（guest grant 满队列重试）、STORYMATRIX（先校验长度再消费矩阵）、PLAYERROD、OBJBODYRELINK、MINIFLOORLOG（只读诊断）。
+- **纪律**：用户 22:51 明确批评“不可以这样主观推断修复”；此后物理/同步改动必须先拿到日志证据/失败复现，再改行为；不确证时只加只读诊断，并在仓库记录。
+
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`

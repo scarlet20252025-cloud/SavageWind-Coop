@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 23:21 · 未解决难题归档（OPEN-LEADS LEAD-26–29，§85）
+- 磁力：上一局日志 6/6 抓取 `shared object: not in the shared table`、`held by our Magnesis` 0 次 ⇒ 持有归属/发送优先级逻辑从未触发；未改行为，待确认 +0x318 指针语义（LEAD-26）。
+- 力之试炼 Guardian Mini 卡地底/抽搐：用户说明为电梯上来时物理同步卡住；MINIFLOOR 猜测已回退（f7de58f/2fc0c89），仅保留只读 `minipos` 诊断（20054b5）；当前 exe `303f2655…`；未实机（LEAD-27）。
+- 神龛石球/铁球反复 claim 1 → OBJBODYRELINK 0c8b905 已入最新构建，待 `relinked` 日志确认（LEAD-28）；手持物品残留未解（LEAD-24）；火球 PLAYERROD 已实现未实机（LEAD-23）。
+
 ## 2026-12-21 21:41 · 神龛石球物理同步抖动（OBJBODYRELINK，§83）
 - 用户：球的物理同步又出现严重问题。日志：Dungeon031 内 StoneBall/IronBall 反复 `claim 1`（984826922 重复 70+ 次）、`socket ... one physics landing (claim 1)` 重复、`2 shared objects known (+2)` 重复 → 对象表被清空重填。
 - 根因：`obj_alive` 要求 rb+0x78==body；活 actor 的刚体被游戏替换后，`objects_frame` 把整条 Obj 删除并由 `obj_found` 以 owner=0/gen=0 重新加入，owner/rest/matched 丢失 → 双方只能反复 claim 1，物理跟随反复重置。
