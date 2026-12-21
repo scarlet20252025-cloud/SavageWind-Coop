@@ -822,6 +822,11 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 修改 `runtime/coop/avatar.inc`：新增 `avatar_puppets_release(c)`（`pup_need("")` 释放 armor_pup[3]/gear_pup[7]/held_pup[5]/quiver_pup/nock_pup/glidefx_pup/pouch[2]），在 `avatar_frame` 的 loading/dead 删除、`avatar gone`、`!show` despawn、look 变化 despawn 四个分支中调用，确保 avatar 本体删除同帧清掉全部 puppet。真正 stage load 时 `pup_drop` 仍只 forget（世界会删 actor）。
 - 构建 exit 0，exe `7e7b12bc3d4ee8814c12829d1d80132fcf4a4baebb9350b89cc59922e2581fef`（0.6.9.6 / 128）；18 模式全 PASS；crate 0；**未实机**。
 
+### 81.6 LYNELDORMANT（20:21，人马不可见：只有房主看得到）
+- 用户 20:14 截图/反馈：队友看不到人马（Enemy_Lynel_Senior），只有房主看得到。本机日志（player 1 guest）：`Enemy_Lynel_Senior 1288562591 attached: life 1/1` → `dead in our save (dormant here): told to the partners` → `died here: its flag MainField_Enemy_Lynel_Senior_1288562591 goes to the partners`；同时收到房主对它的伤害（1908/4000），而客人本地因存档 flag=1 一直 dormant（life 1, no body）看不到；之后客人反复把“dead in our save”死亡广播给房主，把房主活着的 Lynel 也杀掉（reload 后短暂 `got up again: life 4000 follows the other side`，随后又 gone/attached dormant 再广播），形成循环。
+- 修改 `runtime/coop/enemies.inc` 的 DEADSAVE 块：客人（`!coop_net_is_host()`）在 `coop_net_remote_enemy_flags(hash,&flags,&age)` 显示对方 fresh 且带 `COOP_ENEMY_LOADED` 时，**不再广播本机存档的死**，改为 `gdt_set_bool(c, dsflag, false)` 清掉本机过期死亡 flag 并记日志 `dead in our save but loaded by the other player: not shared, our flag cleared`；没有对方加载时才仍按原逻辑 `enemy_death_share`。目的：房主当前加载/活着的敌人优先于客人旧存档的死亡状态，不再让客人杀掉房主的活敌人；清 flag 后客人下次加载/当前会话可由房主的 LOADED 状态重新驱动（与日志里 `got up again ... follows the other side` 同一路径）。新增 `gdt_set_bool` 前置声明。
+- 构建 exit 0，exe `0a2e2477631a74fdb150af8caf0e1bb441ae41185f08de71bb27af81c2487278`（0.6.9.6/128）；18 模式全 PASS、crate 0；**未实机**（客人是否立刻看见 Lynel 仍待验证；若本地 dormant actor 不自动复活，需进一步在会话中清除/重建该地图副本）。
+
 ### 81.4 验证与产物
 - 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`。
 - 18 网络模式（含 `multi-farhost`）全部 PASS；crate 0；已有 firewood/drops/net-budget 断言仍在。

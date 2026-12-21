@@ -822,6 +822,7 @@ static bool enemy_set_up(uint64_t a) {  // (LYNELTWIN) past the game's dormant f
 }
 
 static void enemy_death_share(Cpu *c, struct Enemy *e);  // (DEADSAVE: enemies_frame.inc)
+static bool gdt_set_bool(Cpu *c, const char *name, bool val);  // (LYNELDORMANT)
 static bool erag_thrown(uint32_t hash);  // (ENEMYRAG: enemyrag.inc)
 static bool erag_on(void);  // (ENEMYRAG: enemyrag.inc)
 static bool eragdie_on(void);  // (ERAGDIE: enemyrag.inc)
@@ -958,8 +959,24 @@ static void enemy_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
     char dsflag[96];
     if (!e->spawned && !twin && !enemy_set_up(a) && env_on("SAVAGEWIND_COOP_DEADSAVE", &deadsave_c) &&
         snprintf(dsflag, sizeof dsflag, "MainField_%s_%u", e->name, e->hash) > 0 && gdt_get_bool(dsflag) == 1) {
-        LOG("[coop] enemy %s %u: dead in our save (dormant here): told to the partners\n", e->name, e->hash);
-        enemy_death_share(c, e);
+        // (LYNELDORMANT, 2026-12-21, user report "the Lynel is invisible again, only the host can see it"): a guest's own
+        // save had this placed enemy killed in an earlier session, so its game keeps the map copy dormant (life 1, no
+        // body) while the host's save has it alive and fights it. DEADSAVE then told the partners to die too (killing
+        // the host's live Lynel) or the guest stayed unable to see it. A loaded partner copy is the authority for the
+        // session: do not share our stale death; clear our local flag so the game places it alive again (the normal
+        // host kill will set it again). Only when no partner has it loaded do we still share the death.
+        uint32_t rfl = 0;
+        double fage = 99;
+        bool peer_loaded = !coop_net_is_host() && coop_net_remote_enemy_flags(e->hash, &rfl, &fage) && fage < 3.0 &&
+                           (rfl & COOP_ENEMY_LOADED);
+        if (peer_loaded) {
+            bool cleared = gdt_set_bool(c, dsflag, false);
+            LOG("[coop] enemy %s %u: dead in our save but loaded by the other player: not shared, our flag cleared (%s)\n",
+                e->name, e->hash, cleared ? "ok" : "set refused");
+        } else {
+            LOG("[coop] enemy %s %u: dead in our save (dormant here): told to the partners\n", e->name, e->hash);
+            enemy_death_share(c, e);
+        }
     }
 }
 

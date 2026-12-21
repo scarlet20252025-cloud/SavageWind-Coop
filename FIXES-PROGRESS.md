@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-21 20:21 · 客人本机存档死亡 flag 不再杀房主活体人马（LYNELDORMANT，§81.6）
+- 用户：又看不到人马，只有房主看得到。日志：guest 存档 `MainField_Enemy_Lynel_Senior_1288562591=1` 使本地副本 dormant（life 1 无 body），DEADSAVE 反复把该死亡广播给房主、杀掉房主活 Lynel。修改 `enemies.inc`：客人发现对方 fresh 且 `COOP_ENEMY_LOADED` 时不再 `enemy_death_share`，改调 `gdt_set_bool(c,dsflag,false)` 清本机过期死亡 flag 并记日志；无对方加载保持原逻辑。构建 exit 0，exe `0a2e2477631a74fdb150af8caf0e1bb441ae41185f08de71bb27af81c2487278`；18 模式 PASS、crate 0；**未实机**。
+
 ## 2026-12-21 20:11 · 队友传送离开残留抽搐躯体清理（AVPUPDROP，§81.5）
 - `avatar_frame` 删除 avatar 的四个分支（loading/dead、avatar gone、!show despawn、look 变化）新增 `avatar_puppets_release(c)`：同帧释放 armor/gear/held/quiver/nock/glidefx/pouch puppets，防后续清理帧提前返回或 `!local_in_world()` 只 forget 不 despawn 留下抖动的 NPC puppet。构建 exit 0，exe `7e7b12bc3d4ee8814c12829d1d80132fcf4a4baebb9350b89cc59922e2581fef`；18 模式 PASS、crate 0；**未实机**。
 
