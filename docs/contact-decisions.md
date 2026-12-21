@@ -907,6 +907,23 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 18 网络模式（含 multi-farhost）`NET_ALL_OK=1`；crate 0；**13 个独立测试全部 PASS**：beast、downed、downed_die、enemy_event、guardian、korok_dedup、multi、objects、orbcatch、reload、share_idempotency、shrine_korok、yiga_reload。
 - 未实机；未安装（原因见 86.1）。
 
+## 87 23:39 传送加载崩溃取证 + 磁力组件指针只读诊断（MAGDIAG2，2026-12-22 02:13）
+
+### 87.1 23:39:15 地图传送加载期 read at 0x8（另一崩溃签名，未修）
+- 保全日志 `collected-logs/crash-20261221-2339/savagewind.log:6627–6739`：maptp 对 player 0 箭头按 A → travel 到 H-3/StartPos_Tower10 → `Demo005_0` 起止 → `avatar gone` → `screen dark` → `objects: forgotten` → `[plat] read at 0x8`（host pc `swgame.dll+a576dbc` = guest `0x7000f765cc`+0x1bc，`mov r13,[r13+8]` 且 r13=0；栈全在 main 的游戏事件/场景加载函数 0x7000e95xxx/7001126xxx/7000c3xxx/7000c5xxx/700151xxxx；x6/x7 含 `CameraEventMovePos`）。
+- 调用链：`mapmark.inc:265` → `coop_tpbuddy_request` → `tpbuddy.inc` `tp_warp` 的 `guest_call(A_WARP_EVENT 0x7000e81a30)`；加载窗口内 `tpbuddy_frame` 只调 `tp_cover_start`（仅写原子+LOG）；唯一紧邻的写操作是 `AVPUPDROP` 的 `avatar_puppets_release`（avatar.inc:4389–4397 在 `avatar gone` 分支做 11+ 次 `A_DELETE_ACTOR`）。
+- 同进程上一局同构建 0.6.9.6/0.7.1 成功完成相同传送两次（20.9s / 21.8s，均有 hairneck）；崩溃局 look=0 无 hairneck、未到 weather/tpcover/Demo005_1。
+- 假设：H1（中-强）游戏 0.7.1 guest fast-travel 加载时 `CameraEventMovePos` 链空读，游戏自身间歇 bug；H2（中-弱）AVPUPDROP 在加载开始同帧删 puppet 扰动卸载中的 actor/事件容器（成功局同版本也执行）；0.7.2 release 提到 #1709 fast travel 后 DLSS/FSR/TAA 绑定越界崩溃，但那是渲染绑定路径，与本处 guest CPU 空读不同。
+- 下一步（需游戏与实机）：先把 Savage Wind 升 0.7.2-beta.1，在相同存档/目标/DLSS-FSR 配置重复传送 5–10 次，看是否复现及是否出现 `[nvn] ... outside the game's memory: unbound`；若仍复现，用 `SAVAGEWIND_COOP_AVPUPDROP=0`（若源码开关名一致）做 A/B，并在 avatar gone 分支打印 local_in_world()/despawn 计数、崩溃回调 dump x0+0x180/+0x188。本轮未改代码。
+
+### 87.2 磁力持有识别：mgr+0x318 是磁力组件自身 this（MAGDIAG2 只读诊断）
+- LEAD-26 调查（只读反汇编 swgame.dll guest `0x7000b99e9c`，host `0x91381c0`）：x0=this 先确认 `[this+8]` 指向对象的 `+0x190`（physics instance）非空，再对 manager `0x7001e15f18` 的 `+0x318` 做 CAS，空时写入 x0；其它位置把它与当前对象/this 比较。因此 **mgr+0x318 是磁力组件 this**，不是 Actor / Havok body / RigidBody；`[this+8]` 才是它所属的 actor（+0x190 为 physics instance）。对象表 `objs[]` 只存 actor/rb/body，所以 MAGDIAG 的 `held by our Magnesis` 永远不匹配。
+- 日志证据：`collected-logs/...-2339/savagewind.log:3415` 抓取 `72ece742e8` 报 not in table，而 `:3420` 铁箱 608422654 已从 claim 1→2（说明对象一直留在 objs[]，排除“抓取时尚未入表”）；整局 `held by our Magnesis` 0 次。
+- 本轮只加只读诊断 `MAGDIAG2`（objects.inc）：抓取时额外打印 `component <this> owner actor <[this+8]> physics instance <actor+0x190> (shared object: ...)`；**未改任何认领/匹配行为**。下一局若日志显示 `owner actor` 命中 objs 中某对象，再把 `mag_owner == o->actor` 加入 mag_holding 匹配（保留现有 rb/body/actor 三项）。
+
+### 87.3 验证
+- 构建 exit 0，exe SHA-256 `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`（0.7.0/protocol 128）；18 网络模式 `NET_ALL_OK=1`、crate 0、13 独立测试 PASS；未实机；未安装（游戏仍 0.7.1-beta.1，须先升 0.7.2-beta.1）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

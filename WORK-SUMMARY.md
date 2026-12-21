@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 02:13 · 传送加载 0x8 取证 + MAGDIAG2（最新）
+- 23:39 地图传送加载崩溃（guest 0x7000f765cc+0x1bc 读 0x8，CameraEventMovePos）：栈全在游戏事件/场景加载，加载窗口 co-op 只有 AVPUPDROP 删 puppet（同构建同路径成功 2 次）→ 疑游戏 0.7.1 自身间歇 bug；待升 0.7.2-beta.1 后复测与开关对照，本轮未改代码。
+- 磁力：LEAD-26 反汇编证实 mgr+0x318 为磁力组件 this（[this+8]=actor，+0x190=physics instance），所以旧 MAGHOLD2 永不匹配；本轮只加只读 `MAGDIAG2` 日志打印 component/owner actor/physics instance，待实机确认后加 owner==o->actor 匹配。exe `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`；18 模式+crate+13 独立测试 PASS。
+
 ## 2026-12-22 01:51 · 合入上游 v0.7.0 + HLE_REBOOT（最新）
 - 上游 v0.7.0（`1306fb2`，v0.7.2-beta.1 基座，#152 ENEMYEVENT/#154 可破坏物与滚石/#155 RELOADGUARD/#156 Korok）：8 文件 17 处冲突已解，保留 fork 本地修复；13 个独立测试全 PASS（含新增 enemy_event/korok_dedup/objects/reload，fork 适配只加桩不改断言）。
 - HLE_REBOOT：定位并修复伙伴 avatar 护甲 puppet 反复 `FATAL no function at … lr=7001096d10`（"fres"/"Root"）：菜单退出 co-op→reboot 后 hle_alloc 堆复用，但 `hair_tex_mem/ears.mem/wbind.mem/dye_*` 等静态 HLE 缓存未在 coop_reset 清零，旧指针写入覆盖新 bmod 节点 vptr；现已清零全部跨 boot 静态 HLE 缓存。未实机。

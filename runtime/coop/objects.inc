@@ -1299,6 +1299,18 @@ static void objects_frame(Cpu *c) {
                 if (objs[k].actor == mag_held || objs[k].rb == mag_held || objs[k].body == mag_held) { mn = objs[k].name; break; }
             LOG("[coop] magnesis: our rune %s %llx (shared object: %s)\n", mag_held ? "holds" : "released",
                 (unsigned long long)mag_held, mag_held ? mn : "-");
+            if (mag_held) {
+                // (MAGDIAG2, 2026-12-22, read only) disassembly of the game's Magnesis component (guest 0x7000b99e9c)
+                // shows manager+0x318 is that component's own this; [this+8] is the object (actor) it belongs to, whose
+                // +0x190 is its physics instance. Log them to confirm the match before changing ownership code.
+                uint64_t owner = in_guest(mag_held) && in_guest(mag_held + 8) ? LD64(mag_held + 8) : 0;
+                uint64_t pi = in_guest(owner) && in_guest(owner + 0x190) ? LD64(owner + 0x190) : 0;
+                const char *on = "not in the shared table";
+                for (int k = 0; k < obj_n; k++)
+                    if (objs[k].actor == owner) { on = objs[k].name; break; }
+                LOG("[coop] magnesis: component %llx owner actor %llx physics instance %llx (shared object: %s)\n",
+                    (unsigned long long)mag_held, (unsigned long long)owner, (unsigned long long)pi, on);
+            }
             mag_said = mag_held;
         }
     }

@@ -1,5 +1,9 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 02:13 · 传送加载 0x8 崩溃取证；磁力组件指针诊断 MAGDIAG2（§87）
+- 23:39 地图传送加载 read 0x8：栈全在游戏 fast-travel 场景加载（guest 0x7000f765cc+0x1bc），x6/x7 含 CameraEventMovePos；加载窗口 co-op 仅 AVPUPDROP 删 puppet 紧邻（同版本成功 2 次），假设游戏 0.7.1 自身 bug，待 0.7.2 复测；未改代码。
+- LEAD-26：反汇编证实 mgr+0x318 是磁力组件 this（[this+8]=所属 actor，actor+0x190=physics instance），非 actor/rb/body → 旧匹配永失败。新增只读日志 `magnesis: component … owner actor … physics instance … (shared object: …)`；确认后再改匹配。exe `551db888c85e65c18a1d2a44c005c4feddbd871c5bbb70ce221da2e7959ced73`；18 模式+crate+13 独立测试 PASS。
+
 ## 2026-12-22 01:51 · 合入上游 v0.7.0（0.7.2-beta.1 基座）+ HLE_REBOOT 崩溃修复（§86）
 - 上游 `1306fb2`（tag v0.7.0）：#152 ENEMYEVENT、#154 可破坏物原生删除/滚石 calm、#155 RELOADGUARD Game Over/GSM、#156 Korok 去重、STALRESET 中继；要求 Savage Wind 0.7.2-beta.1（gamelib 2d9ceb7fd82e381e），应用 0.7.0/protocol 128；8 文件 17 处冲突已解，保留 fork 本地增强（ENEMY4P/AGGRO、LYNELSTABLE/HOLD/HANDFAIL、GANDAMAGE、GUARDIANPICK opt-in、DEADSAVE、OBJBODYRELINK、MAG*/STASISCLAIM、NETSAVE2/FARSHARE 等）；测试适配补桩不改断言。
 - **HLE_REBOOT**（崩溃根因修复，待实机验证）：4 次 `no function at … lr=7001096d10` 崩溃均发生于 menu 退出 co-op → reboot 后；崩溃点 aim.inc:157 遍历 bmod 节点虚函数，节点 vptr 被 "fres"/"Root" 等模型数据覆盖。原因：hle_alloc bump 在 RT_ON_RESET 重置，但 `hair_tex_mem`/`ears.mem`/`wbind.mem`/`dye_*` 等静态缓存指针未清，旧 boot 地址被新 boot 复用 → 旧缓存写入覆盖节点。`coop_reset` 现清零全部跨帧静态 HLE 缓存（含 avl/rip/wfx/chemfx/boltfx/champ/stasisfx/magbeam/fik/hitsnd/stalpart/tp_warp/door_*/gf_buf/ew_mem/wade_hs/wade_sh/road_talk_mem 等）。
