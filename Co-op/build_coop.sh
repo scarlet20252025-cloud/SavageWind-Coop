@@ -7,7 +7,7 @@
 # Run it through Co-op\build_coop.ps1 (it checks the tools first), or from Git Bash / MSYS2 UCRT64 in the repo root:
 #   bash Co-op/build_coop.sh
 # Needs (tools\setup_windows.ps1 installs them): MSYS2 UCRT64 at C:\msys64 (clang, make, windres) and the python.org
-# Python 3.12. Downloads only the Python package oead (from PyPI, with pip) the first time.
+# Python 3.12. Downloads only the Python packages oead and zstandard (from PyPI, with pip) the first time.
 set -euo pipefail
 # If it differs, the files the id is made from changed (or the clone has CRLF line endings) and the launcher would
 # refuse to start, so the build stops.
@@ -47,7 +47,7 @@ clang -O2 -municode -mwindows Co-op/launcher/coop_launcher.c build/coop-launcher
 echo "== 3/4 portable Python with oead (for the one-time setup on the player's PC)"
 venv=build/coop-py-venv
 [[ -x $venv/Scripts/python.exe ]] || "$py312" -m venv "$venv"
-"$venv/Scripts/python.exe" -m pip install -q --disable-pip-version-check oead==1.3.0
+"$venv/Scripts/python.exe" -m pip install -q --disable-pip-version-check oead==1.3.0 zstandard
 COOP_PY_OUT="$(cygpath -w "$root/build/coop-py")" COOP_PY_SITE="$(cygpath -w "$root/$venv/Lib/site-packages")" \
     "$venv/Scripts/python.exe" Co-op/make_portable_py.py
 

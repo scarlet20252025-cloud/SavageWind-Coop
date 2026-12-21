@@ -3986,7 +3986,9 @@ static void enemy_owner(Cpu *c, struct Enemy *e, uint64_t now, bool host_busy) {
         // only its own AI wakes it (test_enemy_pause.sh: else nobody ran it for the whole menu). Both busy: as it is.
         float bp[3], br[4];
         double bage = 99;
-        bool fresh = coop_net_remote_enemy_pos(e->hash, bp, br, &bage, NULL, 0) && bage < ENEMY_EVENT_POS_MAX_AGE;
+        // (ENEMYEVENT-FIX, 2026-12-22) judge freshness by the busy runner's own link, not the merged hash sample (which
+        // could come from another guest that still sends this hash): otherwise a busy guest's enemy is never taken back.
+        bool fresh = coop_net_enemy_pos_of(gid, e->hash, bp, br, &bage) && bage < ENEMY_EVENT_POS_MAX_AGE;
         if (e->guest_runs && !host_busy && !fresh) {
             e->guest_runs = false;
             e->busy_take = true;

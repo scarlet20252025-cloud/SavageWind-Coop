@@ -1312,6 +1312,9 @@ static void world_event(Cpu *c, uint16_t type, const uint8_t *data, int len) {
             LOG("[coop] progress: deferred failed flag %s\n", w.flag);
             return;
         }
+        // (#156 KOROKDEDUP, restored after the v0.7.0 merge dropped this upstream call): a Korok already found by us is
+        // not counted as partner-found when its shared flag arrives, so a new partner Korok still shows its scene.
+        if (w.hashid && strstr(w.flag, "_Npc_HiddenKorok")) korok_note_shared(w.hashid);
         if (global_prog) orbcatch_flag(w.flag, area, plat_now_ns());
         if (!w.hashid) quest_take_note(w.flag);  // (QUESTTAKE)
         session_flag_record(w.flag, w.hashid, w.area);

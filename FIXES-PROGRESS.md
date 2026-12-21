@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 03:22 · AUDIT-070 修复（§92）
+- 恢复 `korok_note_shared()`（gate.inc 合并误删，伙伴新 Korok 不播场景）；ENEMYEVENT busy 新鲜度改用 `coop_net_enemy_pos_of(gid,...)`；coop_reset 清 `rguard`；Makefile 补 coop_net 头/inc 依赖；build_coop.sh 便携 Python 补 zstandard；CI 加 contact/flow/sync。exe `2776919113d0d5185cc4162da31011f2ba2142dabc4648c53da1dc169f51602a`；18 模式+crate+13 独立测试 PASS；未实机。
+
 ## 2026-12-22 03:02 · 手持材料浮空只读诊断 HELDDIAG（§91）
 - 代码审查：伙伴端浮空物最可能是 `Dm_CoopW_Item` puppet 在 `pup_drop` 时 `pup_alive=0` 或 `!local_in_world` 只 forget 不 despawn 而冻结；Item_ 不进 objects、本地动画未被覆盖。新增 LOOK_LOG 下 `held item puppet … dropped (...)` 诊断；未改行为。exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`；18 模式+crate+13 独立测试 PASS。
 

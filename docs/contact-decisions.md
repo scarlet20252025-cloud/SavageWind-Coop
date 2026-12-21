@@ -956,6 +956,17 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 本轮只加**只读日志** `HELDDIAG`（avatar.inc held_items_frame 丢弃 puppet 时；需 `SAVAGEWIND_COOP_LOOK_LOG=1`）：打印被丢弃 puppet 名、box 名/`ok`、`pup_alive`、`local_in_world`、puppet area 与当前 area、show；用于实机确认是否 `alive=0` 或 `!in_world`（只忘不删）。未改删除/同步行为。
 - 验证：构建 exit 0，exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；未实机；已安装到 Co-op 并刷新交付。
 
+## 92 v0.7.0 合并后审计修复（AUDIT-070）：Korok 去重恢复、busy 新鲜度按 runner、rguard 重置、构建依赖/zstandard/CI（2026-12-22 03:22）
+
+- **高：恢复丢失的 `korok_note_shared()` 调用（KOROKDEDUP）**：合入 v0.7.0 解 `gate.inc` 冲突时误选了空 HEAD 侧，导致 `world_event` 设 flag 后不再调用 `korok_note_shared(w.hashid)`（上游 1306fb2 有）；`kor_shared` 永远为空，伙伴新找到的 Korok 会被本机误判为“自己以前已找到”而直接标 found、不播场景（#156 另一半失效）。现恢复：`if (w.hashid && strstr(w.flag, "_Npc_HiddenKorok")) korok_note_shared(w.hashid);` 放在 gdt_set_bool 成功之后。注：`tests/test_coop_korok_dedup.c:99` 只用 strstr 检查声明行存在（假阳性），未改测试。
+- **中：ENEMYEVENT busy 新鲜度按 busy runner 自己的链接判定（ENEMYEVENT-FIX）**：`enemies.inc:3979` 原用 `coop_net_remote_enemy_pos(e->hash,...)`（合并样本，3+ 人可能取到另一 guest 的位置），busy guest 停发时可能被判 fresh 而永不收回；改为 `coop_net_enemy_pos_of(gid, e->hash, bp, br, &bage)`。
+- **低：HLE_REBOOT 补 `rguard` 清零**：`coop_reset` 清 `rguard_had_world` 但未清 `rguard` 本身；reboot 若发生在 reload guard 期间会残留到 60s 超时（期间 objects/drops/gate 丢事件）。现 `memset(&rguard, 0, sizeof rguard)`。
+- **构建：Makefile 依赖补全**：`coop_net.o` 规则补 `runtime/coop/net_budget.h`、`grant_queue.inc`、`departed_damage.inc` 与 `$(wildcard runtime/coop/*.h)`，避免只改这些文件时增量构建不重编。
+- **打包：便携 Python 补 `zstandard`**：`build_coop.sh` pip 安装改为 `oead==1.3.0 zstandard`；构建产物 `py/site-packages/zstandard`(0.26.0) 已存在，修复 `make_portable_py.py` 期望但缺失导致 `build_overlay.py` 跳过 SWMM 打包角色 mod 的问题。
+- **CI**：`.github/workflows/coop-tests.yml` 模式串加入 fork 的 `contact flow sync`（`multi-farhost` 已有）。
+- **未改（低置信/待产品决策）**：①`COOP_VERSION` 仍 128 而 fork 新 shot kind 5–7 会被旧 0.6.9/官方 0.7.0 端的 `coop_shot_view_ok` 拒绝整包——全员必须同 fork 构建；是否升协议号待决策（会破坏与官方 0.7.0 互连，但本来也不兼容）。②`objects.inc` 的 `rolls` 含 socket ball 与 fork `obj_moving_claim_ok` 无近距例外的组合可能让神宫 socket 球在移动 3s 内不能被动接管（待实机确认）；③`story_done` 去重不含 origin；④`stand_pending` 仍为 wallet_frame 内 static；⑤README.zh-CN 版本描述旧（0.7.1/0.6.6）未改。
+- **验证**：构建 exit 0，exe `2776919113d0d5185cc4162da31011f2ba2142dabc4648c53da1dc169f51602a`（0.7.0/128，含新 py/zstandard）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；已安装并刷新交付；未实机。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

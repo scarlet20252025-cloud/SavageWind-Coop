@@ -1598,6 +1598,7 @@ RT_ON_RESET(coop_reset) {
     yigarep_w = 0, yigarep_npc = 0, yigarep_inject = 0, yigarep_kill = 0;
     yigarep_give();
     rguard_had_world = false;
+    memset(&rguard, 0, sizeof rguard);  // (HLE_REBOOT) a reboot during a guarded load must not keep the old guard for up to 60 s
     memset(kor_shared, 0, sizeof kor_shared), kor_shared_w = 0;
     arrow_fly_reset();
     sharedinv_reset();

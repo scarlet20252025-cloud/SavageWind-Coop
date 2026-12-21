@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 03:22 · AUDIT-070 修复（最新）
+- 高：恢复 gate.inc 丢失的 korok_note_shared()（#156/ KOROKOWN）；中：busy 新鲜度改按 runner 链接（coop_net_enemy_pos_of）；低：coop_reset 清 rguard；构建：Makefile coop_net 依赖补全、便携 Python 加 zstandard、CI 加 contact/flow/sync。exe `2776919113d0d5185cc4162da31011f2ba2142dabc4648c53da1dc169f51602a`；18 模式+crate+13 独立测试 PASS；未实机。
+
 ## 2026-12-22 03:02 · HELDDIAG（最新）
 - 手持材料浮空只读审查：伙伴端 `Dm_CoopW_Item` puppet 可能因 `pup_drop` 条件不满足只 forget 不 despawn 冻结在原地；本地动画/objects 未见写路径。已加 LOOK_LOG 诊断日志（held item puppet dropped … alive/in world/area），未改行为；exe `e39811030becb985fbc7dac28b50f72e341caa0cd9ca449279fd1e13e5a9fd9e`，18 模式+crate+13 独立测试 PASS。
 

@@ -372,7 +372,9 @@ $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 
 # runtime/coop.c is one translation unit cut into parts (runtime/coop/*.inc, included in order)
 $(B)/rt/coop.o: $(wildcard runtime/coop/*.inc runtime/coop/*.h)
-$(B)/rt/coop_net.o: runtime/coop/kill_probe.h runtime/coop/owner_vote.h runtime/coop/direct_address.h
+$(B)/rt/coop_net.o: runtime/coop/kill_probe.h runtime/coop/owner_vote.h runtime/coop/direct_address.h \
+	runtime/coop/net_budget.h runtime/coop/grant_queue.inc runtime/coop/departed_damage.inc \
+	$(wildcard runtime/coop/*.h)
 $(B)/rt/ui/coop_menu.o: runtime/coop/direct_address.h
 
 # SMAA (third_party/smaa, MIT): the reference shader as a C string for runtime/nvn/smaa_data.c (both backends build
