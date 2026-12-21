@@ -1,5 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-21 19:55 · 游泳传送保护 + 烹饪锅火焰保护（最新）
+- TPSWIMGUARD（§81.2）：`tp_local_anim_ok` 收窄为 `revive_ground_anim`；游泳/攀爬/下落/滑翔时传送队友被拒绝（地点写入不重置动作，会遁地卡游泳）。上岸后可传。未实机。
+- COOKPOTGUARD（§81.3）：`fire_match` 不把 hash=0 木柴火事件匹配到 `Item_CookSet*`；`fire_pending_frame` 忽略远端对烹饪锅的 out 事件（只记日志），不再熄灭本机锅；显式 map-hash 的 lit 仍可点亮。未实机。
+- 用户同时反馈（未修）：火球仍看不到（LEAD-23）；手持食材/材料在队友端留在原地且 avatar 保持持物姿势（LEAD-24，缺接收端日志）；烹饪不能进行待确认是否锅火。
+- 构建 exit 0（0.6.9.6/128），exe `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`；18 模式 PASS、crate 0。
+
 
 ## 2026-12-21 11:04 · 合入上游 v0.6.9.6（#146）+ GUARDBUSY（最新）
 - 上游 v0.6.9.6（`d78be19`，5 文件无冲突）：仅换甲模型的外观（无 Pack 目录的护甲模组）原先在 `patch_look_rstb` 被 `continue` 跳过，松散装甲模型 RSTB 大小不更新 → 装备即 c0000005 write at 0x8；现无 Pack 也走松散模型遍历，OVERLAY_VERSION→`2026-12-21-lookrstb`。伙伴端 `armor_puppet` 对 avatar.look==0 的仅换甲外观用 `partner_look()` 选 `Dm_CoopM*` 装甲 puppet（否则回退 Dm_CoopA_）。VERSION/CHANGELOG/HOWTO 升 0.6.9.6、协议 128。

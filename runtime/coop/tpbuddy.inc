@@ -93,12 +93,14 @@ static int tp_pick(int want, CoopState *out, int *why) {
     return best;
 }
 
-// Our own anim: ground, swimming, climbing, falling, gliding are fine to leave; riding, events and the like are not.
+// Our own anim: only states the game leaves at once when the position cell is written.
+// (TPSWIMGUARD, 2026-12-21, user report: teleporting to a partner while swimming put Link under the ground and kept
+// him in the swimming state.) The teleport writes the position cell only; a Swim*/Climb*/Fall/Glide action keeps
+// running after the write, pulls Link down towards water terrain and stays stuck (the fade does not reload the
+// stage). Wait for solid ground (standing/walking/fighting, same list as the revive) before teleporting; the menu
+// simply says busy until Link is out of the water.
 static bool tp_local_anim_ok(void) {
-    int a = local_anim_now;
-    return revive_ground_anim(a) || a == COOP_ANIM_FALL || a == COOP_ANIM_GLIDE || a == COOP_ANIM_JUMP ||
-           (a >= COOP_ANIM_SWIM_WAIT && a <= COOP_ANIM_CLIMB) || a == COOP_ANIM_CLIMB_DOWN ||
-           a == COOP_ANIM_CLIMB_LEFT || a == COOP_ANIM_CLIMB_RIGHT;
+    return revive_ground_anim(local_anim_now);
 }
 
 static bool tp_poke(const float to[3]) {

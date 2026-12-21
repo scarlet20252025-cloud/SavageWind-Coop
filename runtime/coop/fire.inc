@@ -35,6 +35,7 @@ static bool fire_on(void) {
     if (on < 0) on = look_on("SAVAGEWIND_COOP_FIRE");
     return on;
 }
+static bool fire_is_cookpot(const char *n) { return !strncmp(n, "Item_CookSet", 12); }
 static bool fire_name(const char *n) {
     if (sw_is_torch(n) || !strncmp(n, "Dm_", 3) || !strncmp(n, "Weapon_", 7) || strstr(n, "Die") ||
         strstr(n, "AreaTag") || strstr(n, "_Far"))  // (PR #47: a far-LOD copy is never the real fire)
@@ -161,6 +162,10 @@ static struct Fire *fire_match(uint32_t hash, const float pos[3], bool want, int
             if (f->hash == hash) return f;
             continue;
         }
+        // (COOKPOTGUARD, 2026-12-21) A run-time fire event (hash 0: a dropped bundle being lit or put out) must never
+        // match a cooking pot: lighting its chemical from here or extinguishing it by mistake takes the pot away
+        // from the player standing at it (cannot cook while holding the ingredients).
+        if (fire_is_cookpot(f->name)) continue;
         // (WOODFIX, 2026-12-21) Do not let two pending fires consume the same local object, and prefer an unlit
         // bundle over an already lit campfire nearby (proximity alone used to point every hash=0 event at the same one).
         bool taken = false;
@@ -211,6 +216,14 @@ static void fire_pending_frame(Cpu *c, uint32_t here, uint64_t now) {
         }
         if (!f) continue;
         bool cur = fire_burning(fire_chem(c, f->actor));
+        // (COOKPOTGUARD, 2026-12-21) Never put a cooking pot out from the other player's game (its fire is the pot's
+        // cooking state): a remote "out" (rain there, a reloaded copy, its own cooking sequence) must not extinguish
+        // the pot here while we are holding ingredients at it. Lighting a pot from an explicit map-hash event stays.
+        if (fire_is_cookpot(f->name) && !fire_pend[k].want) {
+            LOG("[coop] fire: %s %u is a cooking pot: the other player's out is ignored here\n", f->name, f->hash);
+            fire_pend[k].until_ns = 0, fire_pend[k].target = 0;
+            continue;
+        }
         if (cur == fire_pend[k].want) {
             LOG("[coop] fire: %s %u %s here too\n", f->name, f->hash, cur ? "lit" : "out");
             f->on = cur, f->injected_ns = now;

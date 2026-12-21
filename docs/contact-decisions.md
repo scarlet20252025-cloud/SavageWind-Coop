@@ -800,6 +800,28 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 18 网络模式（含 `multi-farhost`）`NET_ALL_OK=1`；crate 0；独立测试 downed/downed_die/multi/beast/yiga_reload/shrine_korok/share_idempotency/orbcatch/guardian 全部 EXIT=0（`test_coop_guardian` 在 GUARDBUSY 拆分后全 PASS，LEAD-13 关闭）。
 - **未实机**：仅换甲外观（无 Pack 目录的护甲模组）装备不崩、伙伴端显示其装甲模型；ARMOR 合并后的 `partner_look()` puppet 选择；`OVERLAY_VERSION` 变更后首次启动的 overlay 重建。
 
+## 81 传送时游泳/攀爬状态保护与烹饪锅火焰保护（TPSWIMGUARD / COOKPOTGUARD，2026-12-21 19:55）
+
+### 81.1 用户反馈（2026-12-21 19:36–19:46）
+- “火球还是看不到”（LEAD-23 未实现，见下）；“手持物品的问题也没修”（附截图：队友端 avatar 保持持物姿势、物品留在原处；仅本机日志，接收端为队友，缺其日志）；“游泳状态传送队友会遁地，卡游泳状态”；“烹饪的时候食物拿在手上，然后站在烹饪锅前不能烹饪，是不是你引入的新bug”。
+
+### 81.2 TPSWIMGUARD（`runtime/coop/tpbuddy.inc`）
+- `tp_local_anim_ok()` 原先允许游泳/攀爬（`COOP_ANIM_SWIM_WAIT..COOP_ANIM_CLIMB`、climb down/left/right）以及 FALL/GLIDE/JUMP。近距传送只写位置 cell（`tp_poke`），远距由 `control_tp` 写位置；**不重置动作状态**：游泳动作在位置写完仍继续，把 Link 拉向水下地形/地下并卡在游泳状态（用户报告）。本次改为只允许 `revive_ground_anim(local_anim_now)`（站立/行走/战斗等已确认可安全离开的状态，与复活同表）；游泳/攀爬/下落/滑翔时请求被拒绝（菜单显示 busy，日志 `tpbuddy: refused (busy: ...)`），上岸/落地后再传送即可。
+- **取舍**：这是保护性拒绝而不是真正支持从水中直接传送；需要更多游戏状态重置机制才能安全地边游泳边传送。未实机。
+
+### 81.3 COOKPOTGUARD（`runtime/coop/fire.inc`）
+- `fire_is_cookpot(name)`（`Item_CookSet*`）：
+  1. `fire_match` 对 `hash == 0` 的运行时火事件（掉落的木柴被点燃/熄灭）**不再匹配烹饪锅**：木柴事件不得借用/点燃旁边的锅；
+  2. `fire_pending_frame` 对烹饪锅**忽略对方发来的 out 事件**（只记录一行 `is a cooking pot: the other player's out is ignored here`），绝不由远端熄灭本机锅；显式 map-hash 的 lit 事件仍可点亮锅。
+- 目的：防止远端锅火/雨天/重载/烹饪序列的 out 状态把玩家正站在旁边准备烹饪的锅熄灭（玩家手持食材在锅前却无法烹饪的可能路径之一，尚未证实就是本次理由；锅火同步本身在 2026-11-19 已有，本次修补其匹配与 out 语义，不是新增降级）。
+- 未改：锅火焰点燃仍走同一化学点燃调用；未动烹饪菜单/事件代码。
+
+### 81.4 验证与产物
+- 完整构建 exit 0（0.6.9.6 / protocol 128）；exe SHA-256 `910e2c9fcdedcc34fa741fc815bd7c872d3c6303e38e37937d12f68cf5a0154a`。
+- 18 网络模式（含 `multi-farhost`）全部 PASS；crate 0；已有 firewood/drops/net-budget 断言仍在。
+- **未实机**：游泳时传送被拒绝后的 UX、烹饪锅在联机下不再被远端熄灭后能否恢复烹饪。
+- **未修**：LEAD-23 玩家法杖火球/冰/雷弹队友端不可见；LEAD-24 手持食材材料在队友端留在原处/保持持物姿势（需接收端日志与同 SHA 构建确认）；烹饪失败是否由锅火导致待用户确认。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

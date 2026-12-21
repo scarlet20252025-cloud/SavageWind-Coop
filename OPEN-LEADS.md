@@ -240,6 +240,14 @@
 - **下一步诊断**：实机出现时记录是“拿着材料的一方自己屏幕”还是“另一人屏幕”，持有者 Link 是否还能移动、材料是真实 Item actor 还是队友端 Dm_CoopW_Item_* puppet；必要时开 `SAVAGEWIND_COOP_LOOKLOG=1` 抓 `look: holding` / `held item puppet` 日志。
 - **入口**：`runtime/coop/avatar.inc`（`held_items_frame`、`local_look` carried 分支、`classify_upper`、`astree` Grab* 提升）、`runtime/coop/objects.inc`（`obj_near_players`、`objects_frame` together 路径）。
 
+## LEAD-25 · 2026-12-21 晚反馈：火球不可见 / 手持物品残留 / 游泳传送遁地 / 烹饪不能进行 / 队友传送走后残留抽搐躯体
+- **火球（LEAD-23）**：未实现；玩家法杖弹丸（FireRodLv2Fire 等）为无模型 Bullet（elink FlameBallLv2；ELink2DB 0 slot 0 trigger，无对应 ESET），需隔离验证原生 Bullet spawn 显示与伤害/AI 副作用，或特效 puppet。
+- **手持物品（LEAD-24）**：HELD2/HELDMATCH 只加固了接收端 puppet 与远距对象列表；用户 19:37 截图仍未解决。仅本机日志，缺显示问题的接收端日志；本机 t≈884 只见 `Dm_CoopW_Item_Material_05/06/07,Meat_11` 的常规 spawn。需确认双方同 fork SHA 并采集接收端 `SAVAGEWIND_COOP_LOOK_LOG=1` 日志。
+- **游泳传送（TPSWIMGUARD，§81.2）**：已改为只允许地面动作时传送；仅离线构建/测试。
+- **烹饪不能进行（COOKPOTGUARD，§81.3）**：已防止远端熄灭烹饪锅/木柴事件误匹配锅；仅离线。
+- **队友传送走后残留抽搐躯体（19:56 用户截图）**：队友（player 0，非 avatar 本体）传送离开后，原位置留下由头发/护甲/弓等 puppet 组成的抽搐残躯；本机日志 `avatar hidden ... partner not in world` → `avatar despawn 72ec3a4f38 -> 1`，需查 despawn 期间 `pup_drop` 在 `!local_in_world()` 时只 forget 不 despawn、以及 evcalm/tpbuddy 同帧时序；尚未修。
+
+---
 ### 快速检索
 - 按编号：`grep -n '^## LEAD-' OPEN-LEADS.md`
 - 按状态：`grep -n '状态' OPEN-LEADS.md`
