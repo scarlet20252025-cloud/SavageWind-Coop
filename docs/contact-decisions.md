@@ -1037,6 +1037,33 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - 18 网络模式 `NET_ALL_OK=1`（`contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync multi-farhost`）；crate 0；13 个独立测试全部 EXIT=0（beast/downed/downed_die/enemy_event/guardian/korok_dedup/multi/objects/orbcatch/reload/share_idempotency/shrine_korok/yiga_reload）。
 - **未实机**；用户正在玩游戏，**暂不安装**（用户要求更新好先别安装）。交付包已同步 0.7.1，安装待用户发话；安装时需全员同 0.7.1/protocol 129 并完整重启，首次启动会因 OVERLAY_VERSION 变化重建 overlay。
 
+## 98 官方 v0.7.1 修复方式对照与我的失误复盘（2026-12-23 00:10）
+
+### 98.1 官方的修复角度（读 `1306fb2..a9ba56f` diff/代码）
+1. **上限跟随游戏常量，不写死魔数（地图箭头 #167）**：Savage Wind 0.7.2 将印章批次 `STAMPS_ICONS` 从 100 扩到 3000（日志 `[stamps] 250 stamp objects (were 100)`，运行时 batch `cnt=3000`）；旧健全性检查 `cnt>1024` 静默拒绝所有箭头 → 回退成星星图章。官方改 `cnt > 2*STAMPS_ICONS`、`cap > STAMPS_MAX`，并在注释写明版本变化。**教训：容量/上限要绑定数据源常量；功能完全失效先怀疑自己的拒绝条件。**
+2. **先读懂引擎字段与生命周期再改（Magnesis MAGKEEP，#159）**：反汇编验证 `mgr+0x318` 是磁力 component 自身，`[+8]` 才是 owning actor，`mgr+0x320` 是物理 body wrapper；实际观察到抓到物体后 `+0x320` 会短暂清零而 `+0x318` 保持，于是 `MAGKEEP` 在 component 不变期间保留旧 body。接管只在 `owner != 1` 时按 `max(本地代, 远端代)+1` 认领；**已持有时不因远端更大代抬代**，所以松手后远端较新 claim 能自然接回（官方测试 `test_magnesis_takes_over` 的 let go 断言）。另有 `obj_mag_there`（4m 内被对方磁力控制的物体）与 CHAINED 链条/矿车转向。**教训：字段身份和瞬态由反汇编/实机日志确认；抓取-释放的归属转换要完整定义。**
+3. **从状态转移日志归纳竞争规则（BOSSHOLD，#159）**：官方发现城堡 Boss 在 Wait/Walk/Power/Down 等非战斗动作间一旦换手，新侧 AI 冻结不动 14–58s；根因是平静距离规则在非战斗 AS 时把 Boss 换手。修复不是调阈值，而是战斗中保持同一 runner（`boss_hold`：神兽 Boss 100m、GanonBeast 700m）并把目标转向另一玩家。**教训：找到破坏状态的那次转移，在转移条件上加锁。**
+4. **搞清物理数据布局（FACEAXES）**：body 转向只写 `+0x190` z 轴时，不重建的 body 保留旧 x 轴 → 剪切变形“变红”；官方写完整 3×3（`+0x170/+0x180/+0x190` 三列）。对照我 MINIFLOOR 的“看到注释说有多个位置副本就四份全写”：官方先确认每个字段的含义与读写者，再写最小正确集合。
+5. **过场等待做成有界协调状态机（CASTLELOST / story_hold）**：一次只允许一个过场等待；Boss 死亡场景被另一场景挤掉时用 `castle_missed` 记录并后续补齐；`story_hold` 上限 `STORY_HOLD_NS`，对端离开/死亡即退出，能处理同场双开/互相等待。**等待既不是全删也不是永久阻塞，而是有界、有退出条件、有补偿。**
+6. **从输入/菜单与会话生命周期找根因**：PR #161（暂停菜单 Hold 过渡、开箱演示时连按 B）、PR #162/#163（退出语音、guest creator 指针校验 + `spawn_heap`）、#165（中途丢大包恢复、静默 guest 归还、Steam 会话与分片槽保护）。**教训：很多“同步 bug”其实是原游戏状态机/资源生命周期的边界被多人触发。**
+
+### 98.2 对照我的失误
+- **地图箭头**：我最初先归因旧 overlay/未重启；加 `MAPARROW-DIAG` 才拿到 `cnt=3000` 的实证，但接着只想把 1024 改成 65536（魔数换魔数），没有关联 0.7.2 的 `STAMPS_ICONS` 扩容，也没有先看官方是否已修；本地未提交补丁随后在 merge 时被丢弃，白做一轮。教训：拿到异常数值要追“为什么是这个数”，并先查 upstream。
+- **磁力（最严重）**：`obj_magnesis_held` 把 `+0x318` 当成 body 却未验证，导致 `mag_holding` 永不成立；在日志已有 6/6 `not in the shared table`、0 次 `held by our Magnesis` 的反证下，我仍基于“旁观者会抢移动中物体”的假说删掉原有近身认领例外（9abcca4 MAGPROX），把用户原本正常的磁力接管弄坏；MAGHOLD2 再在已持有时把本地代抬到 remote+1，破坏释放交还（官方测试 let go 断言当场暴露）。教训：被视为“清理”的改动必须先证明；零命中先怀疑自己的指针假设；官方测试失败先把 fork 私有改动当嫌疑人。
+- **MINIFLOOR**：凭注释与猜测把四个位置副本全写，被用户批评“主观推断修复”是正确的；之后只留只读 `minipos` 才符合证据纪律。官方 FACEAXES 说明应先弄清每个字段读写者与物理重建路径。
+- **Boss/过场**：我只做到 `BOSSLOG` 观测和 LEAD 登记，没有继续从日志抽状态转移条件；官方直接给出 BOSSHOLD/CASTLELOST 的机制级修复。诊断有价值，但应推进到规则修复。
+- **反复让用户重启/给日志**：本机可直接读 `play/savagewind.log` 与 `savagewind.prev.log`，我却多次先让用户操作，引起明确不满。能本地取证就先本地取证。
+- **记录纪律**：出现过文档先写“已安装/已推送”但操作未完成、测试循环被 `| head` 截断掩盖编译失败而误跑旧 exe、merge 后未重建导致 exe 与源码不一致。必须：先操作后记录；编译/测试各自检查退出码；最终 exe hash 必须与最终 HEAD 源码对应。
+
+### 98.3 之后固定检查清单
+1. 修复前先看 upstream 最新 diff/CHANGELOG/测试，能采用官方修复就直接采用，保留 fork 仅限独立既有功能；有冲突以上游行为为准并跑上游测试。
+2. 对每个数值/上限/偏移：来源是游戏常量、结构体还是实证？扩容或边界改变会怎样？
+3. 对每个字段：谁写、谁读、何时重建/清零、有几份副本？未验证不写入。
+4. 对每个等待/重试：有界、可取消、对端退出/死亡能结束、丢失可补偿。
+5. 对每个所有权/代：活跃持有如何声明、释放如何交还、并发争抢如何收敛；测试必须包含释放。
+6. 先读本机日志/反汇编排除自己的假设，现有资料够用就不要求用户重启。
+7. 每个结论对应工具实证；文档与交付在构建/安装/推送实际完成后再写；未实机必须明说。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
