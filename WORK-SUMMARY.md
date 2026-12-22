@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 22:21 · MAGPROX-REVERT（最新）
+- 用户反馈磁力同步是近期改动后才坏的：定位到 9abcca4 的 MAGPROX 删除了近身更近者认领例外，而 mag_holding 因 mgr+0x318 是组件 this 永不匹配 → 移动中远端物体无法被磁力接管。恢复例外与 BOTHNEAR 余量，更新 contact 断言。exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`；18 模式+crate+13 独立测试 PASS；已安装，未实机。
+
 ## 2026-12-22 21:55 · LYNELDORMANT2 + MAPARROW-DIAG（最新）
 - 人马反复复活死亡：DEADSAVE 把 host 已死休眠 actor（仍带 COOP_ENEMY_LOADED）当活体，反复清掉伙伴击杀 flag；现在 `peer_loaded` 增加 `!sk_dead(hash)`。
 - 玩家地图箭头变星星：0.7.2 stamp 250 个对象后 mapmark overlay 箭头路径检查失败回退星形；加 MAPARROW-DIAG 只读日志（每 10s 一行）定位具体失败条件。exe `97932ae88c883b1ef220643e59dd7747e24c5c0cf7ccf3451c669504c6a51b00`；18 模式+crate+13 独立测试 PASS；已安装，需完整重启生效。

@@ -131,11 +131,16 @@ static inline bool drop_menu_shape_ok(float dx, float dz, float bone_dist, bool 
 }
 
 // A body the other side is actively moving is not taken over by our passive proximity alone: only our own active
-// interaction (carry / Stasis / Magnesis / gyro) may claim it while moving. (MAGPROX: the old `my_d < 2.0 && closer`
-// exception let a bystander steal a Magnesis-held item; the holder refused to adopt while its rune held the body, so
-// both sides owned it -> wild twitching.) With the calm rules off or the body not moving, the normal claim paths run.
-static bool obj_moving_claim_ok(bool shrine_calm, bool remote_moving, bool local_active) {
-    return !shrine_calm || !remote_moving || local_active;
+// interaction (carry / Stasis / Magnesis / gyro) may claim it while moving. (MAGPROX-REVERT, 2026-12-22: removing the
+// old near-player exception broke Magnesis takeover: MAGDIAG showed mag_held is the Magnesis component this, not
+// actor/rb/body, so local_active is never true for a real Magnesis grab; a player pulling an object the other side
+// owns was then never allowed to claim it while moving. The user confirmed Magnesis sync worked before the 9abcca4
+// MAGPROX change. Restore the upstream/pre-change exception: within 2 m of the body and closer than its remote owner
+// (plus BOTHNEAR margin when the owner is within 3 m) may still claim it.)
+static bool obj_moving_claim_ok(bool shrine_calm, bool remote_moving, bool local_active,
+                                float my_d, float owner_d, float near_margin) {
+    return !shrine_calm || !remote_moving || local_active ||
+           (my_d < 2.0f && my_d + near_margin < owner_d);
 }
 
 // (WOODFIX, 2026-12-21) Fire events for run-time firewood bundles (hash 0) are matched by position. Two bundles lying

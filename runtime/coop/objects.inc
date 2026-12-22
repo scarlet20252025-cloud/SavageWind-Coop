@@ -1727,12 +1727,15 @@ static void objects_frame(Cpu *c) {
             // claimable from any distance (a bomb, an arrow), see "must not depend on their velocity" below.
             bool rolls = shrine_calm_on() && !overworld && (o->shrine_hazard || obj_is_socket_ball(o->name));
             if ((river || rolls) && o->ro_move_ns && now - o->ro_move_ns < 3000000000ull) ro_moving = true;
-            // (MAGPROX, 2026-12-18: the old `my_d < 2.0 && closer` exception let a bystander steal a body the remote
-            // owner was actively moving (Magnesis): the owner's game refused our claim while its own rune held it,
-            // both sides kept sending different poses and the item twitched. A remotely MOVING object is no longer
-            // taken over by mere proximity - only by our own active interaction (carry / Magnesis / Stasis / gyro).)
+            // (BOTHNEAR, restored with MAGPROX-REVERT 2026-12-22): our player right at a remotely moving body (within
+            // 2 m and closer than the owner, with the extra 1 m margin when the owner is also within 3 m) may still
+            // claim it. Magnesis grabs have no mag_holding match (mgr+0x318 is the component this), so without this
+            // exception a Magnesis pull could not take over an object the other side was moving.
+            static int bothnear_c = -1;
+            float near_margin = owner_d < 3.0f && env_on("SAVAGEWIND_COOP_BOTHNEAR", &bothnear_c) ? 1.0f : 0.0f;
             bool moving_claim_ok = obj_moving_claim_ok(shrine_calm_on(), ro_moving,
-                                                       holding || mag_holding || frozen || gyro_driving);
+                                                       holding || mag_holding || frozen || gyro_driving,
+                                                       my_d, owner_d, near_margin);
             bool match_claim_ok = (!river && !rolls) || moving_claim_ok;
             if (o->matched && o->drop_settle_ns) {
                 memcpy(o->rest, pos, 12);

@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 22:21 · MAGPROX-REVERT：恢复近身认领例外，修复磁力同步回归（§94）
+- 用户确认磁力之前正常、近期改动后不正常。回归来自 9abcca4 MAGPROX 删除 `(my_d<2.0 && 更近)` 例外；而`mgr+0x318` 是磁力组件 this，mag_holding 永不匹配 → 移动中的远端物体无法被磁力接管。恢复例外（含 BOTHNEAR 余量），更新 contact 断言。exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`；18 模式+crate+13 独立测试 PASS；已安装，未实机。
+
 ## 2026-12-22 21:55 · LYNELDORMANT2（人马反复复活死亡）+ MAPARROW-DIAG（§93）
 - 实机日志：Lynel 1288562591 循环 attach(life 1) → DEADSAVE 清 flag（见 host LOADED，实为已死休眠 actor）→ 被 partner killing hit 杀 → gone → 再 attach。修复：peer_loaded 增加 `!sk_dead(hash)`，伙伴本会话确认击杀的 flag 不再被清。
 - 地图“箭头变星星”：0.7.2 stamp 对象 100→250，maparrow overlay 路径无日志输出（pane 检查失败回退星形）；加只读 MAPARROW-DIAG 日志定位失败条件，未改行为。

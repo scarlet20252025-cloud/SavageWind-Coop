@@ -976,6 +976,15 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **验证**：构建 exit 0，exe `97932ae88c883b1ef220643e59dd7747e24c5c0cf7ccf3451c669504c6a51b00`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；已安装到 Co-op 并刷新交付；**未实机验证 LYNELDORMANT2**（需退出重开新 exe）。
 - 附带观察（未处理）：日志 `[stamps] 250 stamp objects (were 100)` 与 `mapicon: a star of ours was replaced (a save?)` 在每次菜单关闭后重复 20 次（清理并重新放置 1 颗星，星仍能显示）；属 0.7.2 stamp 池变化下的 mapicon churn，待 maparrow 适配时一并处理。
 
+## 94 回退 MAGPROX：恢复“近身更近者”认领例外，修复磁力同步回归（MAGPROX-REVERT，2026-12-22 22:21）
+
+- **用户反馈**：“之前磁力的同步都是正常的，就这几次改动后就不正常了。”
+- **回归定位**：git 历史与代码共同指向 commit `9abcca4`（2026-12-19 00:47，NPC/Magnesis 批次）的 `MAGPROX` 改动：旧 `moving_claim_ok` 含有 `(my_d < 2.0f && my_d + near_margin < owner_d)`（近身且比远端 owner 更近者可以在对方物体移动时认领）；该提交以“旁观者抢 Magnesis 物体导致抽搐”为由删除了这个例外，只保留 `holding || mag_holding || frozen || gyro_driving` 主动交互豁免。但 **2026-12-22 MAGDIAG2 反汇编已证明 `mgr+0x318` 是磁力组件 this，不是 actor/rb/body，`mag_holding` 对真实磁力抓取永远为 false**（日志 `held by our Magnesis` 0 次）。于是对方正在移动的物体，我方用磁力拉/接管时既不满足 mag_holding，也失去了近身例外 → `moving_claim_ok` 恒 false，无法认领，物体被对方位置拉回/各端不同步。这正是 MAGPROX 删除例外后引入的回归；旧行为（0.6.9.x/上游）磁力同步正常。
+- **修复**：`obj_moving_claim_ok(shrine_calm, remote_moving, local_active, my_d, owner_d, near_margin)` 恢复近身例外 `my_d < 2.0f && my_d + near_margin < owner_d`；`objects.inc` 恢复 `bothnear_c`/`near_margin`（`SAVAGEWIND_COOP_BOTHNEAR`，owner 在 3 m 内时额外 1 m 余量）。仍保留“远距离旁观者不能抢移动中物体”的约束；真正的 MAGHOLD2/MAGSEND 在 MAGDIAG2 确认前仍不生效。
+- **回归**：`tests/test_coop_contact.inc` 断言更新：远距旁观者仍不可抢；近身（1.2m vs owner 4m）可接管；2.2m 不可；1.5m vs owner 2.6m 且 BOTHNEAR 余量 1m 可；1.2m vs 2.0m 余量 1m 不可。全部 PASS。
+- **验证**：构建 exit 0，exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；已安装并刷新交付；**未实机**（请重启后测试磁力拉取/接管）。
+- 注：本轮构建同时包含上一轮的 LYNELDORMANT2 与 MAPARROW-DIAG（`e3db6d0`）。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

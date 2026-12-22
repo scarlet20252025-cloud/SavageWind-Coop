@@ -498,10 +498,15 @@ static int contact_main(void) {
     assert(obj_active_keep(true, true, 6, 5));             // newer remote claim: re-assert above it
     assert(obj_active_keep(true, true, 0, 65535));         // 16-bit wrap: 0 follows 65535 (+1)
     assert(!obj_active_keep(true, true, 65535, 0));        // ... and 65535 is older than 0 (-1)
-    assert(obj_moving_claim_ok(false, true, false));       // calm rules off: old behaviour
-    assert(obj_moving_claim_ok(true, false, false));       // body not moving: normal claim path
-    assert(!obj_moving_claim_ok(true, true, false));       // remote moving + no local interaction: no passive steal
-    assert(obj_moving_claim_ok(true, true, true));         // our own active interaction may claim a moving body
+    assert(obj_moving_claim_ok(false, true, false, 5, 10, 0));       // calm rules off: old behaviour
+    assert(obj_moving_claim_ok(true, false, false, 5, 10, 0));       // body not moving: normal claim path
+    assert(!obj_moving_claim_ok(true, true, false, 5, 10, 0));       // remote moving + far: no passive steal
+    assert(obj_moving_claim_ok(true, true, true, 5, 10, 0));         // our own active interaction may claim a moving body
+    // (MAGPROX-REVERT) a player right at the moving body and closer than the remote owner can still take it (Magnesis)
+    assert(obj_moving_claim_ok(true, true, false, 1.2f, 4.0f, 0.0f));
+    assert(!obj_moving_claim_ok(true, true, false, 2.2f, 4.0f, 0.0f));
+    assert(obj_moving_claim_ok(true, true, false, 1.5f, 2.6f, 1.0f));
+    assert(!obj_moving_claim_ok(true, true, false, 1.2f, 2.0f, 1.0f));
     puts("PASS object ownership: active re-assert and no passive claim of a moving remote body");
     // (NETSAVE, 2026-12-19: send pacing helpers used by coop_net.c send_local; see coop/net_budget.h)
     assert(net_enemy_due(0, 12.0f, -1, -2.0f, 1000, 0));                     // first packet always
