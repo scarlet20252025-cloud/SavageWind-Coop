@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 23:13 · 复盘教训 MAGPROX 回归（§96）
+- 主观臆断删除原有近身认领例外（MAGPROX）导致磁力接管回归；反汇编证明 mag_holding 永不匹配后回退。教训：未证实不改行为、先证明根因再修、用户说“以前正常最近改坏”先查 git 近期改动、收紧类改动必须保留兜底并配回归断言；详见 §96。
+
 ## 2026-12-22 23:02 · 依盖队 boss 取证 + BOSSLOG（最新）
 - Kohga=Enemy_Assassin_Senior 2126854204：日志显示休眠态重新挂载（life 1/300）、所有权 host/guest 数次翻转、用户命中 54189 前无 hit here；同日志 SESSIONKILLS 重放 8392 条、帧率一度 9.7fps。加只读 BOSSLOG/bosspos 诊断（位置+AS+NO body），未改行为。exe `d4ab457a1f6dfbc6b85696a03744f6f6eb7d1fb5a424de620fd9fc9dab6b422e`；18 模式+crate+13 独立测试 PASS。
 
