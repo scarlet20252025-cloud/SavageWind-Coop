@@ -129,7 +129,9 @@ static void flow_grants(void) {
     grant_ack(1, 8);
     take_events(2, &p);
     take_events(2, &p);
-    assert(wl[2].in_last == 1 && in_count == 1 && wl[1].queued == GRANT_BACKLOG - 7);
+    // (v0.7.1 upstream relay goes straight through link_push: the 8 ACKed grant events free 8 queued slots and the
+    // relayed item lands in the out queue, not the grant backlog.)
+    assert(wl[2].in_last == 1 && in_count == 1 && wl[1].queued == GRANT_BACKLOG - 8 && wl[1].out_count == GRANT_WINDOW + 1);
     while (wl[1].out_count) grant_ack(1, wl[1].out_count);
     recon_frame(NULL, 50000010ull);
     assert(wl[1].out_count == 9 && wl[1].out[0].type == COOP_EV_WORLD_REPLAY && !recon_tx[1].session);
@@ -235,6 +237,7 @@ static void flow_objects(void) {
     // A later guest must get a turn even if one guest alone fills the budget.
     conn[3].used = true;
     conn[3].session = 13;
+    conn[3].last_ns = plat_now_ns();  // (v0.7.1 link_world uses conn_recent)
     p.o[0].hash = 101;
     take_remote_objects(3, &p);
     bool first = false, third = false;
@@ -324,6 +327,7 @@ static int flow_main(void) {
     conn[1].used = conn[2].used = true;
     conn[1].session = 11;
     conn[2].session = 12;
+    conn[1].last_ns = conn[2].last_ns = plat_now_ns();  // (v0.7.1 link_world uses conn_recent)
     flow_combat();
     flow_wallet();
     flow_grants();

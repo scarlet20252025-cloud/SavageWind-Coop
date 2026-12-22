@@ -241,6 +241,42 @@ static bool obj_is_shrine_hazard(const char *n) {
         if (strstr(n, parts[i])) return true;
     return false;
 }
+// (2026-12-21 CHAINED, GitHub PR #158 by Jesswjj; probe_pr158.sh in Dungeon058) Things hanging on a chain or rope (the
+// iron boards and spike balls of Dungeon058, the hanging lamps). Setting such a body in place every frame fights the
+// chain's solver: the guest's board hung 3 m too high and thrashed at 20 m/s. So our copy is steered by velocity toward
+// their pose and the chain stays in charge. Loose spike balls (most of them) are not on this list.
+// SAVAGEWIND_COOP_CHAINED=0: off (set in place, as before).
+#define OBJ_CHAIN_GAIN 8.0f      // 1/s: the share of the distance made up per second
+#define OBJ_CHAIN_VEL_MAX 12.0f  // m/s
+#define OBJ_CHAIN_ANG_MAX 6.0f   // rad/s
+#define OBJ_CHAIN_JUMP_M 6.0f    // farther off than this: set in place once (a reset, a late join)
+static volatile int chained_dev = 1;  // (dev: `coop chained 0|1`)
+static bool chained_on(void) {
+    static int on = -1;
+    return env_on("SAVAGEWIND_COOP_CHAINED", &on);
+}
+static bool obj_is_chained(const char *n, uint32_t hash) {
+    if (!strcmp(n, "DgnObj_BoardIron_E") || !strncmp(n, "DgnObj_HangedLamp_", 18)) return true;
+    static const uint32_t balls[] = {311477207u, 455512060u, 2115379704u, 2184175174u};  // (Dungeon058, on a RopeWire)
+    if (strncmp(n, "DgnObj_SpikeBall_", 17)) return false;
+    for (size_t i = 0; i < sizeof balls / sizeof *balls; i++)
+        if (balls[i] == hash) return true;
+    return false;
+}
+// Angular velocity that turns `from` toward `to` (quaternions x y z w), the short way round.
+static void quat_steer(const float from[4], const float to[4], float gain, float max, float out[3]) {
+    float a[4] = {-from[0], -from[1], -from[2], from[3]}, q[4];  // q = to * conj(from)
+    q[0] = to[3] * a[0] + to[0] * a[3] + to[1] * a[2] - to[2] * a[1];
+    q[1] = to[3] * a[1] - to[0] * a[2] + to[1] * a[3] + to[2] * a[0];
+    q[2] = to[3] * a[2] + to[0] * a[1] - to[1] * a[0] + to[2] * a[3];
+    q[3] = to[3] * a[3] - to[0] * a[0] - to[1] * a[1] - to[2] * a[2];
+    float sg = q[3] < 0 ? -1.0f : 1.0f, s = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+    memset(out, 0, 12);
+    if (!(s > 1e-4f)) return;
+    float w = 2.0f * atan2f(s, q[3] * sg) * gain;
+    if (w > max) w = max;
+    for (int k = 0; k < 3; k++) out[k] = q[k] * sg / s * w;
+}
 // (2026-11-30, CRATEFIX) Wooden crates (Kibako*) and breakable boxes: stop fighting local hits when resting and
 // remove Kibako* immediately on remote break (MapDynamicPassive ignores life=0 for 1.5 s). SAVAGEWIND_COOP_CRATEFIX=0: off.
 static bool cratefix_on(void) {
@@ -253,12 +289,25 @@ static bool crate_sync_on(void) {
     static int on = -1;
     return env_on("SAVAGEWIND_COOP_CRATE_SYNC", &on);
 }
-// The rigid body / actor currently held by our local Magnesis rune, or 0.
+// The rigid body wrapper currently held by our local Magnesis rune, or 0. (2026-12-21, dumped during a real grab in
+// Dungeon058: manager +0x318 is a component of the held actor, not its body, so the takeover below never ran for any
+// object; +0x320 is the body's wrapper, the same pointer as Obj.rb.)
 static uint64_t obj_magnesis_held(void) {
     if (!magbeam_on()) return 0;
     uint64_t mgr = LD64(mb_site.mgr);
-    if (!in_guest(mgr) || !in_guest(mgr + 0x331) || !LD8(mgr + 0x331)) return 0;
-    return LD64(mgr + 0x318);
+    static uint64_t comp, body;
+    if (!in_guest(mgr) || !in_guest(mgr + 0x331) || !LD8(mgr + 0x331)) {
+        comp = body = 0;
+        return 0;
+    }
+    // (2026-12-21, #159) The game clears +0x320 moments after the grab while +0x318 stays: seen, "held" was true for a few
+    // frames only and the partner's claim took the object out of our Magnesis. Kept for as long as +0x318 is the same.
+    uint64_t now_comp = LD64(mgr + 0x318), now_body = LD64(mgr + 0x320);
+    if (!now_comp || now_comp != comp) body = 0;
+    comp = now_comp;
+    if (now_comp && now_body) body = now_body;
+    static int keep = -1;
+    return !now_comp ? 0 : env_on("SAVAGEWIND_COOP_MAGKEEP", &keep) ? body : now_body;
 }
 static bool obj_is_ball(const char *n) {
     return !strncmp(n, "AncientBall", 11) || !strncmp(n, "StoneBall", 9) || !strncmp(n, "IronBall", 8) ||
@@ -289,6 +338,13 @@ static bool obj_name(const char *n) {
         !strncmp(n, "RockRoll", 8) || !strncmp(n, "FldObj_PushRock", 15) || !strncmp(n, "FldObj_BoardIron", 16) ||
         !strncmp(n, "FldObj_KorokStone", 17) || !strncmp(n, "BoxWater", 8))
         return true;
+    // (MINECART, GitHub #159) the metal mine carts: two under Hyrule Castle, five on Death Mountain. They move with
+    // Magnesis like any loose object, but no name above covers them. SAVAGEWIND_COOP_MINECART=0: off.
+    if (!strncmp(n, "FldObj_DeathMtArtifactTrain", 27)) {
+        static int on = -1;
+        if (on < 0) on = look_on("SAVAGEWIND_COOP_MINECART");
+        return on;
+    }
     // (2026-11-19, play report: wooden crates broken by one player stayed whole for the other. Crates are Kibako*
     // (Kibako_Contain_01 ~270 on the map, KibakoZora/Desert/SnowMountain/Volcano/Seaside/Jungle_Contain_01,
     // KibakoDungeon); they were not shared at all. SAVAGEWIND_COOP_CRATES=0: off.)
@@ -391,7 +447,9 @@ static float dist3(const float a[3], const float b[3]) {
 // to 120 m of us in obj_found; already tracked objects keep following / being sent to same-area players at any
 // distance. nr is also used for claims/parking, whose radius checks are unchanged.) Their ids and positions; with
 // two players (or SAVAGEWIND_COOP_MULTIWORLD=0: coop_net_world_players is the partner alone) just the partner.
-struct ObjNear { int n; int pid[COOP_MAX_PLAYERS]; float pos[COOP_MAX_PLAYERS][3]; };
+struct ObjNear { int n; int pid[COOP_MAX_PLAYERS]; float pos[COOP_MAX_PLAYERS][3];
+    bool mag[COOP_MAX_PLAYERS]; float tip[COOP_MAX_PLAYERS][3];  // (MAGKEEP) its Magnesis holds something; where
+};
 static void obj_near_players(struct ObjNear *nr, uint32_t here, bool shrine, bool overworld, const float me[3]) {
     (void)shrine, (void)overworld, (void)me;
     nr->n = 0;
@@ -406,6 +464,8 @@ static void obj_near_players(struct ObjNear *nr, uint32_t here, bool shrine, boo
         if (!obj_peer_syncable(ok, age, ok && (rs.flags & COOP_FLAG_IN_WORLD), ok && rs.area == here)) continue;
         nr->pid[nr->n] = p;
         memcpy(nr->pos[nr->n], rs.pos, 12);
+        nr->mag[nr->n] = age < 1.0 && (rs.flags & COOP_FLAG_MAGBEAM);
+        memcpy(nr->tip[nr->n], rs.magbeam_tip, 12);
         nr->n++;
     }
 }
@@ -421,6 +481,18 @@ static const float *obj_player_pos(const struct ObjNear *nr, int pid, const floa
     for (int i = 0; i < nr->n; i++)
         if (nr->pid[i] == pid) return nr->pos[i];
     return nr->n ? nr->pos[0] : fallback;
+}
+// (2026-12-21 MAGKEEP, GitHub #159 play-test) Player pid's Magnesis holds the thing at p (its beam ends on it). One player
+// stood in the castle's mine cart while the other pulled it: "it drifts and our player is right at it" (RIVERFLOAT) took
+// the cart from the Magnesis a second after each grab, and it stopped moving. What the owner's Magnesis holds is not
+// claimed by standing at it, and our copy is steered to it. SAVAGEWIND_COOP_MAGKEEP=0: as before.
+#define OBJ_MAGKEEP_R 4.0f  // (the beam ends on the surface; the cart is ~5 m long)
+static bool obj_mag_there(const struct ObjNear *nr, int pid, const float p[3]) {
+    static int on = -1;
+    if (!env_on("SAVAGEWIND_COOP_MAGKEEP", &on)) return false;
+    for (int i = 0; i < nr->n; i++)
+        if (nr->pid[i] == pid) return nr->mag[i] && dist3(p, nr->tip[i]) < OBJ_MAGKEEP_R;
+    return false;
 }
 // ---- carried objects (2026-11-11, protocol 30; a dropped barrel should drop for the other
 // player). Probe (Dungeon034 barrel): while Link holds a barrel (*(player actor + 0x88)) its
@@ -1290,29 +1362,14 @@ static void objects_frame(Cpu *c) {
     int local_pid = coop_net_my_id();
     uint64_t frozen_actor = stasis_target(c);  // (what our Stasis holds now, 0: nothing)
     uint64_t mag_held = shrine_calm_on() ? obj_magnesis_held() : 0;  // (what our Magnesis holds now, 0: nothing)
-    {  // (MAGDIAG) one line when our rune starts/stops holding a body, and whether our shared table knows it:
-        // verifies the MagneConnect manager offsets (+0x331 request / +0x318 held) and the object match on a real grab.
-        static uint64_t mag_said;
-        if (mag_held != mag_said) {
-            const char *mn = "not in the shared table";
-            for (int k = 0; k < obj_n; k++)
-                if (objs[k].actor == mag_held || objs[k].rb == mag_held || objs[k].body == mag_held) { mn = objs[k].name; break; }
-            LOG("[coop] magnesis: our rune %s %llx (shared object: %s)\n", mag_held ? "holds" : "released",
-                (unsigned long long)mag_held, mag_held ? mn : "-");
-            if (mag_held) {
-                // (MAGDIAG2, 2026-12-22, read only) disassembly of the game's Magnesis component (guest 0x7000b99e9c)
-                // shows manager+0x318 is that component's own this; [this+8] is the object (actor) it belongs to, whose
-                // +0x190 is its physics instance. Log them to confirm the match before changing ownership code.
-                uint64_t owner = in_guest(mag_held) && in_guest(mag_held + 8) ? LD64(mag_held + 8) : 0;
-                uint64_t pi = in_guest(owner) && in_guest(owner + 0x190) ? LD64(owner + 0x190) : 0;
-                const char *on = "not in the shared table";
-                for (int k = 0; k < obj_n; k++)
-                    if (objs[k].actor == owner) { on = objs[k].name; break; }
-                LOG("[coop] magnesis: component %llx owner actor %llx physics instance %llx (shared object: %s)\n",
-                    (unsigned long long)mag_held, (unsigned long long)owner, (unsigned long long)pi, on);
-            }
-            mag_said = mag_held;
-        }
+    if (magbeam_log()) {
+        static uint64_t was[4];
+        uint64_t mgr = LD64(mb_site.mgr), v[4] = {mag_held, 0, 0, 0};
+        if (in_guest(mgr) && in_guest(mgr + 0x331)) v[1] = LD8(mgr + 0x331), v[2] = LD64(mgr + 0x318), v[3] = LD64(mgr + 0x320);
+        if (memcmp(v, was, sizeof v))
+            LOG("[coop] magbeam: held %llx (+331 %llx +318 %llx +320 %llx)\n", (unsigned long long)v[0], (unsigned long long)v[1],
+                (unsigned long long)v[2], (unsigned long long)v[3]);
+        memcpy(was, v, sizeof v);
     }
     CoopObject out[COOP_OBJ_MAX];
     int out_n = rails_fill(c, out, 4);  // (rails.inc) the host's rail lifts first
@@ -1476,12 +1533,10 @@ static void objects_frame(Cpu *c) {
         }
         bool mag_holding = mag_held && (mag_held == o->rb || mag_held == o->body || mag_held == o->actor);
         o->mag = mag_holding;
-        // (MAGHOLD2, 2026-12-18 00:06 "Magnesis-controlled items twitch": while our rune holds the body the adoption
-        // branch below refuses, so if a follower's proximity claim had a higher gen we kept sending the old one and
-        // BOTH sides owned the body (they pulled with Magnesis, we held our copy) -> wild twitching. Re-assert our
-        // ownership with a fresh gen whenever a remote claim is equal or newer.)
-        if (shrine_calm_on() && mag_holding && !holding && !frozen &&
-            obj_active_keep(o->owner == 1, theirs, ro.gen, o->gen)) {
+        // (MAGKEEP, upstream 0.7.1 #159) Grab once when our rune takes the body; do NOT bump our gen on every
+        // newer remote claim while we already hold it. The adoption branch below is skipped while mag_holding, and
+        // after release a newer claim of theirs must win again (tests/test_coop_objects.c "let go").
+        if (shrine_calm_on() && mag_holding && !holding && !frozen && o->owner != 1) {
             uint16_t g = o->gen;
             if (have_ro && (int16_t)(ro.gen - g) > 0) g = ro.gen;
             o->owner = 1, o->gen = (uint16_t)(g + 1), o->changed_ns = o->moved_ns = now;
@@ -1558,6 +1613,8 @@ static void objects_frame(Cpu *c) {
             if (d < other_d) other_d = d;
         }
         float owner_d = o->owner == 2 ? dist3(pos, obj_player_pos(&nr, o->opid, me)) : other_d;
+        bool mag_there = o->owner == 2 && !holding && !mag_holding && !frozen && theirs && obj_mag_there(&nr, o->opid, ro.pos);
+        if (mag_there) calm = false;  // (MAGKEEP)
         bool seated_ball = socket_guard(&o->landing, pos, holding || mag_holding || frozen || gyro_driving);
         if (seated_ball && (now - o->landing.at < 850000000ull || my_d > 2.2f)) calm = false;
         bool active_interact = holding || mag_holding || frozen || gyro_driving ||
@@ -1686,7 +1743,7 @@ static void objects_frame(Cpu *c) {
             static const float zero[3] = {0, 0, 0};
             float sp = theirs && o->owner == 2 ? dist3(ro.vel, zero) : 0;
             if (sp > 0.05f) o->ro_move_ns = now;
-            if (!river || !theirs || o->owner != 2 || sp > 1.5f || !o->ro_move_ns || now - o->ro_move_ns > 3000000000ull) o->drift_ns = 0;
+            if (!river || mag_there || !theirs || o->owner != 2 || sp > 1.5f || !o->ro_move_ns || now - o->ro_move_ns > 3000000000ull) o->drift_ns = 0;
             else if (!o->drift_ns) o->drift_ns = now;
             bool want = o->drift_ns && now - o->drift_ns > 1000000000ull && !o->parked && !o->free_until_ns && !o->frozen_there;
             if (want && settled && calm && my_d < 2.5f && my_d + 1.0f < owner_d) {
@@ -1741,7 +1798,8 @@ static void objects_frame(Cpu *c) {
                 memcpy(o->rest, pos, 12);
                 if (now >= o->drop_settle_ns) o->drop_settle_ns = 0;
             }
-            float settle_m = (cratefix_on() && obj_is_crate(o->name)) ? 0.12f : 0.03f;
+            bool chained = !overworld && chained_dev && chained_on() && obj_is_chained(o->name, o->hash);
+            float settle_m = chained || (cratefix_on() && obj_is_crate(o->name)) ? 0.12f : 0.03f;
             if (!theirs) {  // (they stopped sending it: it stays where it is, nobody's)
                 o->owner = 0, o->have_put = false, o->matched = false, o->drop_settle_ns = 0, o->drop_settled = false;
                 o->changed_ns = now;
@@ -1823,6 +1881,19 @@ static void objects_frame(Cpu *c) {
                 static int deck_c = -1;
                 bool deck = objang && env_on("SAVAGEWIND_COOP_RAFTDECK", &deck_c) &&
                     raft_drive(o->name, me, pos, rot, to, qlead, (float)age, dvel, spin);
+                static const float zero3[3] = {0, 0, 0};
+                if ((chained || mag_there) && dist3(pos, to) < OBJ_CHAIN_JUMP_M) {  // (CHAINED/MAGKEEP, upstream v0.7.1)
+                    float v[3], w[3];
+                    for (int k = 0; k < 3; k++) v[k] = dvel[k] + (to[k] - pos[k]) * OBJ_CHAIN_GAIN;
+                    float sp = dist3(v, zero3);
+                    if (sp > OBJ_CHAIN_VEL_MAX) for (int k = 0; k < 3; k++) v[k] *= OBJ_CHAIN_VEL_MAX / sp;
+                    quat_steer(rot, ro.rot, OBJ_CHAIN_GAIN, OBJ_CHAIN_ANG_MAX, w);
+                    rb_set_linvel(c, o->rb, v);
+                    rb_set_angvel(c, o->rb, w);
+                    o->have_put = false;
+                    o->driven_ns = now;
+                    goto driven;  // (CHAINED/MAGKEEP: skip the put pose, have_put stays false)
+                }
                 if (!deck) {
                     quat_mtx(objang ? qlead : ro.rot, to, m);
                     rb_set_transform(c, o->rb, m);
@@ -1843,6 +1914,7 @@ static void objects_frame(Cpu *c) {
                 o->driven_ns = now;
                 for (int k = 0; k < 3; k++) o->put[k] = (deck ? pos[k] : to[k]) + dvel[k] * fdt;
                 o->have_put = true;
+            driven:;
             }
         } else if (o->owner == 0) {
             if (CLAIM_OK(settled && calm && dist3(pos, o->rest) > move_m, false)) {  // moved here: ours
@@ -1939,7 +2011,7 @@ static struct {
     bool on, parked, said;
     float last[3], rs_last[3];  // (the avatar's drawn position, and the last received one)
     bool rs_have;
-    uint64_t last_ns, off_until_ns, pin_ns;
+    uint64_t last_ns, off_until_ns, pin_ns, soft_until_ns;  // (pin_ns: fork keep pin; soft: JUMPSOFT)
 } col;
 static struct { volatile uint64_t until_ns; volatile int nodrive; uint64_t next_ns; } coltrace_dev;
 static bool ice_mine_near(const float p[3]);  // (runes.inc, n6)
@@ -1959,6 +2031,24 @@ static bool collide_state_off(int anim) {
     for (size_t i = 0; i < sizeof off / sizeof *off; i++)
         if (!strncmp(n, off[i], strlen(off[i]))) return true;
     return false;
+}
+// (2026-12-22, JUMPSOFT; the user's castle recording) The body can't be pushed (keyframed): a jump attack onto a mine
+// cart with the other player in it drove it into the cart and our Link, and the physics threw the cart 8 m and the
+// players up to 7 m. Same spot, 9 tries each: nothing alone, nothing with the body off. So it is off during a jump /
+// fall attack (the partner's; ours within COL_SOFT_R of them), COL_SOFT_NS longer, and once it is deep inside our Link;
+// "overlaps us" then keeps it off until the two are apart. SAVAGEWIND_COOP_JUMPSOFT=0: solid as before.
+#define COL_SOFT_R 3.0f
+#define COL_SOFT_NS 500000000ull
+static bool jumpsoft_on(void) {
+    static int on = -1;
+    if (on < 0) on = look_on("SAVAGEWIND_COOP_JUMPSOFT");
+    return on;
+}
+static bool col_soft_attack(int anim, float flat, float dy) {
+    if (anim == COOP_ANIM_CUT_JUMP_ST || anim == COOP_ANIM_CUT_JUMP_LOOP || anim == COOP_ANIM_CUT_JUMP_LAND ||
+        anim == COOP_ANIM_CUT_FALL || anim == COOP_ANIM_CUT_FALL_LAND) return true;
+    return flat < COL_SOFT_R && fabsf(dy) < 4.0f &&
+           (!strncmp(shold_local_as, "CutJump", 7) || !strncmp(shold_local_as, "CutFall", 7));
 }
 static bool col_body_near(bool on, uint64_t actor, const float p[3], float r) {
     if (!on || !in_guest(actor)) return false;
@@ -2055,10 +2145,14 @@ static void collide_frame(Cpu *c) {
     const char *why = !collide_on() ? "switched off" : !have || age > 0.5 || !(rs.flags & COOP_FLAG_IN_WORLD) || rs.area != avatar.area ? "stale" : collide_state_off(rs.anim) ? "state"
                     : now < col.off_until_ns ? "jump" : NULL;
     float dx = me[0] - pos[0], dz = me[2] - pos[2], dyy = me[1] - pos[1];
-    bool overlap = sqrtf(dx * dx + dz * dz) < 0.85f && dyy > -1.9f && dyy < 1.9f;
+    float flat = sqrtf(dx * dx + dz * dz);
+    bool overlap = flat < 0.85f && dyy > -1.9f && dyy < 1.9f;
     if (contact_pinned(&col.pin_ns, now, col.on && !why,
-                       overlap && dx*dx + dz*dz < 0.36f*0.36f && fabsf(dyy) < 1.25f))
+                       overlap && flat < 0.36f && fabsf(dyy) < 1.25f))
         why = "deep overlap";
+    if (jumpsoft_on() && col_soft_attack(rs.anim, flat, dyy)) col.soft_until_ns = now + COL_SOFT_NS;
+    if (!why && now < col.soft_until_ns) why = "jump attack";
+    if (!why && jumpsoft_on() && col.on && flat < 0.35f && fabsf(dyy) < 1.2f) why = "inside us";
     if (!why && !col.on && overlap) why = "overlaps us";
     // (n6, ICESAFE) Off on / beside one of our Cryonis blocks: the body touching it broke our real block when the
     // other player stood on its copy (probe 2026-11-17: broke at once; with SAVAGEWIND_COOP_COLLIDE=0 it held).

@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-23 00:00 · 合入上游 v0.7.1（协议 129，§97，仅离线验证）
+- 合入 `1306fb2..a9ba56f`（v0.7.1，6 commits，35 文件 +1054/-92，无冲突自动+6文件冲突解决）：城堡战/Ganon、地图与分屏小地图箭头（0.7.2 `STAMPS_ICONS=3000`，旧上限 1024 导致星星回退的官方修复）、Magnesis 立即接管（`+0x318` component / `+0x320` body，MAGKEEP）、BOSSHOLD（城堡 Boss/Ganon/神兽不再换手冻结）、FACEAXES 三轴、BEASTWP、PR #161/#162/#163/#164/#165；版本 0.7.1 / protocol 129（不兼容 0.7.0，全员需 0.7.1，要求 Savage Wind 0.7.2-beta.1）。
+- fork 保留：per-origin reward_route、RECON、STORYGUARD、NPCMULTI、NETSAVE2、HELD2、OBJBODYRELINK、PLAYERROD、HLE_REBOOT、LYNELDORMANT2、MAGPROX-REVERT、HELDDIAG/MAPARROW-DIAG/BOSSLOG/MINIFLOORLOG；事件号 `WORLD_REPLAY=64`、`WORLD_REQ=65`（官方 BEAST_WP=56 占用原 56/57）；`OVERLAY_VERSION='2026-12-22-carryballs'`。
+- 验证：构建 exit 0；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试全 EXIT=0；exe `537365e49910a51cdfd132313cdffb88eae3ead50a087ab2062e45d67a23e804`；**未实机、按要求暂不安装**（用户正在玩；重启并全员同 0.7.1 后生效）。
+
 ## 2026-12-22 23:02 · 依盖队 boss 卡原地/无伤害取证 + BOSSLOG 诊断（§95）
 - 日志：Enemy_Assassin_Senior 2126854204（Kohga，300HP）重新 attach 为 life 1/300 休眠态，所有权 host↔guest 频繁翻转；用户命中直到 54189/54432 才记录；同期 SESSIONKILLS 重放 8392 条、fps 跌至 9.7。加 BOSSLOG（minipos 扩至 Assassin_Senior + NO body 位置日志）。exe `d4ab457a1f6dfbc6b85696a03744f6f6eb7d1fb5a424de620fd9fc9dab6b422e`；18 模式+crate+13 独立测试 PASS；未实机。
 

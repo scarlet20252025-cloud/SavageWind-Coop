@@ -370,6 +370,7 @@ static bool beast_join_quiet(void);  // (coop/beast.inc)
 static uint64_t story_last_event, story_call_event;
 static uint32_t story_call_depth;
 #define EV_STORY_ACK 13
+#define STORY_HOLD_NS 120000000000ull  // (upstream v0.7.1 story_hold wait; fork removed the macro earlier)
 typedef struct EvStoryAck { char flow[48], entry[48]; uint32_t started; } EvStoryAck;
 static struct { EvStoryAck a; uint64_t at, next_ns; bool active; } story_ack_pend[4];
 static void story_reset_room(void) {
@@ -397,10 +398,12 @@ static void story_ev(const uint8_t *data, int len) {
         story_ack(e.flow, e.entry, false);
         return;
     }
-    if (!story_offer(world_ev_origin, &e, matrix, plat_now_ns())) {
-        story_ack(e.flow, e.entry, false);
-        return;
-    }
+    // (CASTLELOST, found testing #159) One cutscene waits here at a time. A boss's death (HyruleCastle / GanonDead) is followed
+    // at once by its scene (Demo145_0): while we were loading (our Link had died), that one took its place and the death was
+    // lost - we stayed before the fight for good. A boss death pushed out like this is caught up on later (castle.inc).
+    if (story_in.pending && (strcmp(story_in.e.flow, e.flow) || strcmp(story_in.e.entry, e.entry)))
+        castle_missed(story_in.e.flow, story_in.e.entry, "another scene came before we could");
+    story_in.e = e, story_in.pending = true, story_in.spot = story_in.ride = false, story_in.at = plat_now_ns(), story_in.idle_since = 0;
     LOG("[coop] story: the other player's cutscene %s / %s\n", e.flow, e.entry);
 }
 static void storyreq_ev(const uint8_t *data, int len) {
@@ -447,7 +450,59 @@ static void story_ack_ev(const uint8_t *data, int len) {  // (an answer that cam
     EvStoryAck a;
     memcpy(&a, data, sizeof a);
     a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
-    LOG("[coop] story: answer for %s / %s (%s there)\n", a.flow, a.entry, a.started ? "started" : "not started");
+    LOG("[coop] story: late answer for %s / %s (%s there)\n", a.flow, a.entry, a.started ? "started" : "not started");
+}
+static void story_hold(Cpu *c, const char *flow, const char *entry) {
+    uint64_t t0 = plat_now_ns();
+    const char *why = "no answer in time";
+    LOG("[coop] story: waiting for the other player before %s / %s\n", flow, entry);
+    for (bool done = false; !done;) {
+        plat_sleep_until_ns(plat_now_ns() + 5000000ull);
+        if (plat_now_ns() - t0 > STORY_HOLD_NS) break;
+        CoopState rs;
+        double age = 99;
+        if (!coop_net_get_remote(&rs, &age) || age > 5.0) { why = "the other player is gone"; break; }
+        // (2026-11-13) a dead partner (game over, then a reload) reads no events until it is back: don't wait for it
+        // (seen: 2 x 120 s held at the Naboris boss death while the host lay dead)
+        if (rs.anim == COOP_ANIM_DIE || rs.anim == COOP_ANIM_SWIM_DIE || rs.anim == COOP_ANIM_HORSE_DEAD ||
+            rs.anim == COOP_ANIM_MASTER_DEAD) { why = "the other player's Link is dead"; break; }
+        uint16_t type;
+        int len;
+        uint8_t data[COOP_EVENT_DATA];
+        int origin = 0;
+        while (!done && coop_net_next_event_from(&type, data, &len, &origin)) {
+            if (origin != coop_net_partner_id()) {
+                world_event_from(c, type, data, len, origin);  // (58: another world player's: as usual)
+            } else if (type == EV_STORY_ACK && len == (int)sizeof(EvStoryAck)) {
+                EvStoryAck a;
+                memcpy(&a, data, sizeof a);
+                a.flow[sizeof a.flow - 1] = a.entry[sizeof a.entry - 1] = 0;
+                if (!strcmp(a.flow, flow) && !strcmp(a.entry, entry)) {
+                    why = a.started ? "it started there" : "it will not start there";
+                    done = true;
+                }
+            } else if (type == EV_STORY && len == (int)sizeof(EvStory)) {
+                EvStory e;
+                memcpy(&e, data, sizeof e);
+                e.flow[sizeof e.flow - 1] = e.entry[sizeof e.entry - 1] = 0;
+                if (!strcmp(e.flow, flow) && !strcmp(e.entry, entry)) {  // (it started there on its own: both waiting)
+                    story_ack(flow, entry, true);
+                    why = "it started there too";
+                    done = true;
+                } else {
+                    // (2026-11-14) the other game started ANOTHER cutscene and waits for us, while we wait for it: both
+                    // held 2 x 120 s at Ganon's death (castle test). Say no to theirs and stop waiting.
+                    story_ack(e.flow, e.entry, false);
+                    castle_missed(e.flow, e.entry, "we were in another cutscene");  // (CASTLELOST)
+                    why = "the other player is in another cutscene";
+                    done = true;
+                }
+            } else {
+                world_event_from(c, type, data, len, origin);  // (everything else as usual)
+            }
+        }
+    }
+    LOG("[coop] story: stopped waiting before %s / %s after %.1f s: %s\n", flow, entry, (plat_now_ns() - t0) / 1e9, why);
 }
 // ---- (2026-11-13 RE, Ghidra 0x7101117b08 = the Demo_CallDemo action, 0x7101117860 = its lookup) A cutscene called
 // from inside a running event (a talk that ends in a cutscene) does not become a new event: the event's list object L
@@ -642,6 +697,7 @@ static void story_frame(Cpu *c) {
         if (in_guest(ev)) text_at(LD64(ev + 0x68), bf, sizeof bf), text_at(LD64(ev + 0xc0), be, sizeof be);
         LOG("[coop] story: %s / %s not started here: no moment free of other events within %d s (running: %s / %s)\n",
             e->flow, e->entry, (int)(STORY_WAIT_NS / 1000000000ull), bf, be);
+        castle_missed(e->flow, e->entry, "no free moment");  // (CASTLELOST)
         return;
     }
     if (castle_story(e->flow, e->entry) == 2) {  // (2026-11-14) own-only: our own flow calls it, never alone
@@ -744,6 +800,7 @@ static void story_frame(Cpu *c) {
         snprintf(story_mine.flow, sizeof story_mine.flow, "%s", e->flow);
         snprintf(story_mine.entry, sizeof story_mine.entry, "%s", e->entry);
         story_mine.at = now;
+        castle_starting(e->flow, e->entry);  // (CASTLELOST: owed until it really ran)
         LOG("[coop] story: started the other player's cutscene %s / %s here (%.0f m from where it began there)\n",
             e->flow, e->entry, d);
     }

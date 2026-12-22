@@ -79,6 +79,7 @@ static void test_damage_sources(void) {
     for (int i = 1; i <= 3; i++) {
         conn[i].session = 70 + i;
         conn[i].used = true;
+        conn[i].last_ns = plat_now_ns();  // (v0.7.1 link_world uses conn_recent)
     }
     const uint32_t hash = 456;
     const uint32_t kind = COOP_ENEMY_HITKIND | (6u << COOP_ENEMY_HIT_KIND_SHIFT) | (2u << COOP_ENEMY_HIT_POW_SHIFT);

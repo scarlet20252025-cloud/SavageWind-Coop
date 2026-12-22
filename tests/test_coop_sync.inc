@@ -71,6 +71,7 @@ static int sync_main(void) {
     conn[1].used = conn[2].used = true;
     conn[1].session = 11;
     conn[2].session = 12;
+    conn[1].last_ns = conn[2].last_ns = plat_now_ns();  // (v0.7.1 link_world uses conn_recent)
     CoopEventPacket p = {.count = 2};
     p.e[0] = (CoopEvent){.id = 1, .type = COOP_EV_WORLD_REPLAY, .len = sizeof(EvWorld)};
     p.e[1] = (CoopEvent){.id = 2, .type = COOP_EV_WORLD_REQ};

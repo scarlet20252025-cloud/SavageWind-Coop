@@ -1009,6 +1009,34 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
   5. 决策文档要区分“假设”与“证据”；假设性改动被证伪时必须及时回退并在 §/LEAD 记录，而不是叠加更多补丁。
 - 后续纪律：每项行为修改前先回答“原有哪条正常路径会被删/改？证据是什么？如何用回归测试证明旧行为不退化？”；无法离线证明的，只加只读诊断，不改同步/战斗/物理行为。
 
+## 97 合入上游 v0.7.1（协议 129，2026-12-23 00:00）：城堡战/地图箭头/分屏小地图、Magnesis 立即接管与官方经验（§97.1–§97.4）
+
+### 97.1 上游范围与机制（`1306fb2..a9ba56f`，tag v0.7.1，6 commits，35 文件 +1054/-92）
+- 版本 **0.7.1 / protocol 129**（要求 Savage Wind 0.7.2-beta.1；**不兼容 0.7.0 及更旧**，全员需 0.7.1；`OVERLAY_VERSION='2026-12-22-carryballs'`，下次启动触发 overlay 重建）。
+- **地图/小地图箭头（#167）**：Savage Wind 0.7.2 将 `STAMPS_ICONS` 从 100 扩到 **3000**（`[stamps] 250 stamp objects (were 100)`，batch `cnt=3000`）；旧代码 `cnt>1024` 健全性上限把整套箭头路径拒绝 → 回退显示星星图章。上游 `mapmark.inc` 改为 `cnt > 2*STAMPS_ICONS`、`mapicon.inc` 改为 `cap > STAMPS_MAX`；分屏 HUD 小地图箭头跟随 HUD 缩放；修复 `Teleport to partner` 误放 stamp。**学习：任何池/批次数上限不能写死旧容量，必须绑定游戏侧常量；0.7.2 扩容后旧上限会静默禁用功能。**（我此前加的 MAPARROW-072 诊断已定位同一根因，上游修复直接覆盖；本地临时补丁已丢弃。）
+- **Magnesis 立即接管（#159，#159 Magnesis）**：官方在 `objects.inc` 新增 `obj_magnesis_held()` 使用 `mgr+0x318` component 与 `+0x320` body wrapper（`MAGKEEP` 在 +0x320 短暂清零期间保持 body 直到 component 变化），新近邻/持有者可直接抢过金属物体；`mag_holding` 时若本地尚未拥有就按当前代+1 认领，**已拥有时不因远端更大代而抬代**，释放后远端较新 claim 重新接管（我 fork 之前的 MAGHOLD2 re-assert 抬代语义与此冲突，已按官方恢复，`tests/test_coop_objects.c test_magnesis_takes_over` 通过）。`obj_mag_there`（4 m 内旋转/速度转向 `MAGKEEP`）与 `CHAINED` 链条/矿车/磁力转向融合，`goto driven` 修复避免绕过 `have_put` 更新。
+- **BOSSHOLD（#159，Ganon 冻结）**：城堡 Boss/Ganon/四神兽 `Enemy_SiteBoss_*` 换手后新侧 AI 在 Wait/Walk/Power 等非战斗动作中冻结 14–58 s；官方让持有者在战斗中继续持有（`boss_hold`：GanonBeast 700 m，其余 100 m；`Enemy_Ganon`/`Enemy_GanonBeast`/`Enemy_SiteBoss_*`），目标规则转向另一玩家，`enemy_owner`/`enemy_pick_guest`/`stal_lock` 使用 `boss_hold`，`stuck_oneshot` 加 `boss_on(e)`，`enemy_target_frame` 战斗判定加 `boss_on(e)`。`SAVAGEWIND_COOP_BOSSHOLD=0` 关闭。已在冲突解决中并入 fork（保留 ENEMYEVENT/LYNELHOLD/GUARDIANPICK opt-in/GAMANDAGE 等）。**这是官方对我此前 BOSSLOG（Kohga 卡原地/换手）同类问题的正式修复，优先采用官方。**
+- **FACEAXES**：Enemy body 方向轴只写 `+0x190` z 轴会让不重建的物理 body（神兽）在转向后剪切（x 轴旧值，里外翻转变红）；上游写完整 3×3（`+0x170/+0x180/+0x190` 三列）由四元数生成，`SAVEGEWIND_COOP_FACEAXES=0` 回退。
+- **BEASTWP（#159）**：新 `COOP_EV_BEAST_WP` 事件与 `beastwp.inc`，神兽弱点/机关（Dark Beast Ganon 弱点对双方打开等）跨端同步；`gate.inc` 加分发；`commands.inc` 加 dev 命令。
+- **Hyrule Castle/Ganon（#159）**：Ganon 不再在交接中站桩 40 s；Dark Beast Ganon 弱点双方可见；死亡/加载回来的伙伴能看到结束场景；Shared progression 开启时若伙伴已解放神兽则跳过城堡 Blight；金属矿车共享（城堡/死亡之山，Magnesis 可拉）。
+- **其它**：PR #164 伙伴可见真实 orb/ice block/snowball/skeleton head；PR #161 Live world in menus（从背包拿的食物留在 Link 手上、开箱被打不再连按 B）；#165 断线/大包丢失恢复（`MTUCHUNK`、静默 guest 返回、Steam 失败会话）；#163 更安全 spawn（验证 guest creator 指针、`spawn_heap`）；#162 退出语音；#167 宽屏分屏 HUD/小地图；PR #158 神龛铁板/灯/链球不再跳动。
+- **fork 保留**：ENEMYRESERVE/ENEMY4P/FARSHARE、per-origin `reward_route()`、RECON、STORYGUARD（外层 quest 内层 Demo 不广播；采纳上游 `CASTLELOST` 与 `story_hold`）、NPCMULTI、NETSAVE2、HELD2、OBJBODYRELINK、PLAYERROD、HLE_REBOOT、LYNELDORMANT2、MAGPROX-REVERT、HELDDIAG、MAPARROW-DIAG、BOSSLOG、MINIFLOORLOG 等；STORYGUARD 与上游新 `story_hold` 并存（`STORY_HOLD_NS 120000000000ull` 补回）。
+- 事件号：上游 `COOP_EV_BEAST_WP=56` 与 fork 原 56/57 冲突 → fork `COOP_EV_WORLD_REPLAY=64`、`COOP_EV_WORLD_REQ=65`；RUPEE_SHARE=63，其余不变；总事件类型仍 ≤0xff。
+
+### 97.2 冲突解决（6 文件 UU）
+- `.github/workflows/coop-tests.yml`：合并运行全部 23 模式（官方新增 `multi-dish* names rejoin utf8` + fork `contact flow sync`）。
+- `Co-op/build_overlay.py`：`OVERLAY_VERSION` 采用官方 `2026-12-22-carryballs`（fork PLAYERROD 的球 puppet 资产保留）。
+- `runtime/coop/story.inc`：采用官方 CASTLELOST + `story_hold`（`story_in` 直接写），补 `STORY_HOLD_NS`。
+- `runtime/coop/enemies.inc`：并入 BOSSHOLD helpers/`lock`/stal_lock，保留 fork `ENEMY_EVENT_POS_MAX_AGE`、GUARDLOCK/firing 逻辑。
+- `runtime/coop/objects.inc`：合并官方 MAGKEEP/CHAINED/HELD2/JUMPSOFT/OBJANG；`mag_holding` 认领与释放后接管按官方（见 97.1）。
+- `runtime/coop_net.c`：采用官方 link_kept/atomic stop/转发到目标/广播 link_push/移除 fork 静默 guest FORGET；保留 fork 诊断发送周期字段。上游 `link_world` 现在要求 `conn_recent(now)`，测试夹具补 `conn[].last_ns`。
+- 测试适配：contact/flow/sync 补 `conn[].last_ns=plat_now_ns()`；flow_grants 期望中继 ITEM 改走 out 队列（`wl[1].queued == GRANT_BACKLOG-8 && out_count == GRANT_WINDOW+1`）；objects loose ball 断言语义适配 OBJANG 默认开；`MAGHOLD` 恢复官方（`o->owner != 1` 才认领，不因远端更大代抬代）后 `test_magnesis_takes_over` 通过。
+
+### 97.3 验证与产物
+- 完整构建 exit 0；最新 exe SHA-256 **`537365e49910a51cdfd132313cdffb88eae3ead50a087ab2062e45d67a23e804`**（0.7.1 / protocol 129；构建日志 `botw-coop-research/build-20261222-v701b.log`）。
+- 18 网络模式 `NET_ALL_OK=1`（`contact flow multi-handover multi-objects rejoin multi multi-guest multi-world multi-world-guest multi-target multi-target-guest multi-dish multi-dish-guest multi-objects-guest events sim sync multi-farhost`）；crate 0；13 个独立测试全部 EXIT=0（beast/downed/downed_die/enemy_event/guardian/korok_dedup/multi/objects/orbcatch/reload/share_idempotency/shrine_korok/yiga_reload）。
+- **未实机**；用户正在玩游戏，**暂不安装**（用户要求更新好先别安装）。交付包已同步 0.7.1，安装待用户发话；安装时需全员同 0.7.1/protocol 129 并完整重启，首次启动会因 OVERLAY_VERSION 变化重建 overlay。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -418,8 +418,8 @@ bool coop_rest_hud(CoopRestHud *out);
 // the game's UI layout (1280x720, origin at the centre, y up); angle: radians, counter-clockwise from "up"; size:
 // layout pixels; alpha 0..1; tint: COOP_TINT_*.
 // pid: that player's id; hover: (full map) the map's cursor is on it, A teleports there (coop/mapmark.inc maptp): 1 the
-// overlay labels it, 2 the game's own tooltip already shows the name and "Teleport"
-typedef struct { float x, y, angle, size, alpha, dist, lx, ly; int tint, pid, hover, rim; } CoopMapArrow;  // dist: metres (rim pins, -1 none) shown at lx,ly
+// overlay labels it, 2 the game's own tooltip already shows the name and "Teleport"; mini: on the minimap, not the full map
+typedef struct { float x, y, angle, size, alpha, dist, lx, ly; int tint, pid, hover, rim, mini; } CoopMapArrow;  // dist: metres (rim pins, -1 none) shown at lx,ly
 int coop_map_arrows(CoopMapArrow *out, int max);  // the arrows to draw now (0: none)
 typedef struct {
     int pid;                    // player id (host 0)
@@ -983,6 +983,17 @@ typedef struct {
     float rot[4];    // a unit quaternion (length 0.9..1.1) when lying; 0 when held
 } CoopEnemyWeaponRest;
 bool coop_enemy_weapon_rest_ok(const CoopEnemyWeaponRest *e);  // (the receiver's validation; tests)
+// (129, BEASTWP, GitHub #159) Dark Beast Ganon's weak points, from the game that runs it (runtime/coop/beastwp.inc).
+#define COOP_EV_BEAST_WP 56
+#define COOP_BEAST_WP_MASK 0x1ffffu  // (WeakPoint00..16)
+typedef struct {
+    uint32_t hash;    // the beast's shared key, not 0
+    uint32_t active;  // the open ones, within COOP_BEAST_WP_MASK
+    uint32_t alive;   // the ones not shot yet, within COOP_BEAST_WP_MASK
+    uint8_t eye;      // 0 or 1: the last one (the eye) is open
+    uint8_t pad[3];   // 0
+} CoopBeastWp;
+bool coop_beast_wp_ok(const CoopBeastWp *e);  // (the receiver's validation; tests)
 // (118, HOSTSAVE) "Host saves for everyone" (the host's option, CoopNamePacket.share_opts bit 7): the host's game made a
 // manual save / an autosave (the guests make the same kind of save and remember `id` for the slot it went to), or is
 // loading the save it knows as `id` (the guests load their save with that id; 0: none known, their newest).
@@ -1204,8 +1215,8 @@ bool coop_enemy_pose_ok(const CoopEnemyPose *p);               // (the receiver'
 #define COOP_EV_ITEM 2
 #define COOP_GRANT_MAX 109  // 8 pouch entries + ceil(99999 / 999) wallet chunks, no wire change
 // (RECON, reliable events 56/57, new builds only: older builds ignore unknown event types; protocol unchanged)
-#define COOP_EV_WORLD_REPLAY 56  // host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
-#define COOP_EV_WORLD_REQ 57     // guest -> host: send the session's shared world state (the host's journal) again
+#define COOP_EV_WORLD_REPLAY 64  // (fork; was 56, which upstream v0.7.1 BEASTWP uses) host -> guests: re-apply an earlier shared world event (EvWorld; its EV_ITEMs follow)
+#define COOP_EV_WORLD_REQ 65     // (fork; was 57) guest -> host: send the session's shared world state (the host's journal) again
 // (RUPEE_SHARE) standalone rupee pickup (broken chest / enemy drop / ground rupees, no chest or quest flag): share the
 // wallet gain like FOUNDRUPEES does for chest/quest rupees. Old builds ignore the unknown event type.
 #define COOP_EV_RUPEE_SHARE 63  // (was 58, which fork kill_probe.h uses for KILL_QUERY; 60=PLATEAU, 61/62=STRIKE/FLIGHT)

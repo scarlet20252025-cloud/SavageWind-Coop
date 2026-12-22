@@ -1,5 +1,19 @@
 # 交接与审查说明（给外部审查者 / 下一代维护者）
 
+## 2026-12-23 00:00 · 当前最新状态（先读本节）
+
+- **版本**：0.7.1 / protocol 129（合入 upstream v0.7.1 `a9ba56f`），要求 Savage Wind 0.7.2-beta.1；**不兼容 0.7.0 及更旧**，全员需 0.7.1。当前分支 `codex/coop-contact`，merge commit + 文档提交已推 `origin/main` 与 `origin/codex/coop-contact`。
+- **本机未安装**（按用户要求“更新好先别安装，我要先玩”）：已安装目录仍为 0.7.0 旧构建，用户 23:11 启动的游戏进程继续运行不受影响。待用户发话后再安装（保留 play/local/mods/saves、备份旧文件）；首次启动会因 `OVERLAY_VERSION='2026-12-22-carryballs'` 重建 overlay 一次。
+- **构建 exe**：`build/coop-dist/Co-op/savagewind.exe` SHA-256 `537365e49910a51cdfd132313cdffb88eae3ead50a087ab2062e45d67a23e804`（0.7.1 / 129）。
+- **验证（离线）**：构建 exit 0；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试全 EXIT=0。未实机。
+- **本轮内容（§97）**：上游官方修复采用——地图/小地图箭头（0.7.2 stamp batch 3000，旧 1024 上限导致星星图章；我此前 MAPARROW-072 诊断证实同一根因，本地临时补丁丢弃）；Magnesis 立即接管 `+0x318/+0x320`（MAGKEEP）与释放后新 claim 接管；BOSSHOLD（Ganon/神兽 Boss 不因换手冻结）；FACEAXES、BEASTWP、城堡战；PR #161–#165。fork 保留 per-origin reward_route/RECON/STORYGUARD/NPCMULTI/NETSAVE2/HELD2/OBJBODYRELINK/PLAYERROD/HLE_REBOOT/LYNELDORMANT2/MAGPROX-REVERT 等；事件 64/65 重编号。文档 §97。
+- **经验**：池/批次数上限必须绑定游戏侧常量（0.7.2 扩容使旧 1024 静默禁用功能）；Magnesis 持有时不要因远端更大代抬代，否则释放后不交还；类同问题优先采用官方 v0.7.1 方案（BOSSHOLD、FACEAXES、MAGKEEP）。
+- **仍开放/未实机**：地图箭头与 Magnesis 官方修复、BOSSHOLD、FACEAXES、BEASTWP、城堡战、PR #161–#165；fork 既有 PLAYERROD/OBJBODYRELINK/HLE_REBOOT/LYNELDORMANT2/MAGPROX-REVERT 等实机；LEAD-24 手持材料、LEAD-26 磁力日志后续、LEAD-27 Guardian Mini 抽搐、Kohga boss、minipos/helppos 诊断。异常先保全日志 `tools/collect_coop_logs.ps1`，全员同 0.7.1 SHA。
+- **交付**：`E:/作业/交付/SavageWind-Coop-0.7.1-合并版/` 与同名 zip（含 exe、manifest、`SavageWind-Coop-0.7.1.zip`、文档、`01-先看这里.txt`）。
+
+
+# 交接与审查说明（给外部审查者 / 下一代维护者）
+
 ## 2026-12-21 23:21 · 当前未解决难题统计（先读本节）
 
 - **当前 exe**：`303f2655dbffffff3e0e0d689aa6b738332decc427a5d349e247bf482d30671e`（0.6.9.6 / protocol 128；含 PLAYERROD、OBJBODYRELINK 等，不含已回退的 MINIFLOOR 猜测；含 MINIFLOORLOG 只读诊断）。
