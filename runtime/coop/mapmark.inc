@@ -296,6 +296,27 @@ static void maparrow_frame(void) {
         uint64_t o = t->obj, w = LD64(o + 8);
         bool detached = !in_guest(w);
         uint64_t batch = detached ? last_batch : LD64(w + 0x10);
+        // (MAPARROW-DIAG, 2026-12-22, read only) Savage Wind 0.7.2 changed the stamp objects (log: "[stamps] 250 stamp
+        // objects (were 100)"): when a shown partner star gets no arrow in 0.7.2, log once per 10 s which pane/layout/
+        // slot check failed so the arrow overlay (currently falling back to the star) can be adapted with evidence.
+        {
+            static uint64_t arrow_dbg_ns;
+            uint64_t adnow = plat_now_ns();
+            uint64_t lay0 = in_guest(batch) ? LD64(batch + 0x18) : 0;
+            uint32_t idx0 = in_guest(o) ? LD32(o + 0x40) : 0;
+            uint64_t cnt0 = in_guest(batch) ? LD64(batch + 0x1f0) : 0;
+            uint64_t vis0 = in_guest(batch) ? LD64(batch + 0x1f8) : 0;
+            bool bad = !pane_named(batch, "P_StampIcon_00") || !pane_named(lay0, "N_MapStampBtn_00") ||
+                       !cnt0 || cnt0 > 1024 || idx0 >= cnt0 || !in_guest(vis0);
+            if (bad && adnow - arrow_dbg_ns > 10000000000ull) {
+                arrow_dbg_ns = adnow;
+                const char *bn = in_guest(batch) ? (const char *)(uintptr_t)(batch + 0xb8) : "?";
+                const char *ln = in_guest(lay0) ? (const char *)(uintptr_t)(lay0 + 0xb8) : "?";
+                LOG("[coop] maparrow: star slot %d has no arrow (detached %d, batch '%.24s' %llx, layout '%.24s' %llx, "
+                    "idx %u, cnt %u, vis %d)\n", s, (int)detached, bn, (unsigned long long)batch, ln,
+                    (unsigned long long)lay0, idx0, (unsigned)cnt0, (int)in_guest(vis0));
+            }
+        }
         if (!pane_named(batch, "P_StampIcon_00")) continue;
         uint64_t layout = LD64(batch + 0x18);
         if (!pane_named(layout, "N_MapStampBtn_00")) continue;

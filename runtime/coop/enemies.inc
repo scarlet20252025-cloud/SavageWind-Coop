@@ -824,6 +824,7 @@ static bool enemy_set_up(uint64_t a) {  // (LYNELTWIN) past the game's dormant f
 
 static void enemy_death_share(Cpu *c, struct Enemy *e);  // (DEADSAVE: enemies_frame.inc)
 static bool gdt_set_bool(Cpu *c, const char *name, bool val);  // (LYNELDORMANT)
+static bool sk_dead(uint32_t h);  // (gate.inc) killed this session (partner's death share / our kill)
 static bool erag_thrown(uint32_t hash);  // (ENEMYRAG: enemyrag.inc)
 static bool erag_on(void);  // (ENEMYRAG: enemyrag.inc)
 static bool eragdie_on(void);  // (ERAGDIE: enemyrag.inc)
@@ -968,7 +969,12 @@ static void enemy_seen(Cpu *c, uint64_t a, const char *name, void *ctx) {
         // host kill will set it again). Only when no partner has it loaded do we still share the death.
         uint32_t rfl = 0;
         double fage = 99;
-        bool peer_loaded = !coop_net_is_host() && coop_net_remote_enemy_flags(e->hash, &rfl, &fage) && fage < 3.0 &&
+        // (LYNELDORMANT2, 2026-12-22 live log): COOP_ENEMY_LOADED is also set for a dead/dormant copy (the game keeps
+        // the actor at life 1, no body, flag on). Treating that as "the host is fighting it" cleared the flag after
+        // every partner kill, so the Lynel came back (life 1) and died again and again ("反复复活死亡"). A flag that
+        // the partner shared as a kill this session (sk_dead) is authoritative: never clear it here.
+        bool peer_loaded = !coop_net_is_host() && !sk_dead(e->hash) &&
+                           coop_net_remote_enemy_flags(e->hash, &rfl, &fage) && fage < 3.0 &&
                            (rfl & COOP_ENEMY_LOADED);
         if (peer_loaded) {
             bool cleared = gdt_set_bool(c, dsflag, false);

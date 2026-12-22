@@ -1,5 +1,10 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 21:55 · LYNELDORMANT2（人马反复复活死亡）+ MAPARROW-DIAG（§93）
+- 实机日志：Lynel 1288562591 循环 attach(life 1) → DEADSAVE 清 flag（见 host LOADED，实为已死休眠 actor）→ 被 partner killing hit 杀 → gone → 再 attach。修复：peer_loaded 增加 `!sk_dead(hash)`，伙伴本会话确认击杀的 flag 不再被清。
+- 地图“箭头变星星”：0.7.2 stamp 对象 100→250，maparrow overlay 路径无日志输出（pane 检查失败回退星形）；加只读 MAPARROW-DIAG 日志定位失败条件，未改行为。
+- exe `97932ae88c883b1ef220643e59dd7747e24c5c0cf7ccf3451c669504c6a51b00`；18 模式+crate+13 独立测试 PASS；已安装；未实机。
+
 ## 2026-12-22 03:22 · AUDIT-070 修复（§92）
 - 恢复 `korok_note_shared()`（gate.inc 合并误删，伙伴新 Korok 不播场景）；ENEMYEVENT busy 新鲜度改用 `coop_net_enemy_pos_of(gid,...)`；coop_reset 清 `rguard`；Makefile 补 coop_net 头/inc 依赖；build_coop.sh 便携 Python 补 zstandard；CI 加 contact/flow/sync。exe `2776919113d0d5185cc4162da31011f2ba2142dabc4648c53da1dc169f51602a`；18 模式+crate+13 独立测试 PASS；未实机。
 

@@ -1,5 +1,9 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 21:55 · LYNELDORMANT2 + MAPARROW-DIAG（最新）
+- 人马反复复活死亡：DEADSAVE 把 host 已死休眠 actor（仍带 COOP_ENEMY_LOADED）当活体，反复清掉伙伴击杀 flag；现在 `peer_loaded` 增加 `!sk_dead(hash)`。
+- 玩家地图箭头变星星：0.7.2 stamp 250 个对象后 mapmark overlay 箭头路径检查失败回退星形；加 MAPARROW-DIAG 只读日志（每 10s 一行）定位具体失败条件。exe `97932ae88c883b1ef220643e59dd7747e24c5c0cf7ccf3451c669504c6a51b00`；18 模式+crate+13 独立测试 PASS；已安装，需完整重启生效。
+
 ## 2026-12-22 03:22 · AUDIT-070 修复（最新）
 - 高：恢复 gate.inc 丢失的 korok_note_shared()（#156/ KOROKOWN）；中：busy 新鲜度改按 runner 链接（coop_net_enemy_pos_of）；低：coop_reset 清 rguard；构建：Makefile coop_net 依赖补全、便携 Python 加 zstandard、CI 加 contact/flow/sync。exe `2776919113d0d5185cc4162da31011f2ba2142dabc4648c53da1dc169f51602a`；18 模式+crate+13 独立测试 PASS；未实机。
 
