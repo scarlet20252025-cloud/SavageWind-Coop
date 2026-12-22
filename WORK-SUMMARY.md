@@ -1,5 +1,8 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-22 23:02 · 依盖队 boss 取证 + BOSSLOG（最新）
+- Kohga=Enemy_Assassin_Senior 2126854204：日志显示休眠态重新挂载（life 1/300）、所有权 host/guest 数次翻转、用户命中 54189 前无 hit here；同日志 SESSIONKILLS 重放 8392 条、帧率一度 9.7fps。加只读 BOSSLOG/bosspos 诊断（位置+AS+NO body），未改行为。exe `d4ab457a1f6dfbc6b85696a03744f6f6eb7d1fb5a424de620fd9fc9dab6b422e`；18 模式+crate+13 独立测试 PASS。
+
 ## 2026-12-22 22:21 · MAGPROX-REVERT（最新）
 - 用户反馈磁力同步是近期改动后才坏的：定位到 9abcca4 的 MAGPROX 删除了近身更近者认领例外，而 mag_holding 因 mgr+0x318 是组件 this 永不匹配 → 移动中远端物体无法被磁力接管。恢复例外与 BOTHNEAR 余量，更新 contact 断言。exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`；18 模式+crate+13 独立测试 PASS；已安装，未实机。
 

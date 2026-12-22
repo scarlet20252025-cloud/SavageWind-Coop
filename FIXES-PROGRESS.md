@@ -1,5 +1,8 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-22 23:02 · 依盖队 boss 卡原地/无伤害取证 + BOSSLOG 诊断（§95）
+- 日志：Enemy_Assassin_Senior 2126854204（Kohga，300HP）重新 attach 为 life 1/300 休眠态，所有权 host↔guest 频繁翻转；用户命中直到 54189/54432 才记录；同期 SESSIONKILLS 重放 8392 条、fps 跌至 9.7。加 BOSSLOG（minipos 扩至 Assassin_Senior + NO body 位置日志）。exe `d4ab457a1f6dfbc6b85696a03744f6f6eb7d1fb5a424de620fd9fc9dab6b422e`；18 模式+crate+13 独立测试 PASS；未实机。
+
 ## 2026-12-22 22:21 · MAGPROX-REVERT：恢复近身认领例外，修复磁力同步回归（§94）
 - 用户确认磁力之前正常、近期改动后不正常。回归来自 9abcca4 MAGPROX 删除 `(my_d<2.0 && 更近)` 例外；而`mgr+0x318` 是磁力组件 this，mag_holding 永不匹配 → 移动中的远端物体无法被磁力接管。恢复例外（含 BOTHNEAR 余量），更新 contact 断言。exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`；18 模式+crate+13 独立测试 PASS；已安装，未实机。
 

@@ -2546,12 +2546,19 @@ static void enemy_follow(Cpu *c, struct Enemy *e, int32_t life) {
     // Strength Guardian Mini is often stuck under the floor; we need actual positions before touching the pose code.
     // Printed once a second while following, so a host + guest log pair shows whether the body itself is below the
     // floor or only one of its stale position copies (+0x1b0/+0x1c0/+0x250) is.)
-    if (!strncmp(e->name, "Enemy_Guardian_Mini", 20)) {
+    // (BOSSLOG, 2026-12-22 read only) also log the Yiga boss (Master Kohga uses Enemy_Assassin_Senior): user report
+    // "boss stuck in place, hits do no damage" - compare our copy's body/matrix position and AS with the host's pose.
+    if (!strncmp(e->name, "Enemy_Guardian_Mini", 20) || !strncmp(e->name, "Enemy_Assassin_Senior", 21)) {
         static uint64_t said_ns;
         uint64_t tn = plat_now_ns();
         if (tn - said_ns >= 1000000000ull) {
             said_ns = tn;
             uint64_t mb = enemy_body_kept(e);
+            if (!in_guest(mb)) {
+                const float *am = (const float *)(uintptr_t)(e->actor + ACTOR_MTX);
+                LOG("[coop] bosspos: %s %u follows, NO body, actor at %.2f %.2f %.2f | shown %.2f %.2f %.2f | AS %s\n",
+                    e->name, e->hash, am[3], am[7], am[11], e->shown[0], e->shown[1], e->shown[2], e->playing);
+            }
             float c1[3] = {0}, c2[3] = {0}, c3[3] = {0};
             if (in_guest(mb)) {
                 memcpy(c1, (const void *)(uintptr_t)(mb + 0x1b0), 12);

@@ -985,6 +985,19 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **验证**：构建 exit 0，exe `d49e431fe1a9afddc0e83afc809f44d9274e336b3b306a5f5b68a8c78e97648d`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；已安装并刷新交付；**未实机**（请重启后测试磁力拉取/接管）。
 - 注：本轮构建同时包含上一轮的 LYNELDORMANT2 与 MAPARROW-DIAG（`e3db6d0`）。
 
+## 95 依盖队总长（Master Kohga）卡原地/打不出伤害：实时日志取证 + BOSSLOG 只读诊断（2026-12-22 23:02）
+
+- **用户反馈**（旧运行进程 PID 16876，0.7.2 + Co-op 0.7.0 早期 exe 27769191，21:19 启动）：“这个boss卡原地不动，打他也没伤害”，截图标题“依盖队 总长 可盖大人”。
+- **日志取证**（`Co-op/play/savagewind.log`）：该 boss = `Enemy_Assassin_Senior 2126854204`（base life 300；主机播放的 AS 为 FlyMove/Wait/CallBallFirst/FirstIronMagicLoop/BarrierFirst/Bury 等 Kohga 招式）。
+  - 53341 客人端重新 `attached: life 1/300, own damage 0`（休眠态）；53342 `weaponsync: not ready here yet (not set up (dormant)): waits`。
+  - 53619 收到远端伤害 `hit by the other player: life 300 -> 202 (their damage 98)` → `follows the other side (AI off; own AS was FlyMove)`；随后播放主机 AS。
+  - 之后所有权在房主与客人之间反复切换：53771 `this side runs it now (AI on)` → 53830 `follows the other side` → 53917 `this side runs it now` → 53969 `follows the other side` → 54148 `follows the other side`（每次 AI on/off 伴随 target 重选、动画接管与 `enemy_takeover_clean`；无明确原因日志，推测为 host 的 enemy_owner/aggro/busy/距离选择反复改派或双方规则不一致，未证实）。
+  - 用户自己的命中迟迟没有出现 `hit here`；直到 54189 才有 `hit here: life 176 -> 174 (own damage 2)` + `our hit ... sent`；54191 `local event runs: own AI restored (ENEMYEVENT)`；54204 gone；54242 再次 attached life 1/300 + `dead in our save but loaded by the other player: our flag cleared`（旧 exe 的 LYNELDORMANT 问题，新 exe 已加 `!sk_dead` 修复）；54429 伙伴击杀 flag 到达，54432 `hit here: life 174 -> 0 (own damage 176)`、`died here: its flag ... goes to the partners`；55979 gone、56026 再次 attached life 1/300、56027 `dead in our save (dormant here): told to the partners`。
+  - 同期日志有大量 `MainField_Enemy_... from the partner (died there): no such game flag; local copy not loaded here yet (SESSIONKILLS)`（8392 条 `enemy flag`），为 host 的 SESSIONKILLS 重放；帧率一度跌到 9.7 fps（max 590 ms），属于性能下降但与本 boss 卡死的因果未证实。
+- **结论/边界**：目前只能确认 boss 端是**休眠态重新挂接 + 所有权频繁在主机/客人之间翻转**，尚不能证明用户看到的“原地不动/无伤害”是位置同步（enemy_follow 未更新 body/矩阵）还是所有权翻转打断 AI/判定。旧运行 exe 不含上一轮 LYNELDORMANT2 / MAGPROX-REVERT / MAPARROW-DIAG；需重启新 exe 再观察。
+- **本轮只加只读诊断 BOSSLOG**（enemies.inc，续用 minipos 每秒一行）：当 `Enemy_Assassin_Senior` 处于跟随态时打印 body/矩阵/copies/shown 位置与 AS；若找不到 body 额外打印 `[coop] bosspos: ... NO body, actor at ... | shown ... | AS ...`。未改任何战斗/所有权行为。
+- **验证**：构建 exit 0，exe `d4ab457a1f6dfbc6b85696a03744f6f6eb7d1fb5a424de620fd9fc9dab6b422e`（0.7.0/128）；18 模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；已安装并刷新交付；未实机。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
