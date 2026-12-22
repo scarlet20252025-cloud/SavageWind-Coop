@@ -3071,11 +3071,10 @@ static bool stuck_oneshot(const char *as) {
            // (LYNELROAR, 2026-12-18 log: Enemy_Lynel_Senior 1288562591 taken over while showing the host's RoarLoop
            // stayed in RoarLoop for ~40 s, ignoring two replayed hits, until the other side hit it) A stale Roar
            // loop from the mirror can keep the AI's action waiting forever; let stuck_check restore/stop/kick it too.
-           // (GANDAMAGE, 2026-12-18 23:57 crash log: Enemy_SiteBoss_Spear 781518966 "this side runs it now (AI on),
-           // mid-fight: kicked awake" then "wake: awake (AS Damage_Last_Loop)" and for the next ~80 s
-           // "target change waits for its action to end (AS Damage_Last_Loop)": same mirror-loop pattern on the
-           // Waterblight Ganon state. Track Damage_Last* too so stuck_check gives its own AS back / stops / kicks it.)
-           strstr(as, "Roar") || strstr(as, "Damage_Last");
+           strstr(as, "Roar");
+    // (AUDIT-V071) The old fork-only GANDAMAGE branch also matched "Damage_Last" on every enemy. Upstream v0.7.1's
+    // BOSSHOLD covers bosses properly: enemy_stuck_start already accepts boss_on(e) for ANY action, and boss_hold
+    // keeps one runner through non-battle actions. Dropped the unscoped non-boss Damage_Last match again.
 }
 static bool boss_on(const struct Enemy *e);  // (BOSSHOLD, below)
 static void enemy_stuck_start(Cpu *c, struct Enemy *e, uint64_t now) {

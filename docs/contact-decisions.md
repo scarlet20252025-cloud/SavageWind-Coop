@@ -1064,6 +1064,15 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 6. 先读本机日志/反汇编排除自己的假设，现有资料够用就不要求用户重启。
 7. 每个结论对应工具实证；文档与交付在构建/安装/推送实际完成后再写；未实机必须明说。
 
+## 99 按官方 v0.7.1 经验回查此前修复（AUDIT-V071，2026-12-23 00:17）
+
+- **已按官方改正**：删除 `stuck_oneshot()` 中 GANDAMAGE 的 `Damage_Last` 分支（曾对所有敌人生效）。官方 v0.7.1 BOSSHOLD 已把 `boss_on(e)` 加入 `enemy_stuck_start` 且由 `boss_hold` 在战斗中保持同一 runner，Boss 的 Damage_Last 卡顿已被官方覆盖；非 Boss 的 Damage_Last 本就不该被踢。保留 LYNELROAR 的 `Roar`（2026-12-18 实机日志 40 s 卡 RoarLoop 的证据）。
+- **MAGPROX 复盘经官方证实**：官方 v0.7.1 `objects.inc` 的 `moving_claim_ok` 明写 `(my_d < 2.0f && my_d + near_margin < owner_d)` 近身例外——与我 9abcca4 删除它导致磁力回归、cba3a20 恢复后一致；本次合并采用官方 `obj_magnesis_held()`（`+0x318` component / `+0x320` body，MAGKEEP）并移除 fork 的 MAGHOLD2 抬代（只 `owner != 1` 时认领；释放后远端更新 claim 接管，`test_magnesis_takes_over` 通过）。
+- **官方已覆盖的旧问题**：地图/小地图箭头回退成星星（0.7.2 `STAMPS_ICONS=3000`，旧 `cnt>1024` 拒绝；官方 `2*STAMPS_ICONS`/`STAMPS_MAX` 修复，我此前本地 1024→65536 临时补丁已丢弃）；Boss 换手冻结（BOSSHOLD）；过场丢失（CASTLELOST/story_hold）；神兽转向剪切（FACEAXES）；Magnesis 接管（MAGKEEP + 近身例外）。
+- **官方 v0.7.1 未涉及、仍为 fork 独有的先前修复**（均仅离线、未实机，保留并标注风险）：OBJBODYRELINK、LYNELDORMANT2、HLE_REBOOT、PLAYERROD（新增 shot kind 5–7，官方端不识别，全员须同 fork SHA）、WOODFIX、HELD2/HELDMATCH/HELDDIAG、TPSWIMGUARD、COOKPOTGUARD、AVPUPDROP、NPCTTL/NPCSEND/NPCKEEP/NPCSTEP/NPCPUT、WILDORIGIN、STORYOLDEST、SAVEGUARD-2、FARARROW-HEAD、GUARDBUSY、ACQRETRY、STORYMATRIX、VAHICE/VAHWATER2/STASISCLAIM/STASISPRIO、MAPARROW-DIAG/BOSSLOG/MINIFLOORLOG（只读诊断）。
+- **仍未解决**：LEAD-24 手持食材/材料走远后残留于原地（官方 v0.7.1 未修，HELDDIAG 仍需复现日志）；LEAD-27 Guardian Mini 卡地底/抽搐（仅 minipos 诊断）；Kohga Boss 卡原地（BOSSHOLD 是否覆盖 Enemy_Assassin_Senior 未验证——boss_name 只匹配 Ganon/GanonBeast/SiteBoss_*，Kohga 不在内）；玩家法杖火/冰/雷弹可见性（PLAYERROD 未实机）；地图箭头与 Magnesis 官方修复待实机。
+- **验证**：移除 GANDAMAGE 后重编 exit 0，18 网络模式 `NET_ALL_OK=1`，crate 0，13 个独立测试全 EXIT=0；新 exe SHA-256 `1fa13bfb525d961f027e68f963cf6a8864f9d0b4e9ae9d3297f11f3c375f7cac`（0.7.1/129）；**按要求仍未安装**。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。
