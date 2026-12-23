@@ -1583,6 +1583,7 @@ RT_ON_RESET(coop_reset) {
     memset(shot_done_ids, 0, sizeof shot_done_ids);
     memset(shot_pup, 0, sizeof shot_pup);
     share_boot_reset();
+    gdtq_reset();  // (AUDIT-V072) flags waiting for a save belong to the old boot
     fruit_reset();
     gate_n = 0;
     shrine_boarded.hash = 0;

@@ -1,5 +1,11 @@
 # SavageWind-Coop 修复工作摘要
 
+## 2026-12-23 11:30 · 合入上游 v0.7.2 + AUDIT-V072（最新）
+- 上游 `a9ba56f..550c359`（v0.7.2，0.7.2 / protocol 129，3 提交）：#126 卡死存档（GDTQ 延后写 + SAVEREC 25s 自动恢复）、PR #169 神龛对象（HOSTAUTH、移动插座球 SOCKSEAT、跷跷板 SEESAWLOCAL、燃烧覆盖物）、JUMPWAKE 旧模型残留、Mac 分屏。fork 冲突取舍与学习经验见 docs/contact-decisions.md §100。
+- 官方学习：read-your-writes 队列；恢复只在引擎状态+空闲 worker+无进度连续 25s；默认所有权与主动交互分层、远距传送/复活不抢；移动插座球交本地物理；模型更新调游戏自身函数；自由关节物理不每帧强写。
+- AUDIT-V072：修复 GDTQ 队列跨 reboot 悬挂（`gdtq_reset()` 在 `coop_reset` 调用，防旧局排队 flag 写进新开局）；核对 JUMPWAKE/AVPUPDROP、socks 清零、HOSTAUTH 与 MAGPROX/BOTHNEAR、RIVERFLOAT 由 `mag_there` 替代旧名单、事件号无重复。
+- 验证：build exit 0；exe `97f6ffc6d8e52b8311c29c1e785331cb1d5f856d656b0eb65244101bdc3706d6`；18 模式 NET_ALL_OK=1、crate 0、13 独立测试 EXIT=0；未实机。
+
 ## 2026-12-23 00:00 · 合入上游 v0.7.1（协议 129，§97，仅离线验证）
 - 合入 `1306fb2..a9ba56f`（v0.7.1，6 commits，35 文件 +1054/-92，无冲突自动+6文件冲突解决）：城堡战/Ganon、地图与分屏小地图箭头（0.7.2 `STAMPS_ICONS=3000`，旧上限 1024 导致星星回退的官方修复）、Magnesis 立即接管（`+0x318` component / `+0x320` body，MAGKEEP）、BOSSHOLD（城堡 Boss/Ganon/神兽不再换手冻结）、FACEAXES 三轴、BEASTWP、PR #161/#162/#163/#164/#165；版本 0.7.1 / protocol 129（不兼容 0.7.0，全员需 0.7.1，要求 Savage Wind 0.7.2-beta.1）。
 - fork 保留：per-origin reward_route、RECON、STORYGUARD、NPCMULTI、NETSAVE2、HELD2、OBJBODYRELINK、PLAYERROD、HLE_REBOOT、LYNELDORMANT2、MAGPROX-REVERT、HELDDIAG/MAPARROW-DIAG/BOSSLOG/MINIFLOORLOG；事件号 `WORLD_REPLAY=64`、`WORLD_REQ=65`（官方 BEAST_WP=56 占用原 56/57）；`OVERLAY_VERSION='2026-12-22-carryballs'`。

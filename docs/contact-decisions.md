@@ -1073,6 +1073,48 @@ rejoincheck 审查指出 `sk_frame` 不分 host/guest：guest 也每 15 秒把�
 - **仍未解决**：LEAD-24 手持食材/材料走远后残留于原地（官方 v0.7.1 未修，HELDDIAG 仍需复现日志）；LEAD-27 Guardian Mini 卡地底/抽搐（仅 minipos 诊断）；Kohga Boss 卡原地（BOSSHOLD 是否覆盖 Enemy_Assassin_Senior 未验证——boss_name 只匹配 Ganon/GanonBeast/SiteBoss_*，Kohga 不在内）；玩家法杖火/冰/雷弹可见性（PLAYERROD 未实机）；地图箭头与 Magnesis 官方修复待实机。
 - **验证**：移除 GANDAMAGE 后重编 exit 0，18 网络模式 `NET_ALL_OK=1`，crate 0，13 个独立测试全 EXIT=0；新 exe SHA-256 `1fa13bfb525d961f027e68f963cf6a8864f9d0b4e9ae9d3297f11f3c375f7cac`（0.7.1/129）；**按要求仍未安装**。
 
+## 100 合入上游 v0.7.2：卡死存档恢复、移动插座球、HOSTAUTH/跷跷板/燃烧覆盖物、JUMPWAKE（550c359，2026-12-23 11:30）
+
+### 100.1 上游范围
+- `upstream/main` `a9ba56f..550c359`（tag **v0.7.2**，3 个提交：`a11e7e2` hostsave #126、`d1ad52a` objects PR #169、`550c359` 发布提交）；应用版本 **0.7.2 / protocol 129**（与 0.7.1 互通，但修复要全员更新）；要求 Savage Wind 0.7.2-beta.1。19 文件 `+647/-52`。本 fork 除 `runtime/coop/objects.inc` 与 `tests/test_coop_share_idempotency.c` 外全部自动合并。
+- **#126 卡死存档（SAVEREC/GDTQ，`runtime/coop/beast.inc`、`hostsave.inc`、`gate.inc`、`coop.c`）**
+  - `GDTQ`：`gdt_set_bool`/`gdt_set_s32` 在 `coop_save_busy()` 期间不再直写，而是进 `gdtq[256]`（同 flag 新值覆盖旧值；满或名称过长则直写）；`gdt_get_bool`/`gdt_get_s32` 对排队项返回排队值（read-your-writes，避免重复计数）；`gdtq_frame` 在保存结束后一次性写出并日志；`CurrentRupee`/`CurrentHart` 直接写；`SaveProhibition` 不入队；`revive_frame` 的 `reloadsync_apply` 在保存中等待；`coop.c` 在 `revive_frame` 后调 `gdtq_frame`。
+  - `SAVEREC`：`hs_stuck_watch` 记录 GSM/KSM 状态历史；`hs_is_save_state` 仅把真正等待 KSM 的状态（2/3/11–13，及带 gdt_c18 bit 0x100000 的 28/29）视为卡死；`kb==0 && scene==0` 且**无状态进度**连续 25 秒后才自动恢复：调游戏自己的 save icon 关闭函数 `0x70013f6800`、清 gdt 锁 `0x100000`、清 GSM flags `& 0xf87f`、状态置 0、清 `hsv` 进行中标记并日志；`SAVAGEWIND_COOP_SAVEREC=0` 关闭。上游说明玩家侧触发原因未知，手工造卡死验证过。
+- **PR #169 神龛对象（`runtime/coop/objects.inc`）**
+  - `HOSTAUTH`（默认开，`SAVAGEWIND_COOP_HOSTAUTH=0`）：神龛内对象默认所有权以 host 为准；水/平台/接触抖动等被动漂移不再被非交互 follower 抢走；Carry/Magnesis/Stasis/Tilt、近身推、远距离爆炸（>0.65 m）、神龛深渊复活传送（`my_d>3 && dist>10` 只 rebase `rest` 不 claim）等主动交互仍可立即取得；`shrine_float` 让神龛内可漂浮物也享受 RIVERFLOAT 的漂移停留；`RIVERFLOAT` 的 `drift_ns` 在 `mag_there`（对方正在用 Magnesis 拿）时清零。
+  - `SEESAWLOCAL`（默认开，`SAVAGEWIND_COOP_SEESAWLOCAL=0`）：跷跷板等 `*Seesaw*` 平时各端本地物理，不同步；仅 Stasis 冻结时共享；释放后本地 owner=0。原因：每帧 `rb_set_transform` 写自由摆动跷跷板且无角速度，会破坏 Havok 角色控制器接触（Link 直接穿过板子）。
+  - 移动/固定 `AncientBallSwitch*` 插座球 `SOCKSEAT`（默认开，`SAVAGEWIND_COOP_SOCKSEAT=0`）：在本地追踪插座 actor（`SOCK_MAX=16`，位置/速度，速度上限 `OBJ_VEL_MAX`），当远端球位置/速度匹配本地插座（`sock_near_remote`: 水平<0.7m、高度差 -0.5..4.5m、速度差<0.8 m/s）350ms 后，把球体一次性放到本地插座上方 0.4m 并以插座速度释放（`rb_fix` 解除），让本地物理随本地移动平台携带球，避免两端 RailLift 相差 0.2–0.4m 时每帧世界空间写入把球压进石板、蓝/黄插座闪烁；检测本地把球打出（>1.4m 而远端<1.3m）后接管；远端离开>1.8m 持续 0.5s 或 >3m 后退出 seated 恢复跟随；park/unpark/carry/stasis/强接管/换主时清 `sock_*`。
+  - 燃烧覆盖物：`brk_is_burn_cover`（`DgnObj_IvyBurn`/`Obj_Plant_IvyBurn`/`Obj_IcicleMountainThorn`）进 `brk_delete_only`/`brk_only_name`；木制木板 `DgnObj_BoardWood*` 仅 delete_only（仍作物理对象共享）；远距未掉血消失的 farbrk 判定加 `overworld &&`（神龛内不会因距离流加载卸载，且燃烧物满血消失）。
+- **JUMPWAKE（`runtime/coop/evcalm.inc`、`coop.c`）**：伙伴在视野内远距传送后旧模型残留在原地（游戏对视野外 actor 不更新 model）。`jumpwake_frame` 每帧收集本地 avatar、其余 `multi_ctx` avatar 及其装甲/装备/手持/滑翔/箭袋 puppets，若 actor 的 model（`actor+0x4e0` 的矩阵 `+0x58`）距 actor >3 m，则调用游戏自己的模型更新 `0x7001525f3c`（actor 矩阵→model、骨骼）一次；残留 10 帧时日志一次；`SAVAGEWIND_COOP_JUMPWAKE=0` 关闭。上游记录先试过跑 job、清视野外标志（`+0x518`、`+0x520`、detail `+0x598`）均无效或只动身体留头发衣服；调用点必须在帧钩子中而不是 actor 最后一个 job（puppet 的 job 视野外不跑）。
+- **Mac 分屏 #132**（macOS-only 文件，Windows 构建未验证）：裁切刘海、去除两半阴影等。
+- 合并冲突处理（保留 fork 独立功能、官方修复照单采用）：
+  - `objects.inc` C1 farbrk `unhurt`：采用上游 `overworld &&` 规则（覆盖仓内 TBox/火/神龛情况；fork 旧 `TBox_` 名字排除删除）。
+  - C2 多玩家换主判断保留 fork `(ro.pid != opid || ro.gen != gen)`（3+ 玩家同 pid 换代也重置），并在其前保留上游新 `sock_*` 清零。
+  - C3 RIVERFLOAT：采用上游 `river_env/float_kind/river/shrine_float`；fork 旧 TBox/Iron/Metal/Steel 名字排除由官方 `mag_there`+HOSTAUTH 规则取代（audit 项，见 100.3）。
+  - C4 跷跷板：采用上游 `seesaw_local` 块，同时保留 fork 的 `o->motion.sample = 0` 条件并加入 `|| seesaw_local`。
+  - `tests/test_coop_share_idempotency.c`：保留 fork `coop_save_busy()` 返回 `fake_save_busy` 的 stub，并加上游 `gdtq_put` stub。
+
+### 100.2 学习到的官方经验
+1. **待写状态要有 read-your-writes 视图**：GDTQ 不只延后写，还让 `gdt_get_*` 读到排队值，否则同一帧后续判断会依据旧值重复写/重复计数；保存结束一次性刷新并日志；钱包/血量这种持续变化的 s32 不排队；队列有上限、按 flag 去重、新的直写要移除旧排队项。
+2. **卡死恢复要基于引擎状态机证据**：区分哪些 GSM 状态真等 KSM（2/3/11–13/28–29 且 lock bit）、只在该条件下由空闲 worker+无进度 25s 触发、调用游戏自己的失败收尾路径（icon 关闭、lock/flags/state 清零）并清宿主状态；先日志记录 12 条状态历史和线程，再恢复。
+3. **默认所有权与主动交互要分层**：HOSTAUTH 用“host 默认 + 主动交互租约”替代单纯距离/抖动判定；远距离位置突变（深渊复活传回 55m）不能当玩家移动——`my_d>3 && dist>10` 只 rebase，不抢所有权；这是会写进以后物理同步的通用原则。
+4. **移动平台上的插座球不能每帧世界空间强写**：两端平台仅差 0.2–0.4m 也会持续压进石板；识别本地插座、一次性安放到本地插座并交给本地物理，靠远端相对插座的位置/速度判断离开或被打出。
+5. **回补游戏自身未跑的逻辑，要用游戏自己的更新函数**：JUMPWAKE 最终用 `MODEL_UPDATE 0x7001525f3c`；之前跑 job/清标志失败，因为 puppets 视野外不跑 job；调用时机要在帧钩子（覆盖所有 actor）；
+6. **不要把自由摆动关节物理当普通刚体每帧写**：跷跷板/木板的角色控制器接触依赖物理完整性；只在 Stasis 冻结时共享，其余各端本地模拟；木板燃烧仍保留物理共享。
+7. **新静态状态必须跨 reboot 审计**：见 100.3。
+
+### 100.3 AUDIT-V072（合并后审计，确保没有改错）
+- **已修：GDTQ 队列跨 reboot 悬挂**。`gdtq[256]/gdtq_n` 是静态状态，v0.7.2 没有在 `coop_reset` 清；若旧局保存中排队了 flag，随后菜单退出联机触发游戏 reboot（HLE 堆/存档全重建），新开局会执行旧的 `gdtq_frame` 把旧 flag 写进新游戏。这正是 HLE_REBOOT 教训的同类问题。修复：`beast.inc` 新增 `static void gdtq_reset(void) { gdtq_n = 0; }`，`commands.inc` 的 `coop_reset` 中在 `share_boot_reset()` 后调用；构建 exe `97f6ffc6…`。未为它添加单独单测（gate 测试的 `gdtq_put` 是 stub）。
+- **已核对无问题**：
+  - `socks[]/sock_n` 在 `objects_frame` 的 `here != obj_area || !local_in_world()` 分支与 area 变化一起清零；reboot 后 title/加载阶段必先经过 `!local_in_world()`，不会带入旧插座 actor 指针。
+  - JUMPWAKE 与 fork `AVPUPDROP` 兼容：`jumpwake_frame` 在 `avatar_frame` 之前，列表经 `evanim_add_pup` 只因 `pup_alive` 收录；AVPUPDROP 已 despawn 的 puppet（actor=0/失效）不会被列入；两者一为模型更新（官方）、一为 despawn 时释放（fork）；`EVANIM_MAX = COOP_MAX_PLAYERS*24 = 96`，每玩家最多约 22 项。
+  - HOSTAUTH 与 fork `MAGPROX-REVERT`/`BOTHNEAR`：官方 owner==2 接管条件使用 fork 既有的 `near_margin`（在分支前定义）；`test_coop_objects`（含上游 hostauth/socktest）与 18 模式 contact 通过。
+  - RIVERFLOAT：fork 旧 TBox/metal 名字排除被官方 `mag_there`（对方 Magnesis 持有则 `drift_ns=0`）取代；两者语义等价覆盖 Magnesis 慢速拉箱；保留 `SAVAGEWIND_COOP_RIVERFLOAT=0` 回退。观察项：若以后出现金属箱 RIVERFLOAT 被固定，再对照 `mag_there` 条件。
+  - 事件号无重复（共 53 个，最大 65：WORLD_REPLAY 64/WORLD_REQ 65，官方 BEAST_WP 56 等）；协议仍 129。
+  - `hsv`/`hs_stuck_watch` 局部静态为 0.7.1 已存在的 hostsave 状态，本轮未改；重启后首个空闲状态会清 `busy_ns/said`，列为观察项。
+  - fork 既有：PLAYERROD、OBJBODYRELINK、HLE_REBOOT、LYNELDORMANT2、MAGPROX-REVERT、HELD2、WOODFIX、SAVEGUARD-2、GUARDBUSY、NETSAVE2、RECON、NPCMULTI、per-origin reward_route、STORYGUARD 等保留。
+- **验证（离线）**：`Co-op/build_coop.sh` exit 0（0.7.2/129）；exe SHA-256 **`97f6ffc6d8e52b8311c29c1e785331cb1d5f856d656b0eb65244101bdc3706d6`**；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试（beast/downed/downed_die/enemy_event/guardian/korok_dedup/multi/objects/orbcatch/reload/share_idempotency/shrine_korok/yiga_reload）全 EXIT=0，含上游新增 HOSTAUTH/SOCKSEAT/跷跷板/燃烧物测试。**未实机**：存档卡死自动恢复、保存期间排队刷新、移动插座球、HOSTAUTH 神龛所有权、JUMPWAKE 旧图清理、Mac 分屏。
+
 ## 后续追加格式
 
 每项写明日期与程序提交、现象与复现条件、证据出处、待验证解释、备选方案与取舍、可推翻判断的结果、已跑测试与未测边界、下一步。新增结论引用原编号，保留已失效的判断并标明失效证据。无日志时注明数据缺口，勿将建议采集项写成已有字段。

@@ -1,5 +1,12 @@
 # SavageWind-Coop（用户 fork）修复进度台账
 
+## 2026-12-23 11:30 · 合入上游 v0.7.2（550c359；#126 SAVEREC/GDTQ、PR #169 HOSTAUTH/SOCKSEAT/SEESAWLOCAL/燃烧物、JUMPWAKE；协议 129 不变）+ AUDIT-V072（§100）
+- 合入 upstream `a9ba56f..550c359`（tag v0.7.2，3 提交，19 文件 +647/-52）：版本 0.7.2 / protocol 129（与 0.7.1 互通，全员更新更佳）；要求 Savage Wind 0.7.2-beta.1。冲突 2 文件：`runtime/coop/objects.inc`（4 块）与 `tests/test_coop_share_idempotency.c`（保留 fake_save_busy stub + 加上游 gdtq_put stub）。
+- 采用官方：GDTQ 保存期间延后 GDT 写（gdt_get 返回排队值，gdtq_frame 保存结束后写）、SAVEREC 在 GSM 无进度 25s 且 KSM 空闲/场景非加载时自动恢复卡死保存（调游戏 save icon 关闭、清 lock/flags/state）；HOSTAUTH 神龛默认所有权 + 主动交互租约 + 深渊复活 rebase；SOCKSEAT 移动插座球一次性安放到本地插座交本地物理；SEESAWLOCAL 跷跷板仅在 Stasis 时共享；燃烧覆盖物与木板删除/远距卸载判定；JUMPWAKE 调用游戏模型更新 0x7001525f3c 清掉远距传送残留模型；Mac 分屏。fork 保留 PLAYERROD/OBJBODYRELINK/HLE_REBOOT/LYNELDORMANT2/MAGPROX-REVERT/HELD2/WOODFIX/SAVEGUARD-2/GUARDBUSY/NETSAVE2/RECON/NPCMULTI/per-origin reward_route 等。
+- 冲突取舍：farbrk `unhurt` 用官方 `overworld` 规则；多玩家换主保留 fork `(pid||gen)` 条件并加官方 sock_* 清零；RIVERFLOAT 用官方 `river_env/float_kind/river/shrine_float`（fork 旧 TBox/metal 名单由官方 `mag_there`+HOSTAUTH 取代）；跷跷板采用官方 seesaw_local 并保留 fork motion.sample 重置。
+- **AUDIT-V072 已修**：GDTQ 静态队列未跨 reboot 清除，旧局排队 flag 可能写进新开局；`beast.inc` 新增 `gdtq_reset()`，`coop_reset` 调用。审计确认 JUMPWAKE 与 AVPUPDROP 兼容、socks 经 `!local_in_world`/area 清零、事件号无重复（最大 65）。
+- 验证：构建 exit 0；exe `97f6ffc6d8e52b8311c29c1e785331cb1d5f856d656b0eb65244101bdc3706d6`；18 网络模式 `NET_ALL_OK=1`；crate 0；13 独立测试 EXIT=0；**未实机**。
+
 ## 2026-12-23 00:00 · 合入上游 v0.7.1（协议 129，§97，仅离线验证）
 - 合入 `1306fb2..a9ba56f`（v0.7.1，6 commits，35 文件 +1054/-92，无冲突自动+6文件冲突解决）：城堡战/Ganon、地图与分屏小地图箭头（0.7.2 `STAMPS_ICONS=3000`，旧上限 1024 导致星星回退的官方修复）、Magnesis 立即接管（`+0x318` component / `+0x320` body，MAGKEEP）、BOSSHOLD（城堡 Boss/Ganon/神兽不再换手冻结）、FACEAXES 三轴、BEASTWP、PR #161/#162/#163/#164/#165；版本 0.7.1 / protocol 129（不兼容 0.7.0，全员需 0.7.1，要求 Savage Wind 0.7.2-beta.1）。
 - fork 保留：per-origin reward_route、RECON、STORYGUARD、NPCMULTI、NETSAVE2、HELD2、OBJBODYRELINK、PLAYERROD、HLE_REBOOT、LYNELDORMANT2、MAGPROX-REVERT、HELDDIAG/MAPARROW-DIAG/BOSSLOG/MINIFLOORLOG；事件号 `WORLD_REPLAY=64`、`WORLD_REQ=65`（官方 BEAST_WP=56 占用原 56/57）；`OVERLAY_VERSION='2026-12-22-carryballs'`。
